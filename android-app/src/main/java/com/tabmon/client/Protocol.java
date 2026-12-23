@@ -66,6 +66,8 @@ public final class Protocol {
     public static final int MSG_INPUT_STATUS = 0x0F;
     /** Three-finger swipe gesture, tablet → host (Mission Control / App Exposé / Spaces). */
     public static final int MSG_INPUT_SWIPE = 0x10;
+    /** Relative cursor motion (trackpad mode), tablet → host. */
+    public static final int MSG_INPUT_MOVE_REL = 0x11;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -79,6 +81,9 @@ public final class Protocol {
     public static final int POINTER_MOVE = 0;
     public static final int POINTER_DOWN = 1;
     public static final int POINTER_UP = 2;
+    /** Press / release at the Mac's current cursor position (trackpad mode). */
+    public static final int POINTER_DOWN_HERE = 3;
+    public static final int POINTER_UP_HERE = 4;
     public static final int BUTTON_LEFT = 0;
     public static final int BUTTON_RIGHT = 1;
 
@@ -88,6 +93,8 @@ public final class Protocol {
     public static final int SCROLL_MOMENTUM_BEGAN = 4;
     public static final int SCROLL_MOMENTUM = 5;
     public static final int SCROLL_MOMENTUM_ENDED = 6;
+    /** Same as SCROLL_BEGAN, but scrolls at the Mac's current cursor position (trackpad mode). */
+    public static final int SCROLL_BEGAN_AT_CURSOR = 7;
 
     public static final int SWIPE_UP = 1;
     public static final int SWIPE_DOWN = 2;
@@ -221,7 +228,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_INPUT_SWIPE) {
+                if (type < MSG_HELLO || type > MSG_INPUT_MOVE_REL) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -349,6 +356,14 @@ public final class Protocol {
         p[1] = (byte) direction;
         putU16(p, 2, x);
         putU16(p, 4, y);
+        return p;
+    }
+
+    /** dx, dy: relative finger movement in 1/65535 of the video width / height (signed int16). */
+    public static byte[] encodeInputMoveRel(int dx, int dy) {
+        byte[] p = new byte[4];
+        putU16(p, 0, dx & 0xFFFF);
+        putU16(p, 2, dy & 0xFFFF);
         return p;
     }
 

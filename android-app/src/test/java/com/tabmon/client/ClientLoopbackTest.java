@@ -309,6 +309,10 @@ public final class ClientLoopbackTest {
                 byte[] swipe = host.expect(Protocol.MSG_INPUT_SWIPE);
                 check(Arrays.equals(swipe, Protocol.encodeInputSwipe(3, Protocol.SWIPE_LEFT, 0x8000, 0x4000)),
                         "three-finger swipe payload matches wire format");
+                control.sendMoveRel(-300, 1200);
+                byte[] moveRel = host.expect(Protocol.MSG_INPUT_MOVE_REL);
+                check(Arrays.equals(moveRel, Protocol.encodeInputMoveRel(-300, 1200)),
+                        "relative cursor move payload matches wire format");
             } finally {
                 control.disconnect();
             }

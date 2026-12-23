@@ -111,6 +111,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView overlay;
     private View hud;
     private TextView hudText;
+    private Button hudMode;
     private Button hudFps;
     private Button hudBitrate;
     private View panel;
@@ -141,6 +142,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean streaming;
     private boolean resumeOnReturn;
     private boolean firstFrameShown;
+    private boolean trackpadMode = true;
     private String sessionPin;
     private Request request;
     private int currentFps;
@@ -175,6 +177,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         overlay = (TextView) findViewById(R.id.overlay);
         hud = findViewById(R.id.hud);
         hudText = (TextView) findViewById(R.id.hudText);
+        hudMode = (Button) findViewById(R.id.hudMode);
         hudFps = (Button) findViewById(R.id.hudFps);
         hudBitrate = (Button) findViewById(R.id.hudBitrate);
         panel = findViewById(R.id.panel);
@@ -201,6 +204,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         setUpDecoderChoices();
         restoreSettings();
+        gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
 
         findViewById(R.id.connectButton).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -224,6 +228,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onClick(View v) {
                 stopStreaming(null, true);
+            }
+        });
+        hudMode.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                trackpadMode = !trackpadMode;
+                gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
+                prefs.edit().putBoolean("trackpad_mode", trackpadMode).apply();
+                Toast.makeText(MainActivity.this,
+                        trackpadMode ? "Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja."
+                                : "Mode Sentuh: klik & geser langsung di posisi jari.",
+                        Toast.LENGTH_SHORT).show();
+                updateHud();
             }
         });
         hudFps.setOnClickListener(new View.OnClickListener() {
@@ -376,6 +393,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         int index = decoderNames.indexOf(prefs.getString("decoder", ""));
         decoderSpinner.setSelection(index < 0 ? 0 : index + 1);
         touchCheck.setChecked(prefs.getBoolean("touch", true));
+        trackpadMode = prefs.getBoolean("trackpad_mode", true);
     }
 
     private void setUpDecoderChoices() {
@@ -570,6 +588,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
                 receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel()));
         if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon
+        hudMode.setText(trackpadMode ? R.string.hud_mode_trackpad : R.string.hud_mode_touch);
+        hudMode.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
         hudFps.setText(currentFps + " fps");
         hudBitrate.setText(String.format(Locale.US, "%.1f Mbps", currentBitrate / 1000.0));
     }
@@ -649,6 +669,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         @Override
+        public void moveRel(int dx, int dy) {
+            control.sendMoveRel(dx, dy);
+        }
+
+        @Override
         public void scroll(int phase, int dx, int dy, int x, int y) {
             control.sendScroll(phase, dx, dy, x, y);
         }
@@ -700,7 +725,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private String touchLabel() {
         if (request == null || !request.touch) return "mati (pilihan di tablet)";
         switch (inputState) {
-            case Protocol.INPUT_ACTIVE: return "aktif";
+            case Protocol.INPUT_ACTIVE: return trackpadMode ? "aktif (Trackpad)" : "aktif (Sentuh)";
             case Protocol.INPUT_DRY_RUN: return "mode uji (hanya dicatat)";
             case Protocol.INPUT_NEEDS_PERMISSION: return "menunggu izin Accessibility di Mac";
             default: return "tidak didukung host";

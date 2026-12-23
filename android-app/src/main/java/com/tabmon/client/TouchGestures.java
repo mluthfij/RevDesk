@@ -14,6 +14,14 @@ package com.tabmon.client;
  * three-finger swipe       Mission Control (up), App Exposé (down), Space right/left (left/right)
  * </pre>
  *
+ * <p>Supports two modes switched from the three-finger HUD:
+ * <ul>
+ *   <li>{@link #MODE_TOUCH}: direct touchscreen (cursor jumps to the finger; drag starts on move).</li>
+ *   <li>{@link #MODE_TRACKPAD}: relative remote trackpad (one-finger move steers the cursor from
+ *       anywhere on the screen without jumping; tap / double-tap / long-press / scroll act at the
+ *       current cursor position; tap-then-immediately-drag holds the left button).</li>
+ * </ul>
+ *
  * <p>Nothing but the cursor position reaches the Mac until the gesture is known: a tap is sent
  * when the finger lifts and a drag once the finger passes the touch slop, so a second finger never
  * leaves a stray click behind.
@@ -33,10 +41,16 @@ final class TouchGestures {
     static final int ACTION_POINTER_DOWN = 5;
     static final int ACTION_POINTER_UP = 6;
 
+    static final int MODE_TOUCH = 0;
+    static final int MODE_TRACKPAD = 1;
+
     /** Receives the commands, on the thread that feeds the recognizer. */
     interface Sink {
-        /** Protocol.POINTER_* and BUTTON_*, wire position. */
+        /** Protocol.POINTER_* and BUTTON_*, wire position (ignored for *_HERE). */
         void pointer(int action, int button, int x, int y);
+
+        /** Relative cursor movement (trackpad mode), wire units (signed). */
+        void moveRel(int dx, int dy);
 
         /** Protocol.SCROLL_*, finger travel since the last call and the fingers' position, wire units. */
         void scroll(int phase, int dx, int dy, int x, int y);
@@ -54,6 +68,8 @@ final class TouchGestures {
     static final long MULTI_TAP_MS = 600;
     /** Minimum three-finger centroid travel to trigger a swipe (avoids misfiring on a jittery tap). */
     static final float SWIPE_DP = 40f;
+    /** Tap-then-drag window in trackpad mode. */
+    static final long DOUBLE_TAP_MS = 280;
 
     /** Momentum loses this factor of its speed every millisecond (iOS's normal deceleration). */
     static final double DECAY_PER_MS = 0.998;
@@ -79,6 +95,10 @@ final class TouchGestures {
     private static final int SCROLLING = 4;
     /** The gesture is over or not ours; wait for every finger to lift. */
     private static final int IGNORING = 5;
+    /** Trackpad mode: one finger moves the cursor relatively without holding a button. */
+    private static final int MOVING_REL = 6;
+    /** Trackpad mode: tap-then-drag moves the cursor with the left button held. */
+    private static final int DRAGGING_REL = 7;
 
     private static final int MAX_POINTER_ID = 32;
     private static final int SAMPLES = 20;
@@ -86,11 +106,13 @@ final class TouchGestures {
     private final Sink sink;
     private final float slop;
     private final float swipeThreshold;
+    private final float tapDragRadius;
     private final long longPressMs;
     private final double minFlingSpeed;
     private final double maxFlingSpeed;
     private final double stopSpeed;
 
+    private int mode = MODE_TRACKPAD;
     private float viewWidth = 1;
     private float viewHeight = 1;
 
@@ -106,6 +128,15 @@ final class TouchGestures {
     private float lastY;
     /** The touch landed on a gliding scroll: it stops the glide and a tap does not click. */
     private boolean stoppedGlide;
+    // Trackpad mode: tap-then-drag and drift-free relative cursor travel.
+    private boolean tapDragArmed;
+    private long lastTapTime = -1;
+    private float lastTapX;
+    private float lastTapY;
+    private double relTravelX;
+    private double relTravelY;
+    private long relSentX;
+    private long relSentY;
 
     // Several fingers: tap / scroll.
     private final float[] startX = new float[MAX_POINTER_ID];
@@ -147,10 +178,22 @@ final class TouchGestures {
         this.sink = sink;
         this.slop = touchSlopPx;
         this.swipeThreshold = Math.max(touchSlopPx * 3f, SWIPE_DP * density);
+        this.tapDragRadius = Math.max(touchSlopPx * 3f, 24f * density);
         this.longPressMs = longPressMs;
         minFlingSpeed = MIN_FLING_DP_PER_MS * density;
         maxFlingSpeed = MAX_FLING_DP_PER_MS * density;
         stopSpeed = STOP_DP_PER_MS * density;
+    }
+
+    int getMode() {
+        return mode;
+    }
+
+    void setMode(int newMode) {
+        if (this.mode == newMode) return;
+        cancel();
+        this.mode = newMode;
+        lastTapTime = -1;
     }
 
     /** The touched view's size: positions are reported as fractions of it. */
@@ -166,7 +209,7 @@ final class TouchGestures {
     void onTouch(int action, int actionIndex, int count, int[] ids, float[] xs, float[] ys, long time) {
         if (count <= 0) return;
         // The deadline passed but its timer has not run yet: it still wins over this event.
-        if (state == PENDING && action != ACTION_DOWN && time >= downTime + longPressMs) onDeadline(time);
+        if (state == PENDING && !tapDragArmed && action != ACTION_DOWN && time >= downTime + longPressMs) onDeadline(time);
         switch (action) {
             case ACTION_DOWN:
                 down(ids[0], xs[0], ys[0], time);
@@ -193,14 +236,19 @@ final class TouchGestures {
 
     /** When {@link #onDeadline} is due (the long press), or -1 when nothing is pending. */
     long nextDeadline() {
-        return state == PENDING ? downTime + longPressMs : -1;
+        return state == PENDING && !tapDragArmed ? downTime + longPressMs : -1;
     }
 
     void onDeadline(long now) {
-        if (state != PENDING || now < downTime + longPressMs) return;
+        if (state != PENDING || tapDragArmed || now < downTime + longPressMs) return;
         state = IGNORING;
+        lastTapTime = -1;
         sink.longPressed();
-        click(Protocol.BUTTON_RIGHT, downX, downY);
+        if (mode == MODE_TRACKPAD) {
+            clickHere(Protocol.BUTTON_RIGHT);
+        } else {
+            click(Protocol.BUTTON_RIGHT, downX, downY);
+        }
     }
 
     /** True while a flick glides: call {@link #onFrame} every display frame until it is false. */
@@ -248,14 +296,23 @@ final class TouchGestures {
         primaryId = id;
         downX = lastX = x;
         downY = lastY = y;
+        relTravelX = relTravelY = 0;
+        relSentX = relSentY = 0;
+        tapDragArmed = mode == MODE_TRACKPAD && !stoppedGlide && lastTapTime >= 0
+                && time - lastTapTime <= DOUBLE_TAP_MS
+                && Math.hypot(x - lastTapX, y - lastTapY) <= tapDragRadius;
         rememberStart(id, x, y);
-        sink.pointer(Protocol.POINTER_MOVE, Protocol.BUTTON_LEFT, wireX(x), wireY(y)); // the cursor comes to the finger
+        if (mode == MODE_TOUCH) {
+            sink.pointer(Protocol.POINTER_MOVE, Protocol.BUTTON_LEFT, wireX(x), wireY(y)); // the cursor comes to the finger
+        }
     }
 
     private void pointerDown(int index, int count, int[] ids, float[] xs, float[] ys) {
         rememberStart(ids[index], xs[index], ys[index]);
         switch (state) {
             case PENDING:
+                tapDragArmed = false;
+                lastTapTime = -1;
                 state = MULTI;
                 maxPointers = count;
                 fingersMoved = false;
@@ -289,9 +346,22 @@ final class TouchGestures {
                 lastX = xs[i];
                 lastY = ys[i];
                 if (Math.hypot(lastX - downX, lastY - downY) > slop) {
-                    state = DRAGGING;
-                    sink.pointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, wireX(downX), wireY(downY));
-                    sink.pointer(Protocol.POINTER_MOVE, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+                    if (mode == MODE_TRACKPAD) {
+                        relTravelX = lastX - downX;
+                        relTravelY = lastY - downY;
+                        if (tapDragArmed) {
+                            state = DRAGGING_REL;
+                            lastTapTime = -1;
+                            sink.pointer(Protocol.POINTER_DOWN_HERE, Protocol.BUTTON_LEFT, 0, 0);
+                        } else {
+                            state = MOVING_REL;
+                        }
+                        emitMoveRel();
+                    } else {
+                        state = DRAGGING;
+                        sink.pointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, wireX(downX), wireY(downY));
+                        sink.pointer(Protocol.POINTER_MOVE, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+                    }
                 }
                 break;
             }
@@ -301,6 +371,17 @@ final class TouchGestures {
                 lastX = xs[i];
                 lastY = ys[i];
                 sink.pointer(Protocol.POINTER_MOVE, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+                break;
+            }
+            case MOVING_REL:
+            case DRAGGING_REL: {
+                int i = indexOf(primaryId, count, ids);
+                if (i < 0 || (xs[i] == lastX && ys[i] == lastY)) return;
+                relTravelX += xs[i] - lastX;
+                relTravelY += ys[i] - lastY;
+                lastX = xs[i];
+                lastY = ys[i];
+                emitMoveRel();
                 break;
             }
             case MULTI: {
@@ -356,6 +437,12 @@ final class TouchGestures {
                     state = IGNORING;
                 }
                 break;
+            case DRAGGING_REL:
+                if (ids[index] == primaryId) {
+                    sink.pointer(Protocol.POINTER_UP_HERE, Protocol.BUTTON_LEFT, 0, 0);
+                    state = IGNORING;
+                }
+                break;
             case MULTI:
             case SCROLLING:
                 resetCentroid(count, xs, ys, index); // the rest carry on without a jump
@@ -369,15 +456,38 @@ final class TouchGestures {
         move(count, ids, xs, ys, time);
         switch (state) {
             case PENDING:
-                if (!stoppedGlide) click(Protocol.BUTTON_LEFT, downX, downY);
+                if (!stoppedGlide) {
+                    if (mode == MODE_TRACKPAD) {
+                        clickHere(Protocol.BUTTON_LEFT);
+                        if (tapDragArmed) {
+                            lastTapTime = -1;
+                        } else {
+                            lastTapTime = time;
+                            lastTapX = downX;
+                            lastTapY = downY;
+                        }
+                    } else {
+                        click(Protocol.BUTTON_LEFT, downX, downY);
+                    }
+                }
                 break;
             case DRAGGING:
                 sink.pointer(Protocol.POINTER_UP, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
                 break;
+            case DRAGGING_REL:
+                sink.pointer(Protocol.POINTER_UP_HERE, Protocol.BUTTON_LEFT, 0, 0);
+                break;
+            case MOVING_REL:
+                lastTapTime = -1;
+                break;
             case MULTI:
                 if (!fingersMoved && time - downTime <= MULTI_TAP_MS) {
                     if (maxPointers == 2) {
-                        click(Protocol.BUTTON_RIGHT, tapX, tapY);
+                        if (mode == MODE_TRACKPAD) {
+                            clickHere(Protocol.BUTTON_RIGHT);
+                        } else {
+                            click(Protocol.BUTTON_RIGHT, tapX, tapY);
+                        }
                     } else if (maxPointers == 3) {
                         sink.toggleHud();
                     }
@@ -398,9 +508,12 @@ final class TouchGestures {
     private void finishOpenGesture() {
         if (state == DRAGGING) {
             sink.pointer(Protocol.POINTER_UP, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+        } else if (state == DRAGGING_REL) {
+            sink.pointer(Protocol.POINTER_UP_HERE, Protocol.BUTTON_LEFT, 0, 0);
         } else if (state == SCROLLING) {
             emitScroll(Protocol.SCROLL_ENDED);
         }
+        tapDragArmed = false;
         state = IDLE;
     }
 
@@ -409,6 +522,22 @@ final class TouchGestures {
         int wy = wireY(y);
         sink.pointer(Protocol.POINTER_DOWN, button, wx, wy);
         sink.pointer(Protocol.POINTER_UP, button, wx, wy);
+    }
+
+    private void clickHere(int button) {
+        sink.pointer(Protocol.POINTER_DOWN_HERE, button, 0, 0);
+        sink.pointer(Protocol.POINTER_UP_HERE, button, 0, 0);
+    }
+
+    private void emitMoveRel() {
+        long totalX = Math.round(relTravelX / viewWidth * Protocol.INPUT_FULL_SCALE);
+        long totalY = Math.round(relTravelY / viewHeight * Protocol.INPUT_FULL_SCALE);
+        int dx = clampS16(totalX - relSentX);
+        int dy = clampS16(totalY - relSentY);
+        if (dx == 0 && dy == 0) return;
+        relSentX += dx;
+        relSentY += dy;
+        sink.moveRel(dx, dy);
     }
 
     private void rememberStart(int id, float x, float y) {
@@ -472,7 +601,8 @@ final class TouchGestures {
         int dy = clampS16(totalY - sentY);
         sentX += dx;
         sentY += dy;
-        sink.scroll(phase, dx, dy, wireX(centroidX), wireY(centroidY));
+        int wirePhase = phase == Protocol.SCROLL_BEGAN && mode == MODE_TRACKPAD ? Protocol.SCROLL_BEGAN_AT_CURSOR : phase;
+        sink.scroll(wirePhase, dx, dy, wireX(centroidX), wireY(centroidY));
     }
 
     private void addSample(long time) {

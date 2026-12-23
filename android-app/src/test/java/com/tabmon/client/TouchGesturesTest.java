@@ -38,6 +38,14 @@ public final class TouchGesturesTest {
         run("cancel releases the button and ends the scroll", TouchGesturesTest::cancel);
         run("new touch finishes a gesture whose UP went missing", TouchGesturesTest::missingUp);
         run("scroll deltas add up without rounding drift", TouchGesturesTest::noDrift);
+        run("trackpad move steers cursor from anywhere without jumping", TouchGesturesTest::trackpadMoveRelative);
+        run("trackpad tap and double tap click at cursor", TouchGesturesTest::trackpadTapAndDoubleTap);
+        run("trackpad tap-then-drag holds left button and moves relatively", TouchGesturesTest::trackpadTapAndDrag);
+        run("trackpad long press and two-finger tap right-click at cursor", TouchGesturesTest::trackpadRightClicks);
+        run("trackpad two-finger scroll begins at cursor", TouchGesturesTest::trackpadScrollAtCursor);
+        run("trackpad three-finger tap and swipe work", TouchGesturesTest::trackpadThreeFinger);
+        run("switching mode mid-drag releases held button", TouchGesturesTest::switchModeCancelsOpenDrag);
+        run("trackpad move deltas add up without rounding drift", TouchGesturesTest::trackpadNoDrift);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -373,17 +381,130 @@ public final class TouchGesturesTest {
         return f;
     }
 
+    static void trackpadMoveRelative() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 500, 250);
+        f.move(10, 0, 505, 250); // inside slop
+        f.expect(); // cursor never jumps on touch down
+        f.move(20, 0, 520, 260); // 20,10 past origin
+        f.move(30, 0, 550, 250); // +30,-10 more
+        f.up(40, 0);
+        f.expect("moveRel 20,10", "moveRel 30,-10");
+    }
+
+    static void trackpadTapAndDoubleTap() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 500, 250);
+        f.up(60, 0);
+        f.down(160, 0, 505, 252);
+        f.up(220, 0);
+        f.expect("downHere L", "upHere L", "downHere L", "upHere L");
+    }
+
+    static void trackpadTapAndDrag() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 200);
+        f.up(60, 0); // first tap
+        f.down(160, 0, 402, 201); // second touch arms tap-and-drag
+        assertEq(f.gestures.nextDeadline(), -1L, "long press suppressed while tap-drag armed");
+        f.move(180, 0, 430, 221); // drag starts at current cursor
+        f.move(200, 0, 460, 221);
+        f.up(220, 0);
+        f.expect("downHere L", "upHere L", "downHere L", "moveRel 28,20", "moveRel 30,0", "upHere L");
+    }
+
+    static void trackpadRightClicks() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(1_000, 0, 500, 250);
+        f.gestures.onDeadline(1_500);
+        f.up(1_550, 0);
+        f.expect("haptic", "downHere R", "upHere R");
+
+        Fixture g = new Fixture(TouchGestures.MODE_TRACKPAD);
+        g.down(0, 0, 300, 200);
+        g.add(20, 1, 450, 200);
+        g.lift(80, 1);
+        g.up(90, 0);
+        g.expect("downHere R", "upHere R");
+    }
+
+    static void trackpadScrollAtCursor() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 200);
+        f.add(10, 1, 600, 200);
+        f.moveAll(25, 0, 20);
+        f.lift(200, 1);
+        f.up(210, 0);
+        f.expect("scroll BEGAN_AT_CURSOR", "scroll ENDED");
+    }
+
+    static void trackpadThreeFinger() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.add(20, 2, 600, 250);
+        f.lift(80, 2);
+        f.lift(90, 1);
+        f.up(100, 0);
+        f.expect("hud");
+
+        Fixture g = new Fixture(TouchGestures.MODE_TRACKPAD);
+        g.down(0, 0, 400, 250);
+        g.add(10, 1, 500, 250);
+        g.add(20, 2, 600, 250);
+        g.moveAll(40, 60, 0);
+        g.lift(80, 2);
+        g.lift(90, 1);
+        g.up(100, 0);
+        g.expect("swipe 3 RIGHT 500,250");
+    }
+
+    static void switchModeCancelsOpenDrag() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 200);
+        f.up(60, 0);
+        f.down(160, 0, 400, 200);
+        f.move(180, 0, 440, 200);
+        f.gestures.setMode(TouchGestures.MODE_TOUCH);
+        f.expect("downHere L", "upHere L", "downHere L", "moveRel 40,0", "upHere L");
+        assertEq(f.gestures.getMode(), TouchGestures.MODE_TOUCH, "mode switched");
+    }
+
+    static void trackpadNoDrift() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 100, 100);
+        for (int i = 1; i <= 300; i++) f.move(i, 0, 100 + i * 0.37f, 100);
+        f.up(350, 0);
+        long sum = 0;
+        for (int[] e : f.sink.relMoves) sum += e[0];
+        long expected = Math.round((300 * 0.37f) / W * Protocol.INPUT_FULL_SCALE);
+        check(Math.abs(sum - expected) <= 1, "sum " + sum + " vs " + expected);
+    }
+
     // ---- Fixture ----
 
     static final class Recorder implements TouchGestures.Sink {
         final List<String> log = new ArrayList<>();
         final List<int[]> scrolls = new ArrayList<>();
+        final List<int[]> relMoves = new ArrayList<>();
 
         @Override
         public void pointer(int action, int button, int x, int y) {
-            String name = action == Protocol.POINTER_MOVE ? "move" : action == Protocol.POINTER_DOWN ? "down" : "up";
             String which = action == Protocol.POINTER_MOVE ? "" : button == Protocol.BUTTON_LEFT ? " L" : " R";
-            log.add(name + which + " " + px(x, W) + "," + px(y, H));
+            if (action == Protocol.POINTER_DOWN_HERE) {
+                log.add("downHere" + which);
+            } else if (action == Protocol.POINTER_UP_HERE) {
+                log.add("upHere" + which);
+            } else {
+                String name = action == Protocol.POINTER_MOVE ? "move" : action == Protocol.POINTER_DOWN ? "down" : "up";
+                log.add(name + which + " " + px(x, W) + "," + px(y, H));
+            }
+        }
+
+        @Override
+        public void moveRel(int dx, int dy) {
+            relMoves.add(new int[] {dx, dy});
+            log.add("moveRel " + px(dx, W) + "," + px(dy, H));
         }
 
         @Override
@@ -408,7 +529,7 @@ public final class TouchGesturesTest {
         }
     }
 
-    private static final String[] PHASES = {"?", "BEGAN", "CHANGED", "ENDED", "MOMENTUM_BEGAN", "MOMENTUM", "MOMENTUM_ENDED"};
+    private static final String[] PHASES = {"?", "BEGAN", "CHANGED", "ENDED", "MOMENTUM_BEGAN", "MOMENTUM", "MOMENTUM_ENDED", "BEGAN_AT_CURSOR"};
     private static final String[] SWIPES = {"?", "UP", "DOWN", "LEFT", "RIGHT"};
 
     /** Keeps the fingers on the glass and turns each step into the MotionEvent Android would send. */
@@ -419,7 +540,12 @@ public final class TouchGesturesTest {
         private final List<float[]> positions = new ArrayList<>();
 
         Fixture() {
+            this(TouchGestures.MODE_TOUCH);
+        }
+
+        Fixture(int mode) {
             gestures.setViewSize(W, H);
+            gestures.setMode(mode);
         }
 
         void down(long t, int id, float x, float y) {

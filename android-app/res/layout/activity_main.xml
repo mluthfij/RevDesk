@@ -50,6 +50,11 @@
             android:orientation="horizontal">
 
             <Button
+                android:id="@+id/hudMode"
+                style="@style/HudButton"
+                android:text="@string/hud_mode_trackpad" />
+
+            <Button
                 android:id="@+id/hudFps"
                 style="@style/HudButton"
                 android:text="@string/hud_fps" />

@@ -24,8 +24,10 @@
     <string name="connect">Hubungkan</string>
     <string name="touch_label">Sentuh</string>
     <string name="touch_check">Sentuh layar mengontrol Mac</string>
-    <string name="usage_hint">Dengan sentuh aktif: ketuk = klik, ketuk dua kali = klik ganda, sentuh lalu geser = drag, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll, geser tiga jari = Mission Control/Exposé/Spaces, ketuk tiga jari = info &amp; tombol putus. Tanpa sentuh: ketuk dua kali = info. Tombol Kembali = putus.</string>
+    <string name="usage_hint">Ketuk tiga jari membuka info &amp; tombol ganti mode (Trackpad / Sentuh). Mode Trackpad: geser 1 jari menggerakkan kursor dari mana saja, ketuk = klik, ketuk-lalu-geser = drag. Mode Sentuh: sentuhan langsung di posisi layar. Kedua mode: tahan / ketuk 2 jari = klik kanan, geser 2 jari = scroll, geser 3 jari = Mission Control/Exposé/Spaces.</string>
     <string name="security_hint">Video dikirim tanpa enkripsi, dan dengan sentuh aktif tablet ini bisa mengendalikan Mac. Pakai hanya di Wi-Fi pribadi yang tepercaya.</string>
+    <string name="hud_mode_trackpad">Mode: Trackpad</string>
+    <string name="hud_mode_touch">Mode: Sentuh</string>
     <string name="hud_fps">FPS</string>
     <string name="hud_bitrate">Bitrate</string>
     <string name="hud_disconnect">Putuskan</string>
