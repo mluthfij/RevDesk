@@ -491,22 +491,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Runnable hudTicker = new Runnable() {
         @Override
         public void run() {
-            if (!streaming) return;
-            checkUdpSilence();
+            if (!streaming || checkUdpSilence()) return; // a restart schedules its own ticker
             updateHud();
             ui.postDelayed(this, 1_000);
         }
     };
 
-    /** VIDEO_CONFIG arrived over TCP but no UDP datagram followed: UDP is blocked, use TCP. */
-    private void checkUdpSilence() {
+    /**
+     * VIDEO_CONFIG arrived over TCP but no UDP datagram followed: UDP is blocked (on a Mac, often
+     * Local Network privacy), so reconnect over TCP. Returns true if it restarted the stream.
+     */
+    private boolean checkUdpSilence() {
         long configAt = videoConfigAtNs;
-        if (request == null || request.tcp || transport != Protocol.TRANSPORT_UDP || configAt == 0) return;
-        if (System.nanoTime() - configAt < UDP_SILENCE_FALLBACK_NS || receiver.bytesReceived() > udpBytesAtVideoConfig) return;
+        if (request == null || request.tcp || transport != Protocol.TRANSPORT_UDP || configAt == 0) return false;
+        if (System.nanoTime() - configAt < UDP_SILENCE_FALLBACK_NS || receiver.bytesReceived() > udpBytesAtVideoConfig) return false;
         Toast.makeText(this, "Paket UDP tidak sampai ke tablet. Beralih ke TCP.", Toast.LENGTH_LONG).show();
         Request fallback = request.withTcp();
         stopStreaming(null, false);
         startStreaming(fallback);
+        return true;
     }
 
     private void updateHud() {
