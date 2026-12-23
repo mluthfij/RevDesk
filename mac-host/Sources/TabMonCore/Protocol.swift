@@ -1,0 +1,598 @@
+import CryptoKit
+import Foundation
+import Security
+
+// Wire protocol v1 shared with the Android client (android-app/.../Protocol.java).
+// All multi-byte integers are big-endian. Keep both files byte-for-byte in sync.
+
+public enum ProtocolConstants {
+    public static let tcpMagic: [UInt8] = [0x54, 0x4D]  // "TM"
+    public static let udpMagic: [UInt8] = [0x54, 0x56]  // "TV"
+    public static let version: UInt8 = 0x01
+
+    public static let tcpHeaderSize = 8
+    /// Upper bound for every control message except TCP_VIDEO_FRAME.
+    public static let maxTcpPayload = 65_536
+
+    public static let udpHeaderSize = 28
+    /// Whole datagram, kept below the 1500-byte Wi-Fi MTU so IP never fragments.
+    public static let maxUdpDatagram = 1_200
+    public static let maxUdpPayload = maxUdpDatagram - udpHeaderSize  // 1_172
+    public static let maxFragments = 1_024
+    /// Largest encoded frame we will ship; the Android reassembly buffer is pre-allocated to this.
+    public static let maxFrameBytes = maxFragments * maxUdpPayload  // 1_200_128
+    /// TCP fallback carries whole frames, so its bound is the frame bound plus the 13-byte header.
+    public static let maxTcpVideoPayload = TcpVideoFrameHeader.size + maxFrameBytes
+
+    public static let defaultPort: UInt16 = 47_910
+    public static let serviceType = "_tabmon._tcp"
+    public static let minIdrIntervalNs: UInt64 = 150_000_000
+    public static let authMessageSuffix = Data("tabmon-v1".utf8)
+
+    public static let validFps: Set<Int> = [30, 60]
+    public static let bitrateRangeKbps = 1_000...6_000
+    public static let widthRange = 320...2_560
+    public static let heightRange = 240...1_600
+    public static let defaultWidth = 1_280
+    public static let defaultHeight = 800
+    public static let defaultFps = 60
+    public static let defaultBitrateKbps = 2_500
+}
+
+public enum ControlMessageType: UInt8, Sendable {
+    case hello = 0x01
+    case challenge = 0x02
+    case authProof = 0x03
+    case authOk = 0x04
+    case authFail = 0x05
+    case videoConfig = 0x06
+    case requestIdr = 0x07
+    case updateParams = 0x08
+    case ping = 0x09
+    case pong = 0x0A
+    case tcpVideoFrame = 0x0B
+    case disconnect = 0x0C
+}
+
+public enum TransportMode: UInt8, Sendable {
+    case udp = 0
+    case tcp = 1
+}
+
+public enum AuthFailReason: UInt8, Sendable {
+    case badPin = 1
+    case badVersion = 2
+    case busy = 3
+    case rateLimited = 4
+}
+
+public enum ProtocolError: Error, Equatable {
+    case invalidMagic
+    case unsupportedVersion(UInt8)
+    case unknownMessageType(UInt8)
+    case payloadTooLarge(Int)
+    case truncated
+    case invalidValue(String)
+}
+
+// MARK: - Big-endian byte helpers
+
+public struct ByteWriter {
+    public private(set) var data: Data
+
+    public init(capacity: Int = 0) {
+        data = Data()
+        data.reserveCapacity(capacity)
+    }
+
+    public mutating func u8(_ value: UInt8) { data.append(value) }
+
+    public mutating func u16(_ value: UInt16) {
+        data.append(UInt8(value >> 8))
+        data.append(UInt8(value & 0xFF))
+    }
+
+    public mutating func u32(_ value: UInt32) {
+        for shift in stride(from: 24, through: 0, by: -8) { data.append(UInt8((value >> UInt32(shift)) & 0xFF)) }
+    }
+
+    public mutating func u64(_ value: UInt64) {
+        for shift in stride(from: 56, through: 0, by: -8) { data.append(UInt8((value >> UInt64(shift)) & 0xFF)) }
+    }
+
+    public mutating func bytes<C: Collection>(_ bytes: C) where C.Element == UInt8 { data.append(contentsOf: bytes) }
+}
+
+public struct ByteReader {
+    private let data: Data
+    private var position: Data.Index
+
+    public init(_ data: Data) {
+        self.data = data
+        position = data.startIndex
+    }
+
+    public var remaining: Int { data.endIndex - position }
+
+    private mutating func take(_ count: Int) throws -> Data.SubSequence {
+        guard count >= 0, remaining >= count else { throw ProtocolError.truncated }
+        defer { position += count }
+        return data[position..<(position + count)]
+    }
+
+    public mutating func u8() throws -> UInt8 { try take(1).first! }
+
+    public mutating func u16() throws -> UInt16 {
+        try take(2).reduce(0) { ($0 << 8) | UInt16($1) }
+    }
+
+    public mutating func u32() throws -> UInt32 {
+        try take(4).reduce(0) { ($0 << 8) | UInt32($1) }
+    }
+
+    public mutating func u64() throws -> UInt64 {
+        try take(8).reduce(0) { ($0 << 8) | UInt64($1) }
+    }
+
+    public mutating func bytes(_ count: Int) throws -> Data { Data(try take(count)) }
+
+    public mutating func rest() -> Data { (try? bytes(remaining)) ?? Data() }
+}
+
+// MARK: - TCP control framing
+
+/// `[magic "TM":2][version:1][type:1][length:u32][payload]`
+public struct ControlFrame: Equatable {
+    public var type: ControlMessageType
+    public var payload: Data
+
+    public init(type: ControlMessageType, payload: Data = Data()) {
+        self.type = type
+        self.payload = payload
+    }
+
+    public static func maxPayload(for type: ControlMessageType) -> Int {
+        type == .tcpVideoFrame ? ProtocolConstants.maxTcpVideoPayload : ProtocolConstants.maxTcpPayload
+    }
+
+    public func encode() -> Data {
+        var writer = ByteWriter(capacity: ProtocolConstants.tcpHeaderSize + payload.count)
+        writer.bytes(ProtocolConstants.tcpMagic)
+        writer.u8(ProtocolConstants.version)
+        writer.u8(type.rawValue)
+        writer.u32(UInt32(payload.count))
+        writer.bytes(payload)
+        return writer.data
+    }
+
+    /// Returns `nil` while the buffer holds less than one whole frame. Throws as soon as the header
+    /// is invalid, so a hostile length is rejected before anything is buffered for it.
+    public static func decode(from buffer: Data) throws -> (frame: ControlFrame, bytesConsumed: Int)? {
+        guard buffer.count >= ProtocolConstants.tcpHeaderSize else {
+            // Fail fast on garbage even before the header is complete.
+            for (offset, byte) in buffer.prefix(2).enumerated() where byte != ProtocolConstants.tcpMagic[offset] {
+                throw ProtocolError.invalidMagic
+            }
+            return nil
+        }
+        var reader = ByteReader(buffer)
+        guard try reader.u8() == ProtocolConstants.tcpMagic[0], try reader.u8() == ProtocolConstants.tcpMagic[1] else {
+            throw ProtocolError.invalidMagic
+        }
+        let version = try reader.u8()
+        guard version == ProtocolConstants.version else { throw ProtocolError.unsupportedVersion(version) }
+        let rawType = try reader.u8()
+        guard let type = ControlMessageType(rawValue: rawType) else { throw ProtocolError.unknownMessageType(rawType) }
+        let length = Int(try reader.u32())
+        guard length <= maxPayload(for: type) else { throw ProtocolError.payloadTooLarge(length) }
+        guard reader.remaining >= length else { return nil }
+        let payload = try reader.bytes(length)
+        return (ControlFrame(type: type, payload: payload), ProtocolConstants.tcpHeaderSize + length)
+    }
+}
+
+// MARK: - Control payloads
+
+public struct HelloPayload: Equatable {
+    public static let size = 10
+    public var udpPort: UInt16
+    public var width: UInt16
+    public var height: UInt16
+    public var fps: UInt8
+    public var bitrateKbps: UInt16
+    public var transport: TransportMode
+
+    public init(udpPort: UInt16, width: UInt16, height: UInt16, fps: UInt8, bitrateKbps: UInt16, transport: TransportMode) {
+        self.udpPort = udpPort
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.bitrateKbps = bitrateKbps
+        self.transport = transport
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u16(udpPort)
+        w.u16(width)
+        w.u16(height)
+        w.u8(fps)
+        w.u16(bitrateKbps)
+        w.u8(transport.rawValue)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> HelloPayload {
+        var r = ByteReader(data)
+        let udpPort = try r.u16(), width = try r.u16(), height = try r.u16()
+        let fps = try r.u8(), bitrate = try r.u16(), rawTransport = try r.u8()
+        guard let transport = TransportMode(rawValue: rawTransport) else {
+            throw ProtocolError.invalidValue("transport=\(rawTransport)")
+        }
+        return HelloPayload(udpPort: udpPort, width: width, height: height, fps: fps, bitrateKbps: bitrate, transport: transport)
+    }
+}
+
+public struct AuthOkPayload: Equatable {
+    public static let size = 14
+    public var sessionId: UInt64
+    public var width: UInt16
+    public var height: UInt16
+    public var fps: UInt8
+    public var transport: TransportMode
+
+    public init(sessionId: UInt64, width: UInt16, height: UInt16, fps: UInt8, transport: TransportMode) {
+        self.sessionId = sessionId
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.transport = transport
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u64(sessionId)
+        w.u16(width)
+        w.u16(height)
+        w.u8(fps)
+        w.u8(transport.rawValue)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> AuthOkPayload {
+        var r = ByteReader(data)
+        let sessionId = try r.u64(), width = try r.u16(), height = try r.u16(), fps = try r.u8(), raw = try r.u8()
+        guard let transport = TransportMode(rawValue: raw) else { throw ProtocolError.invalidValue("transport=\(raw)") }
+        return AuthOkPayload(sessionId: sessionId, width: width, height: height, fps: fps, transport: transport)
+    }
+}
+
+/// SPS / PPS as raw NAL units (no start code).
+public struct VideoConfigPayload: Equatable {
+    public var sps: Data
+    public var pps: Data
+
+    public init(sps: Data, pps: Data) {
+        self.sps = sps
+        self.pps = pps
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: 4 + sps.count + pps.count)
+        w.u16(UInt16(sps.count))
+        w.bytes(sps)
+        w.u16(UInt16(pps.count))
+        w.bytes(pps)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> VideoConfigPayload {
+        var r = ByteReader(data)
+        let sps = try r.bytes(Int(try r.u16()))
+        let pps = try r.bytes(Int(try r.u16()))
+        guard !sps.isEmpty, !pps.isEmpty else { throw ProtocolError.invalidValue("empty parameter set") }
+        return VideoConfigPayload(sps: sps, pps: pps)
+    }
+}
+
+public struct RequestIdrPayload: Equatable {
+    public var lastGoodSeq: UInt32
+
+    public init(lastGoodSeq: UInt32) { self.lastGoodSeq = lastGoodSeq }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: 4)
+        w.u32(lastGoodSeq)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> RequestIdrPayload {
+        var r = ByteReader(data)
+        return RequestIdrPayload(lastGoodSeq: try r.u32())
+    }
+}
+
+public struct UpdateParamsPayload: Equatable {
+    public var fps: UInt8
+    public var bitrateKbps: UInt16
+
+    public init(fps: UInt8, bitrateKbps: UInt16) {
+        self.fps = fps
+        self.bitrateKbps = bitrateKbps
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: 3)
+        w.u8(fps)
+        w.u16(bitrateKbps)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> UpdateParamsPayload {
+        var r = ByteReader(data)
+        return UpdateParamsPayload(fps: try r.u8(), bitrateKbps: try r.u16())
+    }
+
+    /// Server-side bounds: fps ∈ {30, 60}, bitrate ∈ 1000...6000 kbps.
+    public func validated() throws -> UpdateParamsPayload {
+        guard ProtocolConstants.validFps.contains(Int(fps)) else { throw ProtocolError.invalidValue("fps=\(fps)") }
+        guard ProtocolConstants.bitrateRangeKbps.contains(Int(bitrateKbps)) else {
+            throw ProtocolError.invalidValue("bitrateKbps=\(bitrateKbps)")
+        }
+        return self
+    }
+}
+
+public struct PingPayload: Equatable {
+    public var timestampMs: UInt64
+
+    public init(timestampMs: UInt64) { self.timestampMs = timestampMs }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: 8)
+        w.u64(timestampMs)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> PingPayload {
+        var r = ByteReader(data)
+        return PingPayload(timestampMs: try r.u64())
+    }
+}
+
+public struct VideoFlags: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    public static let keyframe = VideoFlags(rawValue: 1 << 0)
+    public static let endOfFrame = VideoFlags(rawValue: 1 << 1)
+}
+
+/// Prefix of a TCP_VIDEO_FRAME payload; the Annex-B frame follows it.
+public struct TcpVideoFrameHeader: Equatable {
+    public static let size = 13
+    public var frameSeq: UInt32
+    public var flags: VideoFlags
+    public var ptsUs: UInt64
+
+    public init(frameSeq: UInt32, flags: VideoFlags, ptsUs: UInt64) {
+        self.frameSeq = frameSeq
+        self.flags = flags
+        self.ptsUs = ptsUs
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u32(frameSeq)
+        w.u8(flags.rawValue)
+        w.u64(ptsUs)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> (TcpVideoFrameHeader, Data) {
+        var r = ByteReader(data)
+        let header = TcpVideoFrameHeader(frameSeq: try r.u32(), flags: VideoFlags(rawValue: try r.u8()), ptsUs: try r.u64())
+        return (header, r.rest())
+    }
+}
+
+// MARK: - UDP video datagrams
+
+/// 28-byte header: magic "TV", version, flags, sessionId, frameSeq, fragIdx, fragCount, ptsUs.
+public struct UdpVideoHeader: Equatable {
+    public var flags: VideoFlags
+    public var sessionId: UInt64
+    public var frameSeq: UInt32
+    public var fragIdx: UInt16
+    public var fragCount: UInt16
+    public var ptsUs: UInt64
+
+    public init(flags: VideoFlags, sessionId: UInt64, frameSeq: UInt32, fragIdx: UInt16, fragCount: UInt16, ptsUs: UInt64) {
+        self.flags = flags
+        self.sessionId = sessionId
+        self.frameSeq = frameSeq
+        self.fragIdx = fragIdx
+        self.fragCount = fragCount
+        self.ptsUs = ptsUs
+    }
+
+    public func encode(into data: inout Data) {
+        var w = ByteWriter(capacity: ProtocolConstants.udpHeaderSize)
+        w.bytes(ProtocolConstants.udpMagic)
+        w.u8(ProtocolConstants.version)
+        w.u8(flags.rawValue)
+        w.u64(sessionId)
+        w.u32(frameSeq)
+        w.u16(fragIdx)
+        w.u16(fragCount)
+        w.u64(ptsUs)
+        data.append(w.data)
+    }
+
+    /// Returns nil for anything malformed: wrong magic/version, fragCount 0 or above the limit,
+    /// fragIdx out of range, or a datagram larger than the protocol allows.
+    public static func decode(from datagram: Data) -> UdpVideoHeader? {
+        guard datagram.count >= ProtocolConstants.udpHeaderSize,
+              datagram.count <= ProtocolConstants.maxUdpDatagram else { return nil }
+        var r = ByteReader(datagram)
+        guard let m0 = try? r.u8(), let m1 = try? r.u8(), m0 == ProtocolConstants.udpMagic[0], m1 == ProtocolConstants.udpMagic[1],
+              let version = try? r.u8(), version == ProtocolConstants.version,
+              let flags = try? r.u8(), let sessionId = try? r.u64(), let frameSeq = try? r.u32(),
+              let fragIdx = try? r.u16(), let fragCount = try? r.u16(), let ptsUs = try? r.u64()
+        else { return nil }
+        guard fragCount > 0, Int(fragCount) <= ProtocolConstants.maxFragments, fragIdx < fragCount else { return nil }
+        return UdpVideoHeader(
+            flags: VideoFlags(rawValue: flags), sessionId: sessionId, frameSeq: frameSeq,
+            fragIdx: fragIdx, fragCount: fragCount, ptsUs: ptsUs)
+    }
+}
+
+public enum PacketFragmenter {
+    /// Splits one Annex-B frame into datagrams of at most 1200 bytes. Every fragment except the
+    /// last carries exactly `maxUdpPayload` bytes, which lets the client place fragments by index
+    /// into a pre-allocated buffer. Returns [] for empty frames or frames above `maxFrameBytes`.
+    public static func fragment(frameData: Data, sessionId: UInt64, frameSeq: UInt32, ptsUs: UInt64, isKeyframe: Bool) -> [Data] {
+        let chunk = ProtocolConstants.maxUdpPayload
+        guard !frameData.isEmpty, frameData.count <= ProtocolConstants.maxFrameBytes else { return [] }
+        let count = (frameData.count + chunk - 1) / chunk
+        var packets = [Data]()
+        packets.reserveCapacity(count)
+        var offset = frameData.startIndex
+        for index in 0..<count {
+            let end = min(offset + chunk, frameData.endIndex)
+            var flags: VideoFlags = isKeyframe ? [.keyframe] : []
+            if index == count - 1 { flags.insert(.endOfFrame) }
+            var packet = Data()
+            packet.reserveCapacity(ProtocolConstants.udpHeaderSize + (end - offset))
+            UdpVideoHeader(
+                flags: flags, sessionId: sessionId, frameSeq: frameSeq,
+                fragIdx: UInt16(index), fragCount: UInt16(count), ptsUs: ptsUs
+            ).encode(into: &packet)
+            packet.append(frameData[offset..<end])
+            packets.append(packet)
+            offset = end
+        }
+        return packets
+    }
+}
+
+// MARK: - Pairing
+
+public enum PairingCrypto {
+    public static func randomBytes(_ count: Int) -> Data {
+        var bytes = [UInt8](repeating: 0, count: count)
+        let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
+        precondition(status == errSecSuccess, "SecRandomCopyBytes failed: \(status)")
+        return Data(bytes)
+    }
+
+    private static func randomUInt32() -> UInt32 {
+        randomBytes(4).reduce(0) { ($0 << 8) | UInt32($1) }
+    }
+
+    /// Uniform 000000–999999 (rejection sampling removes modulo bias).
+    public static func generatePin6() -> String {
+        let limit = UInt32.max - (UInt32.max % 1_000_000)
+        var value = randomUInt32()
+        while value >= limit { value = randomUInt32() }
+        return String(format: "%06u", value % 1_000_000)
+    }
+
+    public static func isValidPin(_ pin: String) -> Bool {
+        pin.utf8.count == 6 && pin.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
+    }
+
+    public static func generateNonce32() -> Data { randomBytes(32) }
+
+    public static func generateSessionId() -> UInt64 {
+        while true {
+            let id = randomBytes(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+            if id != 0 { return id }
+        }
+    }
+
+    /// HMAC-SHA256(key = UTF8(pin), message = nonce || "tabmon-v1").
+    public static func computeProof(pin: String, nonce: Data) -> Data {
+        var message = nonce
+        message.append(ProtocolConstants.authMessageSuffix)
+        let mac = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: Data(pin.utf8)))
+        return Data(mac)
+    }
+
+    /// Constant-time comparison so response timing reveals nothing about the expected proof.
+    public static func verifyProof(pin: String, nonce: Data, proof: Data) -> Bool {
+        let expected = [UInt8](computeProof(pin: pin, nonce: nonce))
+        let given = [UInt8](proof)
+        guard given.count == expected.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<expected.count { diff |= expected[i] ^ given[i] }
+        return diff == 0
+    }
+}
+
+/// 5 failed proofs from one IP within 60 s lock that IP out for 30 s.
+/// Not thread-safe: use it from the control server's queue only.
+public final class AuthRateLimiter {
+    public let maxFailures: Int
+    public let windowMs: UInt64
+    public let cooldownMs: UInt64
+    private var failures: [String: [UInt64]] = [:]
+    private var blockedUntil: [String: UInt64] = [:]
+
+    public init(maxFailures: Int = 5, windowMs: UInt64 = 60_000, cooldownMs: UInt64 = 30_000) {
+        self.maxFailures = maxFailures
+        self.windowMs = windowMs
+        self.cooldownMs = cooldownMs
+    }
+
+    public func isBlocked(ip: String, nowMs: UInt64) -> Bool {
+        guard let until = blockedUntil[ip] else { return false }
+        if nowMs < until { return true }
+        blockedUntil[ip] = nil
+        return false
+    }
+
+    public func recordFailure(ip: String, nowMs: UInt64) {
+        prune(nowMs: nowMs)
+        var recent = (failures[ip] ?? []).filter { Self.age($0, now: nowMs) < windowMs }
+        recent.append(nowMs)
+        if recent.count >= maxFailures {
+            blockedUntil[ip] = nowMs + cooldownMs
+            failures[ip] = nil
+        } else {
+            failures[ip] = recent
+        }
+    }
+
+    public func recordSuccess(ip: String) {
+        failures[ip] = nil
+        blockedUntil[ip] = nil
+    }
+
+    /// Saturating age so a timestamp from the "future" can never underflow and trap.
+    private static func age(_ time: UInt64, now: UInt64) -> UInt64 { now > time ? now - time : 0 }
+
+    /// Bounds memory: forget IPs whose last failure is outside the window.
+    private func prune(nowMs: UInt64) {
+        failures = failures.filter { _, times in times.contains { Self.age($0, now: nowMs) < windowMs } }
+        blockedUntil = blockedUntil.filter { _, until in until > nowMs }
+    }
+}
+
+/// Lets at most one forced keyframe through per `minIntervalNs` (150 ms by default).
+public final class IdrThrottle {
+    public let minIntervalNs: UInt64
+    private var lastAllowedNs: UInt64?
+
+    public init(minIntervalNs: UInt64 = ProtocolConstants.minIdrIntervalNs) {
+        self.minIntervalNs = minIntervalNs
+    }
+
+    public func shouldAllow(nowNs: UInt64) -> Bool {
+        if let last = lastAllowedNs, nowNs >= last, nowNs - last < minIntervalNs { return false }
+        lastAllowedNs = nowNs
+        return true
+    }
+
+    public func reset() { lastAllowedNs = nil }
+}
