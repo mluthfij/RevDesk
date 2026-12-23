@@ -145,17 +145,17 @@ aplikasi terbuka.
 
 ## Kontrol sentuh
 
-| Gerakan di tablet | Di Mac |
-|---|---|
-| Ketuk | Klik kiri di titik itu |
-| Ketuk dua kali / tiga kali | Klik ganda / klik tiga kali. Mac yang menghitung, dengan jeda klik ganda dari pengaturan macOS |
-| Sentuh lalu geser | Drag tombol kiri, ditekan di titik sentuhan pertama (memindah jendela, memilih teks) |
-| Tahan diam ~0,5 detik | Klik kanan, ditandai getaran singkat. Lamanya mengikuti pengaturan "Touch & hold delay" Android (di SM-T285 ini 0,4 detik) |
-| Ketuk dua jari | Klik kanan di antara kedua jari |
-| Geser dua jari | Scroll yang mengikuti jari seperti di HP, apa pun pengaturan "natural scrolling" Mac. Usapan cepat terus meluncur dan melambat; sentuh layar untuk menghentikannya |
-| Geser tiga jari ke atas / bawah | **Mission Control** (`Ctrl+↑`) / **App Exposé** (`Ctrl+↓`) |
-| Geser tiga jari ke kiri / kanan | Pindah Space kanan (`Ctrl+→`) / kiri (`Ctrl+←`), searah trackpad Mac |
-| Ketuk tiga jari | Tampilkan/sembunyikan HUD (hanya di tablet) |
+| Gerakan di tablet | Mode Trackpad (default) | Mode Sentuh |
+|---|---|---|
+| Geser 1 jari | Gerakkan kursor secara **relatif** dari mana saja (kursor tidak lompat ke titik sentuh; bisa lintas ke layar MacBook juga) | Drag tombol kiri langsung di titik sentuh |
+| Ketuk 1 jari | Klik kiri di posisi kursor saat ini | Klik kiri di titik sentuh |
+| Ketuk dua kali | Klik ganda di posisi kursor saat ini | Klik ganda di titik sentuh |
+| Ketuk lalu segera geser (tap-drag) | Drag tombol kiri dari posisi kursor saat ini | — (gunakan geser 1 jari langsung) |
+| Tahan diam (~0,5 dtk) / ketuk 2 jari | Klik kanan di posisi kursor saat ini | Klik kanan di titik sentuh / tengah jari |
+| Geser 2 jari | Scroll di posisi kursor saat ini (tanpa memindahkan kursor) | Scroll di bawah kedua jari |
+| Geser 3 jari atas / bawah | **Mission Control** (`Ctrl+↑`) / **App Exposé** (`Ctrl+↓`) | Sama |
+| Geser 3 jari kiri / kanan | Pindah Space kanan (`Ctrl+→`) / kiri (`Ctrl+←`) | Sama |
+| Ketuk 3 jari | Tampilkan/sembunyikan HUD & tombol ganti **Mode: Trackpad / Sentuh** | Sama |
 
 - Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
 - Posisi sentuhan dipetakan ke layar "TabMon SM-T285". Dalam mode Mirror, posisi dipetakan ke layar yang dicerminkan.
@@ -180,8 +180,8 @@ aplikasi terbuka.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (54 test);
-  - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 23 test pengenal gerakan sentuh.
+  - `cd mac-host && swift test` (56 test);
+  - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 31 test pengenal gerakan sentuh.
 
 ## Tuning Wi-Fi
 
