@@ -68,6 +68,9 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var patternTimer: DispatchSourceTimer?
     private var patternPool: [CVPixelBuffer] = []
     private var patternIndex = 0
+    private var flushTimer: DispatchSourceTimer?
+    private var flushRemaining = 0
+    private var streamFps = 60
 
     // Encoder-thread state (guarded by targetLock).
     private let targetLock = NSLock()
@@ -83,6 +86,12 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private static let refinementDelayNs: UInt64 = 120_000_000
     private static let refinementSpacingNs: UInt64 = 60_000_000
     private static let maxRefinements = 4
+    /// The SM-T285's decoder, like many hardware decoders, outputs a frame only once the next one
+    /// arrives. When the screen stops changing, the last change (a keystroke, the cursor's final
+    /// position, a recovery keyframe) would wait on the tablet until the first idle refinement,
+    /// 120 ms later. So the last frame is repeated as soon as no newer frame follows within about
+    /// one frame interval, which pushes it out. Repeats of unchanged pixels are near-empty P-frames.
+    private static let flushRepeats = 2
     private static let tickInterval: DispatchTimeInterval = .milliseconds(50)
     private static let statsEveryTicks = 100  // 5 s
 
@@ -260,6 +269,9 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         videoQueue.async {
             self.patternTimer?.cancel()
             self.patternTimer = nil
+            self.flushTimer?.cancel()
+            self.flushTimer = nil
+            self.flushRemaining = 0
             self.encoder?.stop()
             self.encoder = nil
             self.lastPixelBuffer = nil
@@ -295,6 +307,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     private func createEncoder(_ stream: NegotiatedStream) {
         encoder?.stop()
+        streamFps = stream.fps
         let encoder = VideoEncoder(width: config.width, height: config.height, fps: stream.fps, bitrateKbps: stream.bitrateKbps) {
             [weak self] frame in self?.handleEncoded(frame)
         }
@@ -332,6 +345,37 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         lastCaptureNs = Self.now()
         refinementsSent = 0
         encode(pixelBuffer)
+        scheduleFlush(repeats: Self.flushRepeats)
+    }
+
+    /// Arms the repeat that pushes the newest frame out of the tablet's decoder if nothing newer is
+    /// encoded first. Every capture re-arms it, so during motion it never fires.
+    private func scheduleFlush(repeats: Int) {
+        flushRemaining = repeats
+        let timer: DispatchSourceTimer
+        if let existing = flushTimer {
+            timer = existing
+        } else {
+            timer = DispatchSource.makeTimerSource(flags: .strict, queue: videoQueue)
+            timer.setEventHandler { [weak self] in self?.flushTick() }
+            timer.schedule(deadline: .distantFuture, repeating: .never)
+            timer.resume()
+            flushTimer = timer
+        }
+        // A quarter interval of slack so a capture that is merely a little late wins the race.
+        let delayNs = 1_000_000_000 / max(streamFps, 1) * 5 / 4
+        timer.schedule(deadline: .now() + .nanoseconds(delayNs), repeating: .never, leeway: .milliseconds(1))
+    }
+
+    private func flushTick() {
+        guard flushRemaining > 0, let pixelBuffer = lastPixelBuffer, encoder != nil else { return }
+        flushRemaining -= 1
+        encode(pixelBuffer)
+        if flushRemaining > 0 {
+            flushTimer?.schedule(
+                deadline: .now() + .nanoseconds(1_000_000_000 / max(streamFps, 1)), repeating: .never,
+                leeway: .milliseconds(1))
+        }
     }
 
     private func encode(_ pixelBuffer: CVPixelBuffer) {
@@ -356,6 +400,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         encoder.forceKeyframe()
         if let pixelBuffer = lastPixelBuffer, now &- lastCaptureNs > 20_000_000 {
             encode(pixelBuffer)
+            scheduleFlush(repeats: Self.flushRepeats)
         }
     }
 
@@ -370,6 +415,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
             if sinceCapture >= Self.refinementDelayNs, sinceEncode >= Self.refinementSpacingNs {
                 refinementsSent += 1
                 encode(pixelBuffer)
+                scheduleFlush(repeats: 1)  // or the sharpest refinement stays inside the decoder
             }
         }
 
@@ -451,6 +497,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
             self.client = client
             self.videoQueue.async {
                 self.encoder?.update(fps: fps, bitrateKbps: bitrateKbps)
+                self.streamFps = fps
                 if fpsChanged, self.patternTimer != nil { self.startPattern(fps: fps) }
             }
             if fpsChanged, let capture = self.capture {
