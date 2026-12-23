@@ -5,8 +5,14 @@ import XCTest
 /// which is what keeps the Swift host and the Android client wire-compatible.
 enum Vectors {
     static let pingFrameHex = "544d0109000000080102030405060708"
-    static let helloPayloadHex = "c350" + "0500" + "0320" + "3c" + "09c4" + "00"
-    static let authOkPayloadHex = "112233445566778805000320" + "3c00"
+    /// v1 as first released: no trailing capabilities / input-state byte.
+    static let helloPayloadV1Hex = "c350" + "0500" + "0320" + "3c" + "09c4" + "00"
+    static let authOkPayloadV1Hex = "112233445566778805000320" + "3c00"
+    static let helloPayloadHex = helloPayloadV1Hex + "01"  // capabilities: touch input
+    static let authOkPayloadHex = authOkPayloadV1Hex + "02"  // input state: active
+    static let inputPointerHex = "01" + "00" + "8000" + "4000"  // down, left, (0x8000, 0x4000)
+    static let inputScrollHex = "01" + "fed4" + "04b0" + "1234" + "abcd"  // began, dx -300, dy 1200
+    static let inputStatusHex = "01"  // needs permission
     static let udpHeaderHex = "54560103" + "1122334455667788" + "0a0b0c0d" + "0001" + "0002" + "0000000000bc614e"
     static let proofPin123456Hex = "ff8c15304ce699eeaf1c5c3b775441befa89eb67e7f8b84a5f86b69b2d38f92a"
     static let nonce0to31 = Data((0..<32).map { UInt8($0) })
@@ -102,16 +108,60 @@ final class ControlFrameTests: XCTestCase {
 
 final class PayloadTests: XCTestCase {
     func testHelloMatchesSharedVector() throws {
-        let hello = HelloPayload(udpPort: 50_000, width: 1280, height: 800, fps: 60, bitrateKbps: 2_500, transport: .udp)
+        let hello = HelloPayload(
+            udpPort: 50_000, width: 1280, height: 800, fps: 60, bitrateKbps: 2_500, transport: .udp,
+            capabilities: .touchInput)
         XCTAssertEqual(hello.encode().hex, Vectors.helloPayloadHex)
         XCTAssertEqual(try HelloPayload.decode(hello.encode()), hello)
         XCTAssertThrowsError(try HelloPayload.decode(Data([0xC3, 0x50])))
     }
 
+    func testHelloFromOlderTabletHasNoCapabilities() throws {
+        let hello = try HelloPayload.decode(Data(hex: Vectors.helloPayloadV1Hex))
+        XCTAssertEqual(hello.capabilities, [])
+        XCTAssertEqual(hello.bitrateKbps, 2_500)
+    }
+
     func testAuthOkMatchesSharedVector() throws {
-        let ok = AuthOkPayload(sessionId: 0x1122_3344_5566_7788, width: 1280, height: 800, fps: 60, transport: .udp)
+        let ok = AuthOkPayload(
+            sessionId: 0x1122_3344_5566_7788, width: 1280, height: 800, fps: 60, transport: .udp, inputState: .active)
         XCTAssertEqual(ok.encode().hex, Vectors.authOkPayloadHex)
         XCTAssertEqual(try AuthOkPayload.decode(ok.encode()), ok)
+    }
+
+    func testAuthOkFromOlderHostMeansNoTouchInput() throws {
+        XCTAssertEqual(try AuthOkPayload.decode(Data(hex: Vectors.authOkPayloadV1Hex)).inputState, .unavailable)
+        XCTAssertEqual(try AuthOkPayload.decode(Data(hex: Vectors.authOkPayloadV1Hex + "09")).inputState, .unavailable)
+    }
+
+    func testInputPayloadsMatchSharedVectors() throws {
+        let pointer = InputPointerPayload(action: .down, button: .left, x: 0x8000, y: 0x4000)
+        XCTAssertEqual(pointer.encode().hex, Vectors.inputPointerHex)
+        XCTAssertEqual(try InputPointerPayload.decode(pointer.encode()), pointer)
+
+        let scroll = InputScrollPayload(phase: .began, dx: -300, dy: 1_200, x: 0x1234, y: 0xABCD)
+        XCTAssertEqual(scroll.encode().hex, Vectors.inputScrollHex)
+        XCTAssertEqual(try InputScrollPayload.decode(scroll.encode()), scroll)
+
+        XCTAssertEqual(InputStatusPayload(state: .needsPermission).encode().hex, Vectors.inputStatusHex)
+        XCTAssertEqual(try InputStatusPayload.decode(Data(hex: "03")).state, .dryRun)
+    }
+
+    func testInputPayloadsRejectBadValues() {
+        XCTAssertThrowsError(try InputPointerPayload.decode(Data(hex: "0300" + "0000" + "0000")))  // action 3
+        XCTAssertThrowsError(try InputPointerPayload.decode(Data(hex: "0102" + "0000" + "0000")))  // button 2
+        XCTAssertThrowsError(try InputPointerPayload.decode(Data(hex: "0100" + "0000")))  // truncated
+        XCTAssertThrowsError(try InputScrollPayload.decode(Data(hex: "07" + "0000" + "0000" + "0000" + "0000")))  // phase 7
+        XCTAssertThrowsError(try InputScrollPayload.decode(Data(hex: "02" + "0000")))  // truncated
+    }
+
+    func testInputMessagesAreKnownControlFrames() throws {
+        for type in [ControlMessageType.inputPointer, .inputScroll, .inputStatus] {
+            let frame = ControlFrame(type: type, payload: Data([1, 2]))
+            XCTAssertEqual(try XCTUnwrap(ControlFrame.decode(from: frame.encode())).frame, frame)
+        }
+        XCTAssertEqual(ControlMessageType.inputPointer.rawValue, 0x0D)
+        XCTAssertEqual(ControlMessageType.inputStatus.rawValue, 0x0F)
     }
 
     func testVideoConfigRoundTripAndTruncation() throws {
@@ -298,5 +348,47 @@ final class IdrThrottleTests: XCTestCase {
         XCTAssertFalse(throttle.shouldAllow(nowNs: t0 + 149_999_999))
         XCTAssertTrue(throttle.shouldAllow(nowNs: t0 + 150_000_000))
         XCTAssertFalse(throttle.shouldAllow(nowNs: t0 + 200_000_000))
+    }
+}
+
+final class InputMappingTests: XCTestCase {
+    func testCornersMapInsideTheDisplay() {
+        let bounds = CGRect(x: 1512, y: 0, width: 1280, height: 800)  // right of a 1512-wide main display
+        XCTAssertEqual(InputMapping.point(x: 0, y: 0, in: bounds), CGPoint(x: 1512, y: 0))
+        XCTAssertEqual(InputMapping.point(x: 65_535, y: 65_535, in: bounds), CGPoint(x: 1512 + 1279, y: 799))
+        let middle = InputMapping.point(x: 32_768, y: 32_768, in: bounds)
+        XCTAssertEqual(middle.x, 1512 + 640, accuracy: 0.1)
+        XCTAssertEqual(middle.y, 400, accuracy: 0.1)
+    }
+
+    func testHiDpiDisplayUsesPoints() {
+        let bounds = CGRect(x: -640, y: -400, width: 640, height: 400)  // 1280x800 pixels at 2x, left-above main
+        let p = InputMapping.point(x: 32_768, y: 0, in: bounds)
+        XCTAssertEqual(p.x, -320, accuracy: 0.1)
+        XCTAssertEqual(p.y, -400)
+    }
+
+    func testScrollDistanceFollowsTheFingers() {
+        let d = InputMapping.distance(dx: -6_554, dy: 13_107, in: CGSize(width: 1280, height: 800))
+        XCTAssertEqual(d.dx, -128, accuracy: 0.1)  // a tenth of the width, to the left
+        XCTAssertEqual(d.dy, 160, accuracy: 0.1)  // a fifth of the height, down
+    }
+}
+
+final class ClickCounterTests: XCTestCase {
+    func testDoubleAndTripleClick() {
+        var clicks = ClickCounter()
+        XCTAssertEqual(clicks.press(.left, at: CGPoint(x: 100, y: 100), now: 10.0, interval: 0.5), 1)
+        XCTAssertEqual(clicks.press(.left, at: CGPoint(x: 110, y: 104), now: 10.3, interval: 0.5), 2)
+        XCTAssertEqual(clicks.press(.left, at: CGPoint(x: 104, y: 98), now: 10.6, interval: 0.5), 3)
+        XCTAssertEqual(clicks.press(.left, at: CGPoint(x: 104, y: 98), now: 10.9, interval: 0.5), 3)  // capped
+    }
+
+    func testSlowFarOrOtherButtonStartsOver() {
+        var clicks = ClickCounter()
+        _ = clicks.press(.left, at: CGPoint(x: 100, y: 100), now: 1.0, interval: 0.5)
+        XCTAssertEqual(clicks.press(.left, at: CGPoint(x: 100, y: 100), now: 1.6, interval: 0.5), 1)  // too slow
+        XCTAssertEqual(clicks.press(.left, at: CGPoint(x: 140, y: 100), now: 1.8, interval: 0.5), 1)  // too far
+        XCTAssertEqual(clicks.press(.right, at: CGPoint(x: 140, y: 100), now: 1.9, interval: 0.5), 1)  // other button
     }
 }

@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import Security
@@ -52,6 +53,38 @@ public enum ControlMessageType: UInt8, Sendable {
     case pong = 0x0A
     case tcpVideoFrame = 0x0B
     case disconnect = 0x0C
+    /// Touch input, tablet → host. Only sent after AUTH_OK reported touch as usable.
+    case inputPointer = 0x0D
+    case inputScroll = 0x0E
+    /// Host → tablet: the touch input state changed (only to tablets that declared touch input).
+    case inputStatus = 0x0F
+}
+
+/// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
+/// it ignore the byte, and a HELLO without it decodes as no capabilities, so either side may be
+/// older than the other.
+public struct ClientCapabilities: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    public static let touchInput = ClientCapabilities(rawValue: 1 << 0)
+}
+
+/// Whether touches on the tablet drive the Mac's pointer. Optional trailing AUTH_OK byte (absent
+/// from older hosts, which means `.unavailable`), then INPUT_STATUS whenever it changes.
+public enum InputState: UInt8, Sendable {
+    /// Host without touch support, started with --no-input, or a tablet that did not ask for it.
+    case unavailable = 0
+    /// macOS has not granted Accessibility (post events) to the app that runs tabmon-host.
+    case needsPermission = 1
+    case active = 2
+    /// --test-pattern: touches are logged by the host, never posted to macOS.
+    case dryRun = 3
+
+    /// Unknown future values read as unavailable rather than failing the session.
+    public init(wire: UInt8) { self = InputState(rawValue: wire) ?? .unavailable }
+
+    public var acceptsInput: Bool { self == .active || self == .dryRun }
 }
 
 public enum TransportMode: UInt8, Sendable {
@@ -100,6 +133,8 @@ public struct ByteWriter {
         for shift in stride(from: 56, through: 0, by: -8) { data.append(UInt8((value >> UInt64(shift)) & 0xFF)) }
     }
 
+    public mutating func i16(_ value: Int16) { u16(UInt16(bitPattern: value)) }
+
     public mutating func bytes<C: Collection>(_ bytes: C) where C.Element == UInt8 { data.append(contentsOf: bytes) }
 }
 
@@ -133,6 +168,8 @@ public struct ByteReader {
     public mutating func u64() throws -> UInt64 {
         try take(8).reduce(0) { ($0 << 8) | UInt64($1) }
     }
+
+    public mutating func i16() throws -> Int16 { Int16(bitPattern: try u16()) }
 
     public mutating func bytes(_ count: Int) throws -> Data { Data(try take(count)) }
 
@@ -194,21 +231,27 @@ public struct ControlFrame: Equatable {
 // MARK: - Control payloads
 
 public struct HelloPayload: Equatable {
-    public static let size = 10
+    /// 10 bytes from v1's first release, plus the optional capabilities byte.
+    public static let size = 11
     public var udpPort: UInt16
     public var width: UInt16
     public var height: UInt16
     public var fps: UInt8
     public var bitrateKbps: UInt16
     public var transport: TransportMode
+    public var capabilities: ClientCapabilities
 
-    public init(udpPort: UInt16, width: UInt16, height: UInt16, fps: UInt8, bitrateKbps: UInt16, transport: TransportMode) {
+    public init(
+        udpPort: UInt16, width: UInt16, height: UInt16, fps: UInt8, bitrateKbps: UInt16, transport: TransportMode,
+        capabilities: ClientCapabilities = []
+    ) {
         self.udpPort = udpPort
         self.width = width
         self.height = height
         self.fps = fps
         self.bitrateKbps = bitrateKbps
         self.transport = transport
+        self.capabilities = capabilities
     }
 
     public func encode() -> Data {
@@ -219,6 +262,7 @@ public struct HelloPayload: Equatable {
         w.u8(fps)
         w.u16(bitrateKbps)
         w.u8(transport.rawValue)
+        w.u8(capabilities.rawValue)
         return w.data
     }
 
@@ -229,24 +273,33 @@ public struct HelloPayload: Equatable {
         guard let transport = TransportMode(rawValue: rawTransport) else {
             throw ProtocolError.invalidValue("transport=\(rawTransport)")
         }
-        return HelloPayload(udpPort: udpPort, width: width, height: height, fps: fps, bitrateKbps: bitrate, transport: transport)
+        let capabilities = ClientCapabilities(rawValue: r.remaining > 0 ? try r.u8() : 0)
+        return HelloPayload(
+            udpPort: udpPort, width: width, height: height, fps: fps, bitrateKbps: bitrate, transport: transport,
+            capabilities: capabilities)
     }
 }
 
 public struct AuthOkPayload: Equatable {
-    public static let size = 14
+    /// 14 bytes from v1's first release, plus the optional input state byte.
+    public static let size = 15
     public var sessionId: UInt64
     public var width: UInt16
     public var height: UInt16
     public var fps: UInt8
     public var transport: TransportMode
+    public var inputState: InputState
 
-    public init(sessionId: UInt64, width: UInt16, height: UInt16, fps: UInt8, transport: TransportMode) {
+    public init(
+        sessionId: UInt64, width: UInt16, height: UInt16, fps: UInt8, transport: TransportMode,
+        inputState: InputState = .unavailable
+    ) {
         self.sessionId = sessionId
         self.width = width
         self.height = height
         self.fps = fps
         self.transport = transport
+        self.inputState = inputState
     }
 
     public func encode() -> Data {
@@ -256,6 +309,7 @@ public struct AuthOkPayload: Equatable {
         w.u16(height)
         w.u8(fps)
         w.u8(transport.rawValue)
+        w.u8(inputState.rawValue)
         return w.data
     }
 
@@ -263,7 +317,9 @@ public struct AuthOkPayload: Equatable {
         var r = ByteReader(data)
         let sessionId = try r.u64(), width = try r.u16(), height = try r.u16(), fps = try r.u8(), raw = try r.u8()
         guard let transport = TransportMode(rawValue: raw) else { throw ProtocolError.invalidValue("transport=\(raw)") }
-        return AuthOkPayload(sessionId: sessionId, width: width, height: height, fps: fps, transport: transport)
+        let inputState = InputState(wire: r.remaining > 0 ? try r.u8() : 0)
+        return AuthOkPayload(
+            sessionId: sessionId, width: width, height: height, fps: fps, transport: transport, inputState: inputState)
     }
 }
 
@@ -357,6 +413,154 @@ public struct PingPayload: Equatable {
     public static func decode(_ data: Data) throws -> PingPayload {
         var r = ByteReader(data)
         return PingPayload(timestampMs: try r.u64())
+    }
+}
+
+// MARK: - Touch input
+
+public enum PointerAction: UInt8, Sendable {
+    /// Moves the pointer; with a button held this is a drag.
+    case move = 0
+    case down = 1
+    case up = 2
+}
+
+public enum PointerButton: UInt8, Sendable {
+    case left = 0
+    case right = 1
+}
+
+/// Positions are fractions of the video frame: 0 = left/top edge, 65535 = right/bottom edge, so
+/// the host maps them onto the display whatever its size or HiDPI mode.
+public struct InputPointerPayload: Equatable, Sendable {
+    public static let size = 6
+    public var action: PointerAction
+    public var button: PointerButton
+    public var x: UInt16
+    public var y: UInt16
+
+    public init(action: PointerAction, button: PointerButton, x: UInt16, y: UInt16) {
+        self.action = action
+        self.button = button
+        self.x = x
+        self.y = y
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u8(action.rawValue)
+        w.u8(button.rawValue)
+        w.u16(x)
+        w.u16(y)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> InputPointerPayload {
+        var r = ByteReader(data)
+        let rawAction = try r.u8(), rawButton = try r.u8()
+        guard let action = PointerAction(rawValue: rawAction) else { throw ProtocolError.invalidValue("pointer action=\(rawAction)") }
+        guard let button = PointerButton(rawValue: rawButton) else { throw ProtocolError.invalidValue("pointer button=\(rawButton)") }
+        return InputPointerPayload(action: action, button: button, x: try r.u16(), y: try r.u16())
+    }
+}
+
+/// A two-finger scroll gesture and the momentum the tablet adds after a flick, in the phases
+/// macOS uses for trackpad scrolling.
+public enum ScrollPhase: UInt8, Sendable {
+    case began = 1
+    case changed = 2
+    case ended = 3
+    case momentumBegan = 4
+    case momentum = 5
+    case momentumEnded = 6
+}
+
+/// `dx`/`dy`: how far the fingers moved, in 1/65535 of the video width/height (positive = right /
+/// down; content follows the fingers). `x`/`y`: where the fingers are, as in INPUT_POINTER.
+public struct InputScrollPayload: Equatable, Sendable {
+    public static let size = 9
+    public var phase: ScrollPhase
+    public var dx: Int16
+    public var dy: Int16
+    public var x: UInt16
+    public var y: UInt16
+
+    public init(phase: ScrollPhase, dx: Int16, dy: Int16, x: UInt16, y: UInt16) {
+        self.phase = phase
+        self.dx = dx
+        self.dy = dy
+        self.x = x
+        self.y = y
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u8(phase.rawValue)
+        w.i16(dx)
+        w.i16(dy)
+        w.u16(x)
+        w.u16(y)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> InputScrollPayload {
+        var r = ByteReader(data)
+        let rawPhase = try r.u8()
+        guard let phase = ScrollPhase(rawValue: rawPhase) else { throw ProtocolError.invalidValue("scroll phase=\(rawPhase)") }
+        return InputScrollPayload(phase: phase, dx: try r.i16(), dy: try r.i16(), x: try r.u16(), y: try r.u16())
+    }
+}
+
+public struct InputStatusPayload: Equatable, Sendable {
+    public var state: InputState
+
+    public init(state: InputState) { self.state = state }
+
+    public func encode() -> Data { Data([state.rawValue]) }
+
+    public static func decode(_ data: Data) throws -> InputStatusPayload {
+        var r = ByteReader(data)
+        return InputStatusPayload(state: InputState(wire: try r.u8()))
+    }
+}
+
+/// Pure geometry for touch input (unit-tested; the CGEvent side lives in the host).
+public enum InputMapping {
+    public static let fullScale = 65_535.0
+
+    /// A normalized position on a display's bounds (global points), kept inside the display so
+    /// the pointer never lands on a neighbouring one.
+    public static func point(x: UInt16, y: UInt16, in bounds: CGRect) -> CGPoint {
+        CGPoint(
+            x: min(bounds.minX + Double(x) / fullScale * bounds.width, bounds.maxX - 1),
+            y: min(bounds.minY + Double(y) / fullScale * bounds.height, bounds.maxY - 1))
+    }
+
+    /// Normalized finger movement in points on a display of `size`.
+    public static func distance(dx: Int16, dy: Int16, in size: CGSize) -> (dx: Double, dy: Double) {
+        (Double(dx) / fullScale * size.width, Double(dy) / fullScale * size.height)
+    }
+}
+
+/// macOS counts multi-clicks itself only for real hardware; synthesized events carry the count.
+/// A press is part of a double/triple click when it follows the previous press of the same button
+/// within the system's double-click interval and lands close to it (fingers are not precise).
+public struct ClickCounter {
+    public static let maxDistance = 24.0  // points
+    public private(set) var count = 0
+    private var lastDownAt = -Double.infinity
+    private var lastPoint = CGPoint.zero
+    private var lastButton: PointerButton?
+
+    public init() {}
+
+    public mutating func press(_ button: PointerButton, at point: CGPoint, now: Double, interval: Double) -> Int {
+        let close = hypot(point.x - lastPoint.x, point.y - lastPoint.y) <= Self.maxDistance
+        count = button == lastButton && now - lastDownAt <= interval && close ? min(count + 1, 3) : 1
+        lastDownAt = now
+        lastPoint = point
+        lastButton = button
+        return count
     }
 }
 
