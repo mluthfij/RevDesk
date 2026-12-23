@@ -27,6 +27,7 @@ public final class ProtocolAndReassemblerTest {
     static final String INPUT_POINTER_HEX = "01" + "00" + "8000" + "4000"; // down, left, (0x8000, 0x4000)
     static final String INPUT_SCROLL_HEX = "01" + "fed4" + "04b0" + "1234" + "abcd"; // began, dx -300, dy 1200
     static final String INPUT_STATUS_HEX = "01"; // needs permission
+    static final String INPUT_SWIPE_HEX = "03" + "01" + "8000" + "4000"; // 3 fingers, up, (0x8000, 0x4000)
     static final String UDP_HEADER_HEX = "54560103" + "1122334455667788" + "0a0b0c0d" + "0001" + "0002" + "0000000000bc614e";
     static final String VIDEO_CONFIG_HEX = "0004" + "6742c01f" + "0004" + "68ce3c80";
     static final String PROOF_123456_HEX = "ff8c15304ce699eeaf1c5c3b775441befa89eb67e7f8b84a5f86b69b2d38f92a";
@@ -131,6 +132,9 @@ public final class ProtocolAndReassemblerTest {
         assertHex(Protocol.encodeInputPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, 0x8000, 0x4000),
                 INPUT_POINTER_HEX, "pointer");
         assertHex(Protocol.encodeInputScroll(Protocol.SCROLL_BEGAN, -300, 1200, 0x1234, 0xABCD), INPUT_SCROLL_HEX, "scroll");
+        assertHex(Protocol.encodeInputSwipe(3, Protocol.SWIPE_UP, 0x8000, 0x4000), INPUT_SWIPE_HEX, "swipe");
+        assertHex(Protocol.encodeControlFrame(Protocol.MSG_INPUT_SWIPE, fromHex(INPUT_SWIPE_HEX)),
+                "544d011000000006" + INPUT_SWIPE_HEX, "swipe frame");
         byte[] status = fromHex(INPUT_STATUS_HEX);
         assertEq(Protocol.decodeInputStatus(status, 1), Protocol.INPUT_NEEDS_PERMISSION, "status");
         assertEq(Protocol.decodeInputStatus(fromHex("03"), 1), Protocol.INPUT_DRY_RUN, "dry run");
@@ -226,7 +230,7 @@ public final class ProtocolAndReassemblerTest {
         expectWireErrorKind(oversized, Protocol.WireFormatException.TOO_LARGE, "oversized control frame");
         expectWireErrorKind(fromHex("00"), Protocol.WireFormatException.INVALID_MAGIC, "bad first magic byte alone");
         expectWireErrorKind(fromHex("544d0209" + "00000000"), Protocol.WireFormatException.UNSUPPORTED_VERSION, "version 2");
-        expectWireErrorKind(fromHex("544d0110" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x10");
+        expectWireErrorKind(fromHex("544d0111" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x11");
         expectWireErrorKind(fromHex("544d0100" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x00");
         expectWireErrorKind(fromHex("544d0109" + "80000000"), Protocol.WireFormatException.TOO_LARGE, "negative as int");
     }

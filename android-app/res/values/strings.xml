@@ -24,7 +24,7 @@
     <string name="connect">Hubungkan</string>
     <string name="touch_label">Sentuh</string>
     <string name="touch_check">Sentuh layar mengontrol Mac</string>
-    <string name="usage_hint">Dengan sentuh aktif: ketuk = klik, ketuk dua kali = klik ganda, sentuh lalu geser = drag, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll, ketuk tiga jari = info &amp; tombol putus. Tanpa sentuh: ketuk dua kali = info. Tombol Kembali = putus.</string>
+    <string name="usage_hint">Dengan sentuh aktif: ketuk = klik, ketuk dua kali = klik ganda, sentuh lalu geser = drag, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll, geser tiga jari = Mission Control/Exposé/Spaces, ketuk tiga jari = info &amp; tombol putus. Tanpa sentuh: ketuk dua kali = info. Tombol Kembali = putus.</string>
     <string name="security_hint">Video dikirim tanpa enkripsi, dan dengan sentuh aktif tablet ini bisa mengendalikan Mac. Pakai hanya di Wi-Fi pribadi yang tepercaya.</string>
     <string name="hud_fps">FPS</string>
     <string name="hud_bitrate">Bitrate</string>

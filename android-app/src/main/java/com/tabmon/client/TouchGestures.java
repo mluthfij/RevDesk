@@ -11,6 +11,7 @@ package com.tabmon.client;
  * two-finger tap           right click between the fingers
  * two-finger move          scroll that follows the fingers; a flick glides on
  * three-finger tap         show / hide the HUD (stays on the tablet)
+ * three-finger swipe       Mission Control (up), App Exposé (down), Space right/left (left/right)
  * </pre>
  *
  * <p>Nothing but the cursor position reaches the Mac until the gesture is known: a tap is sent
@@ -40,6 +41,9 @@ final class TouchGestures {
         /** Protocol.SCROLL_*, finger travel since the last call and the fingers' position, wire units. */
         void scroll(int phase, int dx, int dy, int x, int y);
 
+        /** Three-finger swipe: direction is Protocol.SWIPE_*, x/y are wire units. */
+        void swipe(int fingers, int direction, int x, int y);
+
         void toggleHud();
 
         /** A long press just became a right click: time for haptic feedback. */
@@ -48,6 +52,8 @@ final class TouchGestures {
 
     /** Longest multi-finger touch, first finger down to last finger up, that still counts as a tap. */
     static final long MULTI_TAP_MS = 600;
+    /** Minimum three-finger centroid travel to trigger a swipe (avoids misfiring on a jittery tap). */
+    static final float SWIPE_DP = 40f;
 
     /** Momentum loses this factor of its speed every millisecond (iOS's normal deceleration). */
     static final double DECAY_PER_MS = 0.998;
@@ -79,6 +85,7 @@ final class TouchGestures {
 
     private final Sink sink;
     private final float slop;
+    private final float swipeThreshold;
     private final long longPressMs;
     private final double minFlingSpeed;
     private final double maxFlingSpeed;
@@ -139,6 +146,7 @@ final class TouchGestures {
     TouchGestures(Sink sink, float touchSlopPx, long longPressMs, float density) {
         this.sink = sink;
         this.slop = touchSlopPx;
+        this.swipeThreshold = Math.max(touchSlopPx * 3f, SWIPE_DP * density);
         this.longPressMs = longPressMs;
         minFlingSpeed = MIN_FLING_DP_PER_MS * density;
         maxFlingSpeed = MAX_FLING_DP_PER_MS * density;
@@ -260,8 +268,13 @@ final class TouchGestures {
                 break;
             case MULTI:
             case SCROLLING:
+                int previousMax = maxPointers;
                 maxPointers = Math.max(maxPointers, count);
                 resetCentroid(count, xs, ys, -1);
+                if (state == MULTI && maxPointers > previousMax && !fingersMoved) {
+                    tapX = centroidX;
+                    tapY = centroidY;
+                }
                 break;
             default:
                 break; // a drag keeps following its first finger; ignored stays ignored
@@ -296,6 +309,22 @@ final class TouchGestures {
                     int id = ids[i];
                     if (id >= 0 && id < MAX_POINTER_ID && Math.hypot(xs[i] - startX[id], ys[i] - startY[id]) > slop) {
                         fingersMoved = true;
+                    }
+                }
+                // Three fingers moving together trigger a Mac trackpad-style swipe once per gesture.
+                if (maxPointers == 3 && count >= 3) {
+                    double absX = Math.abs(travelX);
+                    double absY = Math.abs(travelY);
+                    if (Math.max(absX, absY) >= swipeThreshold) {
+                        int direction;
+                        if (absX >= absY) {
+                            direction = travelX < 0 ? Protocol.SWIPE_LEFT : Protocol.SWIPE_RIGHT;
+                        } else {
+                            direction = travelY < 0 ? Protocol.SWIPE_UP : Protocol.SWIPE_DOWN;
+                        }
+                        state = IGNORING;
+                        sink.swipe(3, direction, wireX(tapX), wireY(tapY));
+                        break;
                     }
                 }
                 // Two fingers moving together scroll; apart or together (a pinch) they do not.

@@ -64,6 +64,8 @@ public final class Protocol {
     public static final int MSG_INPUT_SCROLL = 0x0E;
     /** Host → tablet: the touch input state changed. */
     public static final int MSG_INPUT_STATUS = 0x0F;
+    /** Three-finger swipe gesture, tablet → host (Mission Control / App Exposé / Spaces). */
+    public static final int MSG_INPUT_SWIPE = 0x10;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -86,6 +88,11 @@ public final class Protocol {
     public static final int SCROLL_MOMENTUM_BEGAN = 4;
     public static final int SCROLL_MOMENTUM = 5;
     public static final int SCROLL_MOMENTUM_ENDED = 6;
+
+    public static final int SWIPE_UP = 1;
+    public static final int SWIPE_DOWN = 2;
+    public static final int SWIPE_LEFT = 3;
+    public static final int SWIPE_RIGHT = 4;
 
     /** Positions and distances on the wire are fractions of the video frame, 0..65535. */
     public static final int INPUT_FULL_SCALE = 65_535;
@@ -214,7 +221,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_INPUT_STATUS) {
+                if (type < MSG_HELLO || type > MSG_INPUT_SWIPE) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -332,6 +339,16 @@ public final class Protocol {
         putU16(p, 3, dy & 0xFFFF);
         putU16(p, 5, x);
         putU16(p, 7, y);
+        return p;
+    }
+
+    /** fingers: 3; direction: SWIPE_*; x, y: gesture location in 0..65535 across the video frame. */
+    public static byte[] encodeInputSwipe(int fingers, int direction, int x, int y) {
+        byte[] p = new byte[6];
+        p[0] = (byte) fingers;
+        p[1] = (byte) direction;
+        putU16(p, 2, x);
+        putU16(p, 4, y);
         return p;
     }
 

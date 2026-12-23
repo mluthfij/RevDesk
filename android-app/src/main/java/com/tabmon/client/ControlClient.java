@@ -116,6 +116,11 @@ public final class ControlClient {
         if (connection != null) connection.sendInput(Protocol.MSG_INPUT_SCROLL, Protocol.encodeInputScroll(phase, dx, dy, x, y));
     }
 
+    public void sendSwipe(int fingers, int direction, int x, int y) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_INPUT_SWIPE, Protocol.encodeInputSwipe(fingers, direction, x, y));
+    }
+
     public boolean isAuthenticated() {
         Connection connection = current;
         return connection != null && connection.authenticated;

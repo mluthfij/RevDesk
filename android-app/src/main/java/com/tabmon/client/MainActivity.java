@@ -654,6 +654,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         @Override
+        public void swipe(int fingers, int direction, int x, int y) {
+            control.sendSwipe(fingers, direction, x, y);
+        }
+
+        @Override
         public void toggleHud() {
             MainActivity.this.toggleHud();
         }
@@ -676,7 +681,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             case Protocol.INPUT_ACTIVE:
                 message = (previous == Protocol.INPUT_NEEDS_PERMISSION ? "Izin diberikan. " : "")
                         + "Sentuh aktif: ketuk = klik, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll, "
-                        + "ketuk tiga jari = info.";
+                        + "geser tiga jari = Mission Control/Exposé/Spaces, ketuk tiga jari = info.";
                 break;
             case Protocol.INPUT_DRY_RUN:
                 message = "Mode uji: sentuhan hanya dicatat di terminal Mac, tidak menggerakkan apa pun. Ketuk tiga jari = info.";

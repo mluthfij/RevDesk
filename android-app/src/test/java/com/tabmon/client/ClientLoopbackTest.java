@@ -305,6 +305,10 @@ public final class ClientLoopbackTest {
                 assertEq(scroll[0] & 0xFF, Protocol.SCROLL_CHANGED, "scroll phase");
                 assertEq((int) (short) Protocol.u16(scroll, 1), -300, "scroll dx keeps its sign");
                 assertEq(Protocol.u16(scroll, 3), 1200, "scroll dy");
+                control.sendSwipe(3, Protocol.SWIPE_LEFT, 0x8000, 0x4000);
+                byte[] swipe = host.expect(Protocol.MSG_INPUT_SWIPE);
+                check(Arrays.equals(swipe, Protocol.encodeInputSwipe(3, Protocol.SWIPE_LEFT, 0x8000, 0x4000)),
+                        "three-finger swipe payload matches wire format");
             } finally {
                 control.disconnect();
             }

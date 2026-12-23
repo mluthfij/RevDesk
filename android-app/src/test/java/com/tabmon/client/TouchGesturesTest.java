@@ -24,6 +24,10 @@ public final class TouchGesturesTest {
         run("two-finger tap right-clicks between the fingers", TouchGesturesTest::twoFingerTap);
         run("slow two-finger touch is not a tap", TouchGesturesTest::slowTwoFingerTouch);
         run("three-finger tap toggles the HUD", TouchGesturesTest::threeFingerTap);
+        run("three-finger swipe up/down/left/right triggers once", TouchGesturesTest::threeFingerSwipes);
+        run("three-finger swipe picks the dominant axis", TouchGesturesTest::threeFingerSwipeDominantAxis);
+        run("three-finger short move neither taps nor swipes", TouchGesturesTest::threeFingerShortMove);
+        run("three-finger pinch neither swipes nor toggles HUD", TouchGesturesTest::threeFingerPinch);
         run("two-finger scroll follows the fingers", TouchGesturesTest::twoFingerScroll);
         run("lifting one finger keeps scrolling without a jump", TouchGesturesTest::liftOneFingerWhileScrolling);
         run("flick glides, slows down and ends", TouchGesturesTest::flickGlides);
@@ -140,6 +144,61 @@ public final class TouchGesturesTest {
         f.lift(110, 0);
         f.up(120, 2);
         f.expect("move 100,100", "hud");
+    }
+
+    static void threeFingerSwipes() {
+        float[][] dirs = {{0, -50}, {0, 50}, {-50, 0}, {50, 0}};
+        String[] names = {"UP", "DOWN", "LEFT", "RIGHT"};
+        for (int d = 0; d < dirs.length; d++) {
+            Fixture f = new Fixture();
+            f.down(0, 0, 400, 250);
+            f.add(10, 1, 500, 250);
+            f.add(20, 2, 600, 250);
+            f.moveAll(40, dirs[d][0] / 2f, dirs[d][1] / 2f); // 25 px: under 40 px threshold
+            f.expect("move 400,250");
+            f.moveAll(60, dirs[d][0] / 2f, dirs[d][1] / 2f); // 50 px: fires swipe once
+            f.moveAll(80, dirs[d][0], dirs[d][1]); // continuing drag does not fire again
+            f.lift(100, 2);
+            f.lift(110, 1);
+            f.up(120, 0);
+            f.expect("move 400,250", "swipe 3 " + names[d] + " 500,250");
+        }
+    }
+
+    static void threeFingerSwipeDominantAxis() {
+        Fixture f = new Fixture();
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.add(20, 2, 600, 250);
+        f.moveAll(40, -50, -30); // mostly left
+        f.lift(80, 2);
+        f.lift(90, 1);
+        f.up(100, 0);
+        f.expect("move 400,250", "swipe 3 LEFT 500,250");
+    }
+
+    static void threeFingerShortMove() {
+        Fixture f = new Fixture();
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.add(20, 2, 600, 250);
+        f.moveAll(40, 0, -25); // past slop (10) so not a tap, below swipe threshold (40)
+        f.lift(80, 2);
+        f.lift(90, 1);
+        f.up(100, 0);
+        f.expect("move 400,250");
+    }
+
+    static void threeFingerPinch() {
+        Fixture f = new Fixture();
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.add(20, 2, 600, 250);
+        f.set(0, 340, 250).set(2, 660, 250).moveEvent(40); // centroid stays at (500,250)
+        f.lift(80, 2);
+        f.lift(90, 1);
+        f.up(100, 0);
+        f.expect("move 400,250");
     }
 
     static void twoFingerScroll() {
@@ -334,6 +393,11 @@ public final class TouchGesturesTest {
         }
 
         @Override
+        public void swipe(int fingers, int direction, int x, int y) {
+            log.add("swipe " + fingers + " " + SWIPES[direction] + " " + px(x, W) + "," + px(y, H));
+        }
+
+        @Override
         public void toggleHud() {
             log.add("hud");
         }
@@ -345,6 +409,7 @@ public final class TouchGesturesTest {
     }
 
     private static final String[] PHASES = {"?", "BEGAN", "CHANGED", "ENDED", "MOMENTUM_BEGAN", "MOMENTUM", "MOMENTUM_ENDED"};
+    private static final String[] SWIPES = {"?", "UP", "DOWN", "LEFT", "RIGHT"};
 
     /** Keeps the fingers on the glass and turns each step into the MotionEvent Android would send. */
     static final class Fixture {
