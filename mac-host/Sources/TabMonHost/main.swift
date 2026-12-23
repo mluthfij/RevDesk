@@ -13,6 +13,7 @@ struct CLIOptions {
     var hiDPI = false
     var verbose = false
     var name: String?
+    var testPattern = false
     var probeDisplay = false
     var probeSeconds = 60.0
     var selftestOutput: String?
@@ -31,6 +32,8 @@ struct CLIOptions {
           --pin NNNNNN         PIN tetap 6 digit (default: acak setiap start)
           --name TEKS          nama Bonjour (default: "TabMon @ <nama Mac>")
           --verbose            log debug
+          --test-pattern       kirim pola bergerak sintetis (tanpa layar virtual, tanpa rekam layar):
+                               uji Wi-Fi, decoder dan latensi tablet
           --probe-display      uji layar virtual saja, lalu keluar (--probe-seconds N, default 60)
           --selftest-encode F  encode frame sintetis ke file Annex-B F (cek encoder), lalu keluar
           --help
@@ -67,6 +70,7 @@ struct CLIOptions {
             case "--name": options.name = try value(argument)
             case "--hidpi": options.hiDPI = true
             case "--verbose": options.verbose = true
+            case "--test-pattern": options.testPattern = true
             case "--probe-display": options.probeDisplay = true
             case "--probe-seconds": options.probeSeconds = Double(try integer(argument, 1...600))
             case "--selftest-encode": options.selftestOutput = try value(argument)
@@ -92,6 +96,7 @@ struct CLIError: Error, CustomStringConvertible {
 
 // MARK: - Entry point
 
+setvbuf(stdout, nil, _IOLBF, 0)  // the banner must show up at once even when piped to a file or tee
 let options: CLIOptions
 do {
     options = try CLIOptions.parse(CommandLine.arguments)
@@ -135,8 +140,9 @@ if options.probeDisplay {
     dispatchMain()
 }
 
-// Screen Recording is mandatory; fail fast with instructions instead of streaming nothing.
-guard CGPreflightScreenCaptureAccess() else {
+// Screen Recording is mandatory (except for the synthetic test pattern); fail fast with
+// instructions instead of streaming nothing.
+guard options.testPattern || CGPreflightScreenCaptureAccess() else {
     _ = CGRequestScreenCaptureAccess()
     Log.error(ScreenCaptureError.permissionDenied.localizedDescription)
     exit(1)
@@ -147,7 +153,7 @@ let serviceName = options.name ?? "TabMon @ \(Host.current().localizedName ?? "M
 let session = HostSession(config: HostConfiguration(
     port: options.port, width: options.width, height: options.height, defaultFps: options.fps,
     defaultBitrateKbps: options.bitrateKbps, graceSeconds: options.graceSeconds, pin: pin,
-    hiDPI: options.hiDPI, serviceName: serviceName))
+    hiDPI: options.hiDPI, serviceName: serviceName, testPattern: options.testPattern))
 
 let addresses = NetworkInfo.lanAddresses()
 print("""
@@ -156,8 +162,9 @@ print("""
     │  Alamat Mac : \(addresses.isEmpty ? "(tidak ada jaringan LAN aktif)" : addresses.map { "\($0.address) (\($0.name))" }.joined(separator: ", "))
     │  Port       : \(options.port)   Bonjour: "\(serviceName)"
     │  PIN        : \(pin)
-    │  Layar      : \(options.width)x\(options.height)\(options.hiDPI ? " HiDPI" : "") @ 60 Hz, default \(options.fps) fps / \(options.bitrateKbps) kbps
+    │  Layar      : \(options.testPattern ? "TEST PATTERN " : "")\(options.width)x\(options.height)\(options.hiDPI ? " HiDPI" : "") @ 60 Hz, default \(options.fps) fps / \(options.bitrateKbps) kbps
     │  Keamanan   : video UDP tidak dienkripsi — pakai hanya di Wi-Fi pribadi yang tepercaya.
+    │  Izin macOS : Screen Recording + Local Network (Jaringan Lokal) untuk aplikasi terminal ini.
     └─ Ctrl+C untuk berhenti.
 
     """)

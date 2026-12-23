@@ -33,7 +33,7 @@ enum EncoderSelfTest {
         }
 
         // Render the frames up front so the encode loop runs at a true real-time pace.
-        let pool = (0..<60).compactMap { makeFrame(width: width, height: height, index: $0) }
+        let pool = TestPattern.makePool(width: width, height: height, count: 60)
         guard pool.count == 60 else {
             Log.error("Gagal membuat pixel buffer uji")
             return 1
@@ -71,33 +71,5 @@ enum EncoderSelfTest {
         }
         Log.info("Ditulis ke \(outputPath)")
         return received == frames ? 0 : 1
-    }
-
-    /// Grey gradient with a moving bright bar and fine stripes (text-like detail).
-    private static func makeFrame(width: Int, height: Int, index: Int) -> CVPixelBuffer? {
-        var buffer: CVPixelBuffer?
-        let attributes: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
-        guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                                  attributes as CFDictionary, &buffer) == kCVReturnSuccess, let buffer
-        else { return nil }
-        CVPixelBufferLockBaseAddress(buffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-
-        let lumaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
-        let luma = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)!.assumingMemoryBound(to: UInt8.self)
-        let barX = (index * 12) % width
-        for y in 0..<height {
-            let row = luma + y * lumaStride
-            for x in 0..<width {
-                var value = 16 + (x + y) * 200 / (width + height)
-                if abs(x - barX) < 40 { value = 235 }
-                if y % 16 < 2 && x % 7 == 0 { value = 40 }
-                row[x] = UInt8(value)
-            }
-        }
-        let chromaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
-        let chroma = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)!.assumingMemoryBound(to: UInt8.self)
-        for y in 0..<(height / 2) { memset(chroma + y * chromaStride, 128, width) }
-        return buffer
     }
 }

@@ -17,6 +17,9 @@ struct HostConfiguration {
     var pin: String
     var hiDPI: Bool
     var serviceName: String
+    /// Stream a synthetic moving pattern instead of a virtual display: checks Wi-Fi, decoder and
+    /// latency on the tablet without capturing any screen (and without macOS' Extend prompt).
+    var testPattern = false
 }
 
 /// Orchestrates virtual display ↔ capture ↔ encoder ↔ network.
@@ -49,6 +52,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var generation = 0
     private var graceWorkItem: DispatchWorkItem?
     private var powerAssertion: IOPMAssertionID = 0
+    private var patternActive = false
 
     // videoQueue state.
     private var encoder: VideoEncoder?
@@ -61,6 +65,9 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let keyframeThrottle = IdrThrottle()
     private var ticker: DispatchSourceTimer?
     private var ticks = 0
+    private var patternTimer: DispatchSourceTimer?
+    private var patternPool: [CVPixelBuffer] = []
+    private var patternIndex = 0
 
     // Encoder-thread state (guarded by targetLock).
     private let targetLock = NSLock()
@@ -69,6 +76,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     /// After a frame is lost the tablet cannot decode anything until the next IDR, so P-frames are
     /// not even sent: that bandwidth goes to the keyframe instead.
     private var skipUntilKeyframe = false
+    private var warnedLocalNetwork = false
 
     /// After the screen stops changing, re-encode the last frame a few times so the encoder can
     /// spend the idle bandwidth sharpening text that was blurred during motion.
@@ -100,8 +108,13 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
         // The control server starts first so the tablet can connect while macOS asks about the display.
         try server.start()
-        display.onTerminated = { [weak self] in self?.displayTerminated() }
-        ensureDisplay()
+        if config.testPattern {
+            displayOnline = true
+            Log.info("Mode test pattern: tanpa layar virtual dan tanpa merekam layar; tablet menerima pola bergerak sintetis.")
+        } else {
+            display.onTerminated = { [weak self] in self?.displayTerminated() }
+            ensureDisplay()
+        }
 
         let timer = DispatchSource.makeTimerSource(queue: videoQueue)
         timer.schedule(deadline: .now() + Self.tickInterval, repeating: Self.tickInterval)
@@ -126,7 +139,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     }
 
     private func ensureDisplay() {
-        guard !display.isRunning else { return }
+        guard !config.testPattern, !display.isRunning else { return }
         displayOnline = false
         do {
             let displayID = try display.start()
@@ -178,7 +191,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         setTarget(nil)
         stopStreaming()
         udpSender.close()
-        guard config.graceSeconds >= 0 else { return }
+        guard config.graceSeconds >= 0, !config.testPattern else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.client == nil else { return }
             Log.info("Tablet tidak kembali dalam \(self.config.graceSeconds) detik: layar virtual dilepas.")
@@ -190,7 +203,19 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     }
 
     private func startStreamingIfReady() {
-        guard let client, displayOnline, capture == nil, let displayID = display.displayID else { return }
+        guard let client, displayOnline else { return }
+        if config.testPattern {
+            guard !patternActive else { return }
+            patternActive = true
+            generation += 1
+            let stream = client.stream
+            videoQueue.sync {
+                createEncoder(stream)
+                startPattern(fps: stream.fps)
+            }
+            return
+        }
+        guard capture == nil, let displayID = display.displayID else { return }
         generation += 1
         let generation = self.generation
         let stream = client.stream
@@ -227,11 +252,14 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     private func stopStreaming() {
         generation += 1
+        patternActive = false
         if let capture {
             self.capture = nil
             Task { await capture.stop() }
         }
         videoQueue.async {
+            self.patternTimer?.cancel()
+            self.patternTimer = nil
             self.encoder?.stop()
             self.encoder = nil
             self.lastPixelBuffer = nil
@@ -243,6 +271,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         targetLock.lock()
         target = newTarget
         skipUntilKeyframe = false
+        warnedLocalNetwork = false
         targetLock.unlock()
     }
 
@@ -281,6 +310,21 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         refinementsSent = Self.maxRefinements
         keyframePending = false
         keyframeThrottle.reset()
+    }
+
+    /// Feeds pre-rendered synthetic frames at the stream's rate, as if they had been captured.
+    private func startPattern(fps: Int) {
+        patternTimer?.cancel()
+        if patternPool.isEmpty { patternPool = TestPattern.makePool(width: config.width, height: config.height, count: 120) }
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: videoQueue)
+        timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / max(fps, 1)), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.patternPool.isEmpty else { return }
+            self.patternIndex = (self.patternIndex + 1) % self.patternPool.count
+            self.handleCaptured(self.patternPool[self.patternIndex])
+        }
+        timer.resume()
+        patternTimer = timer
     }
 
     private func handleCaptured(_ pixelBuffer: CVPixelBuffer) {
@@ -366,7 +410,14 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         if !delivered {
             targetLock.lock()
             skipUntilKeyframe = true
+            let warn = target.transport == .udp && !warnedLocalNetwork && udpSender.isBlockedByLocalNetworkPrivacy
+            if warn { warnedLocalNetwork = true }
             targetLock.unlock()
+            if warn {
+                Log.warn("macOS memblokir video UDP ke tablet (\"No route to host\"): aplikasi yang menjalankan tabmon-host "
+                    + "belum punya izin Jaringan Lokal. Buka System Settings → Privacy & Security → Local Network, aktifkan "
+                    + "untuk Terminal (atau aplikasi yang Anda pakai), lalu jalankan ulang. Sementara itu tablet otomatis pindah ke TCP.")
+            }
             videoQueue.async { self.keyframePending = true }
         }
     }
@@ -398,7 +449,10 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
             client.stream.fps = fps
             client.stream.bitrateKbps = bitrateKbps
             self.client = client
-            self.videoQueue.async { self.encoder?.update(fps: fps, bitrateKbps: bitrateKbps) }
+            self.videoQueue.async {
+                self.encoder?.update(fps: fps, bitrateKbps: bitrateKbps)
+                if fpsChanged, self.patternTimer != nil { self.startPattern(fps: fps) }
+            }
             if fpsChanged, let capture = self.capture {
                 Task { try? await capture.updateFps(fps) }
             }

@@ -36,6 +36,7 @@ final class UdpVideoSender {
     private var destination = sockaddr_storage()
     private var destinationLength: socklen_t = 0
     private var stats = Stats()
+    private var lastFailure: Int32 = 0
 
     deinit { close() }
 
@@ -59,6 +60,7 @@ final class UdpVideoSender {
         fd = socketFd
         destination = address
         destinationLength = length
+        lastFailure = 0
         lock.unlock()
     }
 
@@ -96,7 +98,10 @@ final class UdpVideoSender {
                 let transient = error == ENOBUFS || error == EAGAIN || error == EWOULDBLOCK || error == EINTR
                 guard transient, DispatchTime.now().uptimeNanoseconds < deadline else {
                     stats.abortedFrames += 1
-                    if !transient { Log.debug("sendto gagal: \(String(cString: strerror(error)))") }
+                    if !transient {
+                        lastFailure = error
+                        Log.debug("sendto gagal: \(String(cString: strerror(error)))")
+                    }
                     return false
                 }
                 usleep(200)  // interface queue full: give the Wi-Fi driver a moment
@@ -104,6 +109,14 @@ final class UdpVideoSender {
         }
         stats.frames += 1
         return true
+    }
+
+    /// True when macOS refused the datagram outright. "No route to host" for a tablet that is
+    /// plainly reachable over TCP means Local Network privacy is blocking this process.
+    var isBlockedByLocalNetworkPrivacy: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastFailure == EHOSTUNREACH || lastFailure == EPERM || lastFailure == EACCES
     }
 
     func takeStats() -> Stats {
