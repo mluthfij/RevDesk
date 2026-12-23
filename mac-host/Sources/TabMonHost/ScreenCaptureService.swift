@@ -80,9 +80,9 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate {
         config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_601_4
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
         // queueDepth is the size of the surface pool, not a delivery backlog: frames are handed
-        // over as soon as they are rendered. 3 lets the encoder hold one surface while capture
-        // renders the next without stalling.
-        config.queueDepth = 3
+        // over as soon as they are rendered. 4 covers the surface the session keeps for idle
+        // refinement, the one VideoToolbox is encoding, and the one being rendered next.
+        config.queueDepth = 4
         config.showsCursor = true
         config.capturesAudio = false
         config.scalesToFit = true

@@ -1,0 +1,411 @@
+import CoreGraphics
+import CoreVideo
+import Foundation
+import IOKit.pwr_mgt
+import Network
+import TabMonCore
+
+struct HostConfiguration {
+    var port: UInt16
+    var width: Int
+    var height: Int
+    var defaultFps: Int
+    var defaultBitrateKbps: Int
+    /// < 0 keeps the virtual display for the whole run; >= 0 releases it that many seconds after
+    /// the tablet disconnects (macOS 27 may then ask "Extend or Mirror?" again on the next connect).
+    var graceSeconds: Int
+    var pin: String
+    var hiDPI: Bool
+    var serviceName: String
+}
+
+/// Orchestrates virtual display ↔ capture ↔ encoder ↔ network.
+///
+/// Threading: session state lives on the main queue (display APIs need it); frames are captured and
+/// encoded on `videoQueue`; the control server runs on its own queue; encoder output arrives on a
+/// VideoToolbox thread and only touches the lock-protected `target`.
+final class HostSession: ControlServerDelegate, @unchecked Sendable {
+    private struct ActiveClient {
+        let sessionId: UInt64
+        let request: ClientRequest
+        var stream: NegotiatedStream
+    }
+
+    private struct StreamTarget {
+        let sessionId: UInt64
+        let transport: TransportMode
+    }
+
+    private let config: HostConfiguration
+    private let display: VirtualDisplayManager
+    private let server: ControlServer
+    private let udpSender = UdpVideoSender()
+    private let videoQueue = DispatchQueue(label: "tabmon.video", qos: .userInteractive)
+
+    // Main-queue state.
+    private var displayOnline = false
+    private var client: ActiveClient?
+    private var capture: ScreenCaptureService?
+    private var generation = 0
+    private var graceWorkItem: DispatchWorkItem?
+    private var powerAssertion: IOPMAssertionID = 0
+
+    // videoQueue state.
+    private var encoder: VideoEncoder?
+    private var lastPixelBuffer: CVPixelBuffer?
+    private var lastCaptureNs: UInt64 = 0
+    private var lastEncodeNs: UInt64 = 0
+    private var lastPtsUs: UInt64 = 0
+    private var refinementsSent = 0
+    private var keyframePending = false
+    private let keyframeThrottle = IdrThrottle()
+    private var ticker: DispatchSourceTimer?
+    private var ticks = 0
+
+    // Encoder-thread state (guarded by targetLock).
+    private let targetLock = NSLock()
+    private var target: StreamTarget?
+    private var nextFrameSeq: UInt32 = 0
+    /// After a frame is lost the tablet cannot decode anything until the next IDR, so P-frames are
+    /// not even sent: that bandwidth goes to the keyframe instead.
+    private var skipUntilKeyframe = false
+
+    /// After the screen stops changing, re-encode the last frame a few times so the encoder can
+    /// spend the idle bandwidth sharpening text that was blurred during motion.
+    private static let refinementDelayNs: UInt64 = 120_000_000
+    private static let refinementSpacingNs: UInt64 = 60_000_000
+    private static let maxRefinements = 4
+    private static let tickInterval: DispatchTimeInterval = .milliseconds(50)
+    private static let statsEveryTicks = 100  // 5 s
+
+    init(config: HostConfiguration) {
+        self.config = config
+        display = VirtualDisplayManager(
+            name: "TabMon SM-T285", width: config.width, height: config.height, refreshRate: 60, hiDPI: config.hiDPI)
+        server = ControlServer(
+            port: config.port, pin: config.pin, serviceName: config.serviceName,
+            txtRecord: ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"])
+    }
+
+    // MARK: - Lifecycle (main queue)
+
+    func start() throws {
+        dispatchPrecondition(condition: .onQueue(.main))
+        server.delegate = self
+        server.onFatalError = { message in
+            DispatchQueue.main.async {
+                Log.error(message)
+                exit(1)
+            }
+        }
+        // The control server starts first so the tablet can connect while macOS asks about the display.
+        try server.start()
+        display.onTerminated = { [weak self] in self?.displayTerminated() }
+        ensureDisplay()
+
+        let timer = DispatchSource.makeTimerSource(queue: videoQueue)
+        timer.schedule(deadline: .now() + Self.tickInterval, repeating: Self.tickInterval)
+        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.resume()
+        ticker = timer
+    }
+
+    func shutdown(completion: @escaping () -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        server.stop()
+        let capture = self.capture
+        stopStreaming()
+        udpSender.close()
+        Task {
+            await capture?.stop()
+            DispatchQueue.main.async {
+                self.display.stop()
+                completion()
+            }
+        }
+    }
+
+    private func ensureDisplay() {
+        guard !display.isRunning else { return }
+        displayOnline = false
+        do {
+            let displayID = try display.start()
+            Log.info("Layar virtual 'TabMon SM-T285' dibuat (displayID \(displayID)).")
+        } catch {
+            Log.error(error.localizedDescription)
+            exit(1)
+        }
+        if !display.isOnline {
+            Log.info("macOS akan menanyakan cara memakai layar baru ini: pilih Extend / Perluas (cukup sekali; macOS mengingatnya).")
+        }
+        display.waitUntilOnline(onReminder: {
+            Log.info("Masih menunggu: pilih Extend/Perluas untuk 'TabMon SM-T285' (Control Center → Screen Mirroring, atau System Settings → Displays).")
+        }) { [weak self] online in
+            guard let self, online else { return }
+            if self.display.ensureExtended() { Log.info("Mode mirror dibatalkan: layar tablet dijadikan extended display.") }
+            self.displayOnline = true
+            Log.info("Layar virtual online: \(self.display.describeCurrentMode())")
+            self.startStreamingIfReady()
+        }
+    }
+
+    private func displayTerminated() {
+        displayOnline = false
+        stopStreaming()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.ensureDisplay() }
+    }
+
+    private func beginClientSession(request: ClientRequest, sessionId: UInt64, stream: NegotiatedStream) {
+        stopStreaming()
+        graceWorkItem?.cancel()
+        graceWorkItem = nil
+        client = ActiveClient(sessionId: sessionId, request: request, stream: stream)
+        if stream.transport == .udp {
+            do {
+                try udpSender.open(host: request.host, port: request.hello.udpPort)
+            } catch {
+                Log.error("UDP ke tablet gagal dibuka: \(error.localizedDescription)")
+            }
+        }
+        setTarget(StreamTarget(sessionId: sessionId, transport: stream.transport))
+        ensureDisplay()
+        startStreamingIfReady()
+    }
+
+    private func endClientSession(sessionId: UInt64) {
+        guard client?.sessionId == sessionId else { return }
+        client = nil
+        setTarget(nil)
+        stopStreaming()
+        udpSender.close()
+        guard config.graceSeconds >= 0 else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.client == nil else { return }
+            Log.info("Tablet tidak kembali dalam \(self.config.graceSeconds) detik: layar virtual dilepas.")
+            self.display.stop()
+            self.displayOnline = false
+        }
+        graceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(config.graceSeconds), execute: work)
+    }
+
+    private func startStreamingIfReady() {
+        guard let client, displayOnline, capture == nil, let displayID = display.displayID else { return }
+        generation += 1
+        let generation = self.generation
+        let stream = client.stream
+
+        videoQueue.sync { createEncoder(stream) }
+        let capture = ScreenCaptureService(
+            displayID: displayID, width: config.width, height: config.height, fps: stream.fps, queue: videoQueue
+        ) { [weak self] pixelBuffer, _ in
+            self?.handleCaptured(pixelBuffer)
+        }
+        capture.onStopped = { [weak self] _ in
+            DispatchQueue.main.async { self?.captureStopped(generation: generation) }
+        }
+        self.capture = capture
+        beginPowerAssertion()
+        Task {
+            do {
+                try await capture.start()
+            } catch {
+                DispatchQueue.main.async {
+                    Log.error(error.localizedDescription)
+                    self.captureStopped(generation: generation)
+                }
+            }
+        }
+    }
+
+    private func captureStopped(generation: Int) {
+        guard generation == self.generation, capture != nil else { return }
+        capture = nil
+        videoQueue.async { self.lastPixelBuffer = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.startStreamingIfReady() }
+    }
+
+    private func stopStreaming() {
+        generation += 1
+        if let capture {
+            self.capture = nil
+            Task { await capture.stop() }
+        }
+        videoQueue.async {
+            self.encoder?.stop()
+            self.encoder = nil
+            self.lastPixelBuffer = nil
+        }
+        endPowerAssertion()
+    }
+
+    private func setTarget(_ newTarget: StreamTarget?) {
+        targetLock.lock()
+        target = newTarget
+        skipUntilKeyframe = false
+        targetLock.unlock()
+    }
+
+    // MARK: - Power
+
+    /// While the tablet shows the Mac, keep the displays awake even if the Mac itself sits idle.
+    private func beginPowerAssertion() {
+        guard powerAssertion == 0 else { return }
+        IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            "TabMon: tablet sedang menampilkan layar Mac" as CFString, &powerAssertion)
+    }
+
+    private func endPowerAssertion() {
+        guard powerAssertion != 0 else { return }
+        IOPMAssertionRelease(powerAssertion)
+        powerAssertion = 0
+    }
+
+    // MARK: - Video (videoQueue)
+
+    private func createEncoder(_ stream: NegotiatedStream) {
+        encoder?.stop()
+        let encoder = VideoEncoder(width: config.width, height: config.height, fps: stream.fps, bitrateKbps: stream.bitrateKbps) {
+            [weak self] frame in self?.handleEncoded(frame)
+        }
+        encoder.onParameterSets = { [weak self] sps, pps in self?.server.sendVideoConfig(sps: sps, pps: pps) }
+        do {
+            try encoder.start()
+            self.encoder = encoder
+        } catch {
+            Log.error(error.localizedDescription)
+            self.encoder = nil
+        }
+        lastPixelBuffer = nil
+        refinementsSent = Self.maxRefinements
+        keyframePending = false
+        keyframeThrottle.reset()
+    }
+
+    private func handleCaptured(_ pixelBuffer: CVPixelBuffer) {
+        lastPixelBuffer = pixelBuffer
+        lastCaptureNs = Self.now()
+        refinementsSent = 0
+        encode(pixelBuffer)
+    }
+
+    private func encode(_ pixelBuffer: CVPixelBuffer) {
+        guard let encoder else { return }
+        var ptsUs = Self.now() / 1_000
+        if ptsUs <= lastPtsUs { ptsUs = lastPtsUs + 1 }
+        lastPtsUs = ptsUs
+        lastEncodeNs = Self.now()
+        encoder.encode(pixelBuffer: pixelBuffer, ptsUs: ptsUs)
+    }
+
+    /// Forces an IDR (throttled). If the screen is idle, the last frame is re-encoded right away so
+    /// the tablet recovers without waiting for the next on-screen change.
+    private func requestKeyframe() {
+        guard let encoder else { return }
+        let now = Self.now()
+        guard keyframeThrottle.shouldAllow(nowNs: now) else {
+            keyframePending = true
+            return
+        }
+        keyframePending = false
+        encoder.forceKeyframe()
+        if let pixelBuffer = lastPixelBuffer, now &- lastCaptureNs > 20_000_000 {
+            encode(pixelBuffer)
+        }
+    }
+
+    private func tick() {
+        ticks += 1
+        if keyframePending { requestKeyframe() }
+
+        if let pixelBuffer = lastPixelBuffer, encoder != nil, refinementsSent < Self.maxRefinements {
+            let now = Self.now()
+            let sinceCapture = now &- lastCaptureNs
+            let sinceEncode = now &- lastEncodeNs
+            if sinceCapture >= Self.refinementDelayNs, sinceEncode >= Self.refinementSpacingNs {
+                refinementsSent += 1
+                encode(pixelBuffer)
+            }
+        }
+
+        if ticks % Self.statsEveryTicks == 0, let encoder {
+            let e = encoder.takeStats()
+            let u = udpSender.takeStats()
+            guard e.frames > 0 || u.abortedFrames > 0 else { return }
+            let seconds = Double(Self.statsEveryTicks) * 0.05
+            Log.info(String(
+                format: "Stream: %.0f fps, %.0f kbps, %d keyframe, encode %.1f ms, frame gagal kirim %d",
+                Double(e.frames) / seconds, Double(e.bytes) * 8 / seconds / 1_000, e.keyframes,
+                e.frames > 0 ? Double(e.encodeLatencyUsTotal) / Double(e.frames) / 1_000 : 0, u.abortedFrames))
+        }
+    }
+
+    /// Runs on VideoToolbox's output thread.
+    private func handleEncoded(_ frame: EncodedFrame) {
+        targetLock.lock()
+        guard let target, !(skipUntilKeyframe && !frame.isKeyframe) else {
+            targetLock.unlock()
+            return
+        }
+        skipUntilKeyframe = false
+        let frameSeq = nextFrameSeq
+        nextFrameSeq &+= 1
+        targetLock.unlock()
+
+        let delivered: Bool
+        switch target.transport {
+        case .udp:
+            delivered = udpSender.send(
+                frame: frame.data, sessionId: target.sessionId, frameSeq: frameSeq, ptsUs: frame.ptsUs, isKeyframe: frame.isKeyframe)
+        case .tcp:
+            delivered = server.sendTcpVideoFrame(
+                sessionId: target.sessionId, frameSeq: frameSeq, ptsUs: frame.ptsUs, isKeyframe: frame.isKeyframe, data: frame.data)
+        }
+        // A missing frame breaks the reference chain: the next frame must be an IDR.
+        if !delivered {
+            targetLock.lock()
+            skipUntilKeyframe = true
+            targetLock.unlock()
+            videoQueue.async { self.keyframePending = true }
+        }
+    }
+
+    private static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+    // MARK: - ControlServerDelegate (control queue)
+
+    func controlServer(_ server: ControlServer, negotiate request: ClientRequest) -> NegotiatedStream {
+        let hello = request.hello
+        let fps = ProtocolConstants.validFps.contains(Int(hello.fps)) ? Int(hello.fps) : config.defaultFps
+        let bitrate = ProtocolConstants.bitrateRangeKbps.contains(Int(hello.bitrateKbps)) ? Int(hello.bitrateKbps) : config.defaultBitrateKbps
+        let transport: TransportMode = hello.transport == .udp && hello.udpPort != 0 ? .udp : .tcp
+        return NegotiatedStream(width: config.width, height: config.height, fps: fps, bitrateKbps: bitrate, transport: transport)
+    }
+
+    func controlServer(_ server: ControlServer, didAuthenticate request: ClientRequest, sessionId: UInt64, stream: NegotiatedStream) {
+        DispatchQueue.main.async { self.beginClientSession(request: request, sessionId: sessionId, stream: stream) }
+    }
+
+    func controlServer(_ server: ControlServer, didRequestKeyframeFor sessionId: UInt64) {
+        videoQueue.async { self.requestKeyframe() }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didRequestFps fps: Int, bitrateKbps: Int) {
+        DispatchQueue.main.async {
+            guard var client = self.client, client.sessionId == sessionId else { return }
+            let fpsChanged = client.stream.fps != fps
+            client.stream.fps = fps
+            client.stream.bitrateKbps = bitrateKbps
+            self.client = client
+            self.videoQueue.async { self.encoder?.update(fps: fps, bitrateKbps: bitrateKbps) }
+            if fpsChanged, let capture = self.capture {
+                Task { try? await capture.updateFps(fps) }
+            }
+        }
+    }
+
+    func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {
+        DispatchQueue.main.async { self.endClientSession(sessionId: sessionId) }
+    }
+}

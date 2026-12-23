@@ -1,47 +1,194 @@
 import CoreGraphics
 import Foundation
+import TabMonCore
 
-// Temporary entry point: only diagnostics until the full CLI session lands.
-let arguments = CommandLine.arguments
+struct CLIOptions {
+    var port = ProtocolConstants.defaultPort
+    var width = ProtocolConstants.defaultWidth
+    var height = ProtocolConstants.defaultHeight
+    var fps = ProtocolConstants.defaultFps
+    var bitrateKbps = ProtocolConstants.defaultBitrateKbps
+    var graceSeconds = -1
+    var pin: String?
+    var hiDPI = false
+    var verbose = false
+    var name: String?
+    var probeDisplay = false
+    var probeSeconds = 60.0
+    var selftestOutput: String?
 
-if let index = arguments.firstIndex(of: "--selftest-encode"), arguments.indices.contains(index + 1) {
-    exit(EncoderSelfTest.run(outputPath: arguments[index + 1]))
-}
+    static let usage = """
+        tabmon-host — jadikan tablet Android (SM-T285) layar kedua MacBook lewat Wi-Fi
 
-guard arguments.contains("--probe-display") else {
-    print("Pemakaian: tabmon-host --probe-display [--hidpi] [--probe-seconds N]")
-    exit(64)
-}
+        Pemakaian: tabmon-host [opsi]
 
-let probeSeconds = arguments.firstIndex(of: "--probe-seconds")
-    .flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil } ?? 20
+          --port N             port TCP kontrol (default \(ProtocolConstants.defaultPort))
+          --width N --height N resolusi layar virtual (default 1280x800, sama dengan panel SM-T285)
+          --fps 30|60          fps default bila tablet tidak meminta (default 60)
+          --bitrate KBPS       bitrate default 1000–6000 (default 2500)
+          --hidpi              mode Retina: tampilan "seperti" width/2 x height/2, teks lebih besar & tajam
+          --grace-seconds N    lepas layar virtual N detik setelah tablet putus (default: tetap ada selama host jalan)
+          --pin NNNNNN         PIN tetap 6 digit (default: acak setiap start)
+          --name TEKS          nama Bonjour (default: "TabMon @ <nama Mac>")
+          --verbose            log debug
+          --probe-display      uji layar virtual saja, lalu keluar (--probe-seconds N, default 60)
+          --selftest-encode F  encode frame sintetis ke file Annex-B F (cek encoder), lalu keluar
+          --help
+        """
 
-let manager = VirtualDisplayManager(
-    name: "TabMon SM-T285", width: 1280, height: 800, refreshRate: 60, hiDPI: arguments.contains("--hidpi"))
+    static func parse(_ arguments: [String]) throws -> CLIOptions {
+        var options = CLIOptions()
+        var iterator = arguments.dropFirst().makeIterator()
 
-DispatchQueue.main.async {
-    do {
-        let displayID = try manager.start()
-        Log.info("Layar virtual dibuat: displayID=\(displayID). Jika macOS bertanya cara memakai layar 'TabMon SM-T285', pilih Extend/Perluas.")
-        manager.waitUntilOnline(onReminder: { Log.info("Masih menunggu pilihan Extend di macOS…") }) { online in
-            guard online else { return }
-            if manager.ensureExtended() { Log.info("Mode mirror dibatalkan; layar dijadikan extended.") }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                Log.info("Online. Mode: \(manager.describeCurrentMode()), mirror=\(CGDisplayIsInMirrorSet(displayID) != 0)")
-                manager.stop()
-                Log.info("Layar virtual dilepas.")
+        func value(_ flag: String) throws -> String {
+            guard let next = iterator.next() else { throw CLIError("\(flag) butuh nilai") }
+            return next
+        }
+        func integer(_ flag: String, _ range: ClosedRange<Int>) throws -> Int {
+            let raw = try value(flag)
+            guard let number = Int(raw), range.contains(number) else { throw CLIError("\(flag) harus \(range.lowerBound)…\(range.upperBound), bukan \(raw)") }
+            return number
+        }
+
+        while let argument = iterator.next() {
+            switch argument {
+            case "--port": options.port = UInt16(try integer(argument, 1_024...65_535))
+            case "--width": options.width = try integer(argument, ProtocolConstants.widthRange)
+            case "--height": options.height = try integer(argument, ProtocolConstants.heightRange)
+            case "--fps":
+                options.fps = try integer(argument, 30...60)
+                guard ProtocolConstants.validFps.contains(options.fps) else { throw CLIError("--fps harus 30 atau 60") }
+            case "--bitrate": options.bitrateKbps = try integer(argument, ProtocolConstants.bitrateRangeKbps)
+            case "--grace-seconds": options.graceSeconds = try integer(argument, -1...86_400)
+            case "--pin":
+                let pin = try value(argument)
+                guard PairingCrypto.isValidPin(pin) else { throw CLIError("--pin harus tepat 6 digit angka") }
+                options.pin = pin
+            case "--name": options.name = try value(argument)
+            case "--hidpi": options.hiDPI = true
+            case "--verbose": options.verbose = true
+            case "--probe-display": options.probeDisplay = true
+            case "--probe-seconds": options.probeSeconds = Double(try integer(argument, 1...600))
+            case "--selftest-encode": options.selftestOutput = try value(argument)
+            case "--help", "-h":
+                print(usage)
                 exit(0)
+            default:
+                throw CLIError("opsi tidak dikenal: \(argument)")
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + probeSeconds) {
-            Log.warn("Layar belum online setelah \(Int(probeSeconds)) detik (belum dipilih Extend di macOS).")
-            manager.stop()
-            exit(2)
+        guard options.width % 2 == 0, options.height % 2 == 0 else { throw CLIError("--width/--height harus genap") }
+        if options.hiDPI, options.width % 4 != 0 || options.height % 4 != 0 {
+            throw CLIError("--hidpi butuh width/height kelipatan 4")
         }
-    } catch {
-        Log.error(error.localizedDescription)
-        exit(1)
+        return options
     }
 }
 
+struct CLIError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+
+// MARK: - Entry point
+
+let options: CLIOptions
+do {
+    options = try CLIOptions.parse(CommandLine.arguments)
+} catch {
+    fputs("Error: \(error)\n\n\(CLIOptions.usage)\n", stderr)
+    exit(64)
+}
+Log.verbose = options.verbose
+
+if let output = options.selftestOutput {
+    exit(EncoderSelfTest.run(outputPath: output, width: options.width, height: options.height, fps: options.fps))
+}
+
+if options.probeDisplay {
+    let manager = VirtualDisplayManager(
+        name: "TabMon SM-T285", width: options.width, height: options.height, refreshRate: 60, hiDPI: options.hiDPI)
+    DispatchQueue.main.async {
+        do {
+            let displayID = try manager.start()
+            Log.info("Layar virtual dibuat: displayID=\(displayID). Jika macOS bertanya cara memakai 'TabMon SM-T285', pilih Extend/Perluas.")
+            manager.waitUntilOnline(onReminder: { Log.info("Masih menunggu pilihan Extend di macOS…") }) { online in
+                guard online else { return }
+                if manager.ensureExtended() { Log.info("Mode mirror dibatalkan; layar dijadikan extended.") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    Log.info("Online. Mode: \(manager.describeCurrentMode()), mirror=\(CGDisplayIsInMirrorSet(displayID) != 0)")
+                    manager.stop()
+                    Log.info("Layar virtual dilepas.")
+                    exit(0)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.probeSeconds) {
+                Log.warn("Layar belum online setelah \(Int(options.probeSeconds)) detik (Extend belum dipilih di macOS).")
+                manager.stop()
+                exit(2)
+            }
+        } catch {
+            Log.error(error.localizedDescription)
+            exit(1)
+        }
+    }
+    dispatchMain()
+}
+
+// Screen Recording is mandatory; fail fast with instructions instead of streaming nothing.
+guard CGPreflightScreenCaptureAccess() else {
+    _ = CGRequestScreenCaptureAccess()
+    Log.error(ScreenCaptureError.permissionDenied.localizedDescription)
+    exit(1)
+}
+
+let pin = options.pin ?? PairingCrypto.generatePin6()
+let serviceName = options.name ?? "TabMon @ \(Host.current().localizedName ?? "Mac")"
+let session = HostSession(config: HostConfiguration(
+    port: options.port, width: options.width, height: options.height, defaultFps: options.fps,
+    defaultBitrateKbps: options.bitrateKbps, graceSeconds: options.graceSeconds, pin: pin,
+    hiDPI: options.hiDPI, serviceName: serviceName))
+
+let addresses = NetworkInfo.lanAddresses()
+print("""
+
+    ┌─ TabMon host (protokol v\(ProtocolConstants.version)) — layar kedua SM-T285 lewat Wi-Fi
+    │  Alamat Mac : \(addresses.isEmpty ? "(tidak ada jaringan LAN aktif)" : addresses.map { "\($0.address) (\($0.name))" }.joined(separator: ", "))
+    │  Port       : \(options.port)   Bonjour: "\(serviceName)"
+    │  PIN        : \(pin)
+    │  Layar      : \(options.width)x\(options.height)\(options.hiDPI ? " HiDPI" : "") @ 60 Hz, default \(options.fps) fps / \(options.bitrateKbps) kbps
+    │  Keamanan   : video UDP tidak dienkripsi — pakai hanya di Wi-Fi pribadi yang tepercaya.
+    └─ Ctrl+C untuk berhenti.
+
+    """)
+if NetworkInfo.isAwdlActive {
+    Log.info("Tip latensi: AWDL (AirDrop/Handoff) aktif dan bisa memicu lag Wi-Fi periodik. "
+        + "Matikan sementara: sudo ifconfig awdl0 down (aktif lagi otomatis saat AirDrop dipakai).")
+}
+
+signal(SIGINT, SIG_IGN)
+signal(SIGTERM, SIG_IGN)
+var signalSources = [DispatchSourceSignal]()
+for signalNumber in [SIGINT, SIGTERM] {
+    let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
+    source.setEventHandler {
+        Log.info("Berhenti…")
+        session.shutdown {
+            Log.info("Layar virtual dilepas. Sampai jumpa.")
+            exit(0)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }  // never hang on shutdown
+    }
+    source.resume()
+    signalSources.append(source)
+}
+
+DispatchQueue.main.async {
+    do {
+        try session.start()
+    } catch {
+        Log.error("Gagal memulai: \(error.localizedDescription)")
+        exit(1)
+    }
+}
 dispatchMain()
