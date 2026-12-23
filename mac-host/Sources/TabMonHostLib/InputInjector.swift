@@ -73,6 +73,10 @@ public final class InputInjector: @unchecked Sendable {
         queue.async { self.swipe(swipe) }
     }
 
+    func handle(_ moveRel: InputMoveRelPayload) {
+        queue.async { self.moveRelative(moveRel) }
+    }
+
     /// The tablet left: never leave a mouse button held or a scroll gesture open.
     func reset() {
         queue.async { self.finishOpenGestures() }
@@ -82,7 +86,8 @@ public final class InputInjector: @unchecked Sendable {
 
     private func pointer(_ p: InputPointerPayload) {
         guard mode != .off, let bounds = targetBounds() else { return }
-        let point = InputMapping.point(x: p.x, y: p.y, in: bounds)
+        let atCursor = p.action == .downHere || p.action == .upHere
+        let point = atCursor ? currentCursor(fallbackBounds: bounds) : InputMapping.point(x: p.x, y: p.y, in: bounds)
         lastPoint = point
         switch p.action {
         case .move:
@@ -92,20 +97,34 @@ public final class InputInjector: @unchecked Sendable {
             } else {
                 mouse(.mouseMoved, at: point, button: .left)
             }
-        case .down:
+        case .down, .downHere:
             finishOpenGestures()
-            mouse(.mouseMoved, at: point, button: .left)  // arrive first, as a real pointer would
+            if !atCursor { mouse(.mouseMoved, at: point, button: .left) }  // arrive first for absolute touch
             pressedClicks = clicks.press(
                 p.button, at: point, now: ProcessInfo.processInfo.systemUptime, interval: NSEvent.doubleClickInterval)
             pressed = p.button
             movesWhilePressed = 0
             mouse(p.button == .left ? .leftMouseDown : .rightMouseDown, at: point, button: p.button, clicks: pressedClicks,
                   log: "tekan \(name(p.button))\(pressedClicks > 1 ? " (klik ke-\(pressedClicks))" : "") di \(describe(point))")
-        case .up:
+        case .up, .upHere:
             guard let held = pressed else { return }
             pressed = nil
             mouse(held == .left ? .leftMouseUp : .rightMouseUp, at: point, button: held, clicks: pressedClicks,
                   log: "lepas \(name(held)) di \(describe(point))\(movesWhilePressed > 0 ? " setelah \(movesWhilePressed) gerakan (drag)" : "")")
+        }
+    }
+
+    private func moveRelative(_ m: InputMoveRelPayload) {
+        guard mode != .off, let bounds = targetBounds() else { return }
+        let current = currentCursor(fallbackBounds: bounds)
+        let allowed = mode == .dryRun ? [bounds] : Self.onlineDisplayBounds(fallback: bounds)
+        let next = InputMapping.relativePoint(from: current, dx: m.dx, dy: m.dy, in: bounds.size, displayBounds: allowed)
+        lastPoint = next
+        if let held = pressed {
+            movesWhilePressed += 1
+            mouse(held == .left ? .leftMouseDragged : .rightMouseDragged, at: next, button: held, clicks: pressedClicks)
+        } else {
+            mouse(.mouseMoved, at: next, button: .left)
         }
     }
 
@@ -129,6 +148,12 @@ public final class InputInjector: @unchecked Sendable {
             let point = InputMapping.point(x: s.x, y: s.y, in: bounds)
             lastPoint = point
             mouse(.mouseMoved, at: point, button: .left)
+            scrollRemainder = (0, 0)
+            scrollTotal = (0, 0)
+            inGesture = true
+        case .beganAtCursor:
+            finishOpenGestures()
+            lastPoint = currentCursor(fallbackBounds: bounds)
             scrollRemainder = (0, 0)
             scrollTotal = (0, 0)
             inGesture = true
@@ -165,7 +190,7 @@ public final class InputInjector: @unchecked Sendable {
         var scrollPhase: CGScrollPhase?
         var momentumPhase = CGMomentumScrollPhase.none
         switch phase {
-        case .began: scrollPhase = .began
+        case .began, .beganAtCursor: scrollPhase = .began
         case .changed: scrollPhase = .changed
         case .ended: scrollPhase = .ended
         case .momentumBegan: momentumPhase = .begin
@@ -176,7 +201,7 @@ public final class InputInjector: @unchecked Sendable {
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentumPhase.rawValue))
         var log: String?
         switch phase {
-        case .began: log = "scroll dua jari mulai di \(describe(lastPoint))"
+        case .began, .beganAtCursor: log = "scroll dua jari mulai di \(describe(lastPoint))"
         case .ended: log = String(format: "scroll selesai: geser %.0f, %.0f pt", scrollTotal.dx, scrollTotal.dy)
         case .momentumEnded: log = String(format: "momentum selesai: total %.0f, %.0f pt", scrollTotal.dx, scrollTotal.dy)
         default: break
@@ -251,6 +276,23 @@ public final class InputInjector: @unchecked Sendable {
         if mirrored != kCGNullDirectDisplay { id = mirrored }
         let bounds = CGDisplayBounds(id)
         return bounds.isEmpty ? nil : bounds
+    }
+
+    private func currentCursor(fallbackBounds: CGRect) -> CGPoint {
+        if mode == .post, let location = CGEvent(source: nil)?.location { return location }
+        if lastPoint == .zero && !fallbackBounds.isEmpty {
+            return CGPoint(x: fallbackBounds.midX, y: fallbackBounds.midY)
+        }
+        return lastPoint
+    }
+
+    private static func onlineDisplayBounds(fallback: CGRect) -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [fallback] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [fallback] }
+        let rects = ids.prefix(Int(count)).map { CGDisplayBounds($0) }.filter { !$0.isEmpty }
+        return rects.isEmpty ? [fallback] : rects
     }
 
     private func name(_ button: PointerButton) -> String { button == .left ? "kiri" : "kanan" }

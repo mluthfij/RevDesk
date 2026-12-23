@@ -60,6 +60,8 @@ public enum ControlMessageType: UInt8, Sendable {
     case inputStatus = 0x0F
     /// Three-finger swipe gesture, tablet → host (Mission Control / App Exposé / Spaces).
     case inputSwipe = 0x10
+    /// Relative cursor motion (trackpad mode), tablet → host.
+    case inputMoveRel = 0x11
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -425,6 +427,9 @@ public enum PointerAction: UInt8, Sendable {
     case move = 0
     case down = 1
     case up = 2
+    /// Press / release at the Mac's current cursor position (trackpad mode; x/y ignored).
+    case downHere = 3
+    case upHere = 4
 }
 
 public enum PointerButton: UInt8, Sendable {
@@ -475,6 +480,8 @@ public enum ScrollPhase: UInt8, Sendable {
     case momentumBegan = 4
     case momentum = 5
     case momentumEnded = 6
+    /// Same as `began`, but scrolls at the Mac's current cursor position (trackpad mode).
+    case beganAtCursor = 7
 }
 
 /// `dx`/`dy`: how far the fingers moved, in 1/65535 of the video width/height (positive = right /
@@ -570,9 +577,34 @@ public struct InputSwipePayload: Equatable, Sendable {
     }
 }
 
+/// Relative finger travel for trackpad mode, in 1/65535 of the video width/height (signed).
+public struct InputMoveRelPayload: Equatable, Sendable {
+    public static let size = 4
+    public var dx: Int16
+    public var dy: Int16
+
+    public init(dx: Int16, dy: Int16) {
+        self.dx = dx
+        self.dy = dy
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.i16(dx)
+        w.i16(dy)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> InputMoveRelPayload {
+        var r = ByteReader(data)
+        return InputMoveRelPayload(dx: try r.i16(), dy: try r.i16())
+    }
+}
+
 /// Pure geometry for touch input (unit-tested; the CGEvent side lives in the host).
 public enum InputMapping {
     public static let fullScale = 65_535.0
+    public static let defaultTrackpadScale = 1.25
 
     /// A normalized position on a display's bounds (global points), kept inside the display so
     /// the pointer never lands on a neighbouring one.
@@ -585,6 +617,32 @@ public enum InputMapping {
     /// Normalized finger movement in points on a display of `size`.
     public static func distance(dx: Int16, dy: Int16, in size: CGSize) -> (dx: Double, dy: Double) {
         (Double(dx) / fullScale * size.width, Double(dy) / fullScale * size.height)
+    }
+
+    /// Applies relative trackpad movement to `current`, clamping to the nearest rect in `displayBounds`
+    /// so the cursor can travel freely across connected displays without leaving the visible desktop.
+    public static func relativePoint(
+        from current: CGPoint, dx: Int16, dy: Int16, in size: CGSize,
+        scale: Double = defaultTrackpadScale, displayBounds: [CGRect]
+    ) -> CGPoint {
+        let delta = distance(dx: dx, dy: dy, in: size)
+        let candidate = CGPoint(x: current.x + delta.dx * scale, y: current.y + delta.dy * scale)
+        guard !displayBounds.isEmpty else { return candidate }
+        if displayBounds.contains(where: { $0.contains(candidate) }) { return candidate }
+        var best = candidate
+        var bestDist = Double.infinity
+        for rect in displayBounds {
+            guard !rect.isEmpty else { continue }
+            let clamped = CGPoint(
+                x: min(max(candidate.x, rect.minX), rect.maxX - 1),
+                y: min(max(candidate.y, rect.minY), rect.maxY - 1))
+            let dist = hypot(candidate.x - clamped.x, candidate.y - clamped.y)
+            if dist < bestDist {
+                bestDist = dist
+                best = clamped
+            }
+        }
+        return best
     }
 
     /// Standard macOS trackpad three-finger swipe shortcuts (Ctrl + Arrow):

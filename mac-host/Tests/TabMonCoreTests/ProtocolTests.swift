@@ -14,6 +14,7 @@ enum Vectors {
     static let inputScrollHex = "01" + "fed4" + "04b0" + "1234" + "abcd"  // began, dx -300, dy 1200
     static let inputStatusHex = "01"  // needs permission
     static let inputSwipeHex = "03" + "01" + "8000" + "4000"  // 3 fingers, up, (0x8000, 0x4000)
+    static let inputMoveRelHex = "fed4" + "04b0"  // dx -300, dy 1200
     static let udpHeaderHex = "54560103" + "1122334455667788" + "0a0b0c0d" + "0001" + "0002" + "0000000000bc614e"
     static let proofPin123456Hex = "ff8c15304ce699eeaf1c5c3b775441befa89eb67e7f8b84a5f86b69b2d38f92a"
     static let nonce0to31 = Data((0..<32).map { UInt8($0) })
@@ -149,15 +150,15 @@ final class PayloadTests: XCTestCase {
     }
 
     func testInputPayloadsRejectBadValues() {
-        XCTAssertThrowsError(try InputPointerPayload.decode(Data(hex: "0300" + "0000" + "0000")))  // action 3
+        XCTAssertThrowsError(try InputPointerPayload.decode(Data(hex: "0900" + "0000" + "0000")))  // action 9
         XCTAssertThrowsError(try InputPointerPayload.decode(Data(hex: "0102" + "0000" + "0000")))  // button 2
         XCTAssertThrowsError(try InputPointerPayload.decode(Data(hex: "0100" + "0000")))  // truncated
-        XCTAssertThrowsError(try InputScrollPayload.decode(Data(hex: "07" + "0000" + "0000" + "0000" + "0000")))  // phase 7
+        XCTAssertThrowsError(try InputScrollPayload.decode(Data(hex: "09" + "0000" + "0000" + "0000" + "0000")))  // phase 9
         XCTAssertThrowsError(try InputScrollPayload.decode(Data(hex: "02" + "0000")))  // truncated
     }
 
     func testInputMessagesAreKnownControlFrames() throws {
-        for type in [ControlMessageType.inputPointer, .inputScroll, .inputStatus] {
+        for type in [ControlMessageType.inputPointer, .inputScroll, .inputStatus, .inputSwipe, .inputMoveRel] {
             let frame = ControlFrame(type: type, payload: Data([1, 2]))
             XCTAssertEqual(try XCTUnwrap(ControlFrame.decode(from: frame.encode())).frame, frame)
         }
@@ -387,6 +388,39 @@ final class InputMappingTests: XCTestCase {
         XCTAssertEqual(InputMapping.swipeShortcut(for: .down).keyCode, 125)
         XCTAssertEqual(InputMapping.swipeShortcut(for: .left).keyCode, 124)
         XCTAssertEqual(InputMapping.swipeShortcut(for: .right).keyCode, 123)
+    }
+
+    func testMoveRelAndPointerHerePayloads() throws {
+        let moveRel = InputMoveRelPayload(dx: -300, dy: 1_200)
+        XCTAssertEqual(moveRel.encode().hex, Vectors.inputMoveRelHex)
+        XCTAssertEqual(try InputMoveRelPayload.decode(moveRel.encode()), moveRel)
+        XCTAssertEqual(ControlFrame(type: .inputMoveRel, payload: moveRel.encode()).encode().hex, "544d011100000004" + Vectors.inputMoveRelHex)
+        XCTAssertThrowsError(try InputMoveRelPayload.decode(Data([0, 1])))
+
+        let downHere = InputPointerPayload(action: .downHere, button: .left, x: 0, y: 0)
+        XCTAssertEqual(try InputPointerPayload.decode(downHere.encode()).action, .downHere)
+        let upHere = InputPointerPayload(action: .upHere, button: .right, x: 0, y: 0)
+        XCTAssertEqual(try InputPointerPayload.decode(upHere.encode()).action, .upHere)
+        let scrollHere = InputScrollPayload(phase: .beganAtCursor, dx: 0, dy: 0, x: 0, y: 0)
+        XCTAssertEqual(try InputScrollPayload.decode(scrollHere.encode()).phase, .beganAtCursor)
+    }
+
+    func testRelativePointMovesAcrossDisplaysAndClamps() {
+        let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let tablet = CGRect(x: 1512, y: 182, width: 1280, height: 800)
+        // Starts at top-left of tablet, moves right & down with 1.25x scale.
+        let p = InputMapping.relativePoint(
+            from: CGPoint(x: 1520, y: 190), dx: 6_554, dy: 3_277, in: tablet.size, displayBounds: [main, tablet])
+        XCTAssertEqual(p.x, 1520 + 128 * 1.25, accuracy: 0.5)
+        XCTAssertEqual(p.y, 190 + 40 * 1.25, accuracy: 0.5)
+        // Moving far left from tablet crosses seamlessly onto main display.
+        let onMain = InputMapping.relativePoint(
+            from: CGPoint(x: 1520, y: 500), dx: -10_000, dy: 0, in: tablet.size, displayBounds: [main, tablet])
+        XCTAssertTrue(main.contains(onMain))
+        // Moving far past right edge clamps inside tablet bounds.
+        let clamped = InputMapping.relativePoint(
+            from: CGPoint(x: 2700, y: 500), dx: 30_000, dy: 0, in: tablet.size, displayBounds: [main, tablet])
+        XCTAssertEqual(clamped.x, 2791, accuracy: 0.01)
     }
 }
 

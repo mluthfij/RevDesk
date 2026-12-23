@@ -696,6 +696,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         injector.handle(swipe)
     }
 
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMoveRel moveRel: InputMoveRelPayload) {
+        injector.handle(moveRel)
+    }
+
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {
         DispatchQueue.main.async { self.endClientSession(sessionId: sessionId) }
     }
