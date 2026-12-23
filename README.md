@@ -138,6 +138,8 @@ aplikasi terbuka.
 | Tahan diam ~0,5 detik | Klik kanan, ditandai getaran singkat. Lamanya mengikuti pengaturan "Touch & hold delay" Android (di SM-T285 ini 0,4 detik) |
 | Ketuk dua jari | Klik kanan di antara kedua jari |
 | Geser dua jari | Scroll yang mengikuti jari seperti di HP, apa pun pengaturan "natural scrolling" Mac. Usapan cepat terus meluncur dan melambat; sentuh layar untuk menghentikannya |
+| Geser tiga jari ke atas / bawah | **Mission Control** (`Ctrl+↑`) / **App Exposé** (`Ctrl+↓`) |
+| Geser tiga jari ke kiri / kanan | Pindah Space kanan (`Ctrl+→`) / kiri (`Ctrl+←`), searah trackpad Mac |
 | Ketuk tiga jari | Tampilkan/sembunyikan HUD (hanya di tablet) |
 
 - Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
@@ -161,10 +163,10 @@ aplikasi terbuka.
   - Hasil di SM-T285: frame N baru keluar setelah frame N+1 masuk, apa pun isi SPS-nya (level, `max_dec_frame_buffering`, POC type 2 sudah dicoba).
 - **Uji sentuh tanpa menyentuh macOS:** jalankan `tabmon-host --test-pattern`, lalu sambungkan tablet.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
-  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
+  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (53 test);
-  - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 19 test pengenal gerakan sentuh.
+  - `cd mac-host && swift test` (54 test);
+  - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 23 test pengenal gerakan sentuh.
 
 ## Tuning Wi-Fi
 
@@ -205,6 +207,7 @@ SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitte
   - geser jendela lewat judulnya; pilih teks dengan sentuh-geser;
   - tahan dan ketuk dua jari: menu klik kanan muncul;
   - scroll dua jari di Safari: halaman bergerak searah jari, dan usapan cepat meluncur;
+  - geser tiga jari atas/bawah/kiri/kanan: Mission Control, App Exposé, dan pindah Space kanan/kiri;
   - cabut izin Accessibility: HUD menunjukkan `menunggu izin`, dan layar tetap tampil.
 
 ## Keamanan

@@ -118,6 +118,7 @@ Daftar `msgType`:
 | `0x0D` | `INPUT_POINTER` | Client → Host | `action: uint8` (`0=move`, `1=down`, `2=up`), `button: uint8` (`0=kiri`, `1=kanan`), `x: uint16`, `y: uint16` (0–65535 selebar/setinggi layar) — §10 |
 | `0x0E` | `INPUT_SCROLL` | Client → Host | `phase: uint8` (`1=began`, `2=changed`, `3=ended`, `4=momentumBegan`, `5=momentum`, `6=momentumEnded`), `dx: int16`, `dy: int16` (gerak jari dalam 1/65535 lebar/tinggi, positif = kanan/bawah), `x: uint16`, `y: uint16` — §10 |
 | `0x0F` | `INPUT_STATUS` | Host → Client | `inputState: uint8` (`0=unavailable`, `1=needsPermission`, `2=active`, `3=dryRun`), hanya ke client yang meminta sentuh — §10 |
+| `0x10` | `INPUT_SWIPE` | Client → Host | `fingers: uint8` (`3`), `direction: uint8` (`1=up`, `2=down`, `3=left`, `4=right`), `x: uint16`, `y: uint16` (0–65535 selebar/setinggi layar) — §10 |
 
 Tambahan opsional (§10): `HELLO` boleh membawa byte ke-11 `capabilities` (`bit0 = touch input`), dan `AUTH_OK` boleh membawa byte ke-15 `inputState`. Kedua sisi mengabaikan byte di luar yang mereka kenal, dan menganggap byte yang tidak ada bernilai 0.
 
@@ -348,4 +349,11 @@ Layar sentuh SM-T285 mengontrol Mac seperti mouse: ketuk = klik, ketuk dua kali 
   - ketuk tiga jari membuka dan menutup HUD;
   - tablet baru terhadap host lama: layar jalan, `sentuh: tidak didukung host`, dan ketuk dua kali tetap membuka HUD.
 - Sudah dicek: `NSEvent(cgEvent:)` membaca `wheel1 = +dy` sebagai `scrollingDeltaY` positif (konten turun searah jari), dengan fase yang benar.
-- Belum diverifikasi: event yang benar-benar diposting ke macOS, karena butuh izin Accessibility dari user. Arah scroll di layar sungguhan masuk checklist README.
+**Swipe tiga jari (2026-12-24).**
+- Tablet mengenali geser 3 jari dengan ambang `max(3 * touchSlop, 40 dp)` pada sumbu dominan, dan mengirim `INPUT_SWIPE` sekali per gerakan lalu beralih ke `IGNORING` sehingga saat jari diangkat tidak memicu HUD (`toggleHud()` tetap hanya untuk ketuk 3 jari yang diam).
+- Host (`InputInjector.swift`) memindahkan kursor ke layar tujuan (agar Mission Control / Spaces aktif di display TabMon) lalu mengirim shortcut macOS standar via `CGEvent` dengan sumber `.hidSystemState` (`kVK_Control` ditekan terpisah sebagai event sendiri + arrow key dengan `[.maskControl, .maskNumericPad, .maskSecondaryFn]`):
+  - atas → `Ctrl+↑` (`126`, Mission Control);
+  - bawah → `Ctrl+↓` (`125`, App Exposé);
+  - kiri → `Ctrl+→` (`124`, Space kanan — searah trackpad Mac);
+  - kanan → `Ctrl+←` (`123`, Space kiri).
+- Catatan: pemetaan shortcut mengasumsikan *System Settings → Keyboard Shortcuts → Mission Control* default aktif (`32`, `33`, `79`, `81`).
