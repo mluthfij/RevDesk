@@ -1,7 +1,7 @@
 # Desain Sistem: SM-T285 Wireless Second Monitor (macOS → Android)
 
 Tanggal: 2026-12-23
-Status: Draft untuk review user
+Status: Diimplementasikan (2026-12-24). Penyimpangan dari desain di bawah tercatat di §9; bila bertentangan, §9 yang berlaku.
 Target Perangkat:
 - **Host:** MacBook Pro M1 Pro (`arm64`, macOS 27.2.1, Apple Swift 6.4.4)
 - **Client:** Samsung Galaxy Tab A 7.0 (`SM-T285`), LineageOS 14.1.1 (Android 7.1, API 25), RAM 1.5 GB, layar **1280×800 (16:10)**, Wi-Fi **2.4 GHz saja (`802.11 b/g/n`)**
@@ -245,3 +245,57 @@ Format payload frame utuh sebelum dipecah: H.264 **Annex-B** (`00 00 00 01` + NA
 - **`CGVirtualDisplay` private API:** bisa berubah di update macOS mayor di masa depan. Dimodelkan terisolasi di `VirtualDisplayManager.swift` agar mudah disesuaikan tanpa menyentuh capture/encoder/jaringan.
 - **Kualitas Wi-Fi 2.4 GHz:** di ruangan dengan banyak router/Bluetooth 2.4 GHz, jitter bisa naik di atas 60 ms. Mitigasi yang disediakan: preset bitrate `1.5 Mbps`, opsi `30 fps`, dan fallback TCP jika UDP banyak drop.
 - **Kompatibilitas hardware codec LineageOS 14.1 SM-T285:** beberapa build custom ROM Exynos/Spreadtrum/Snapdragon 410 memiliki quirk pada `MediaCodec` (misalnya kebutuhan Annex-B start code pada `csd-0`/`csd-1` atau batas 30 fps di 1280×800). Mitigasi: pakai **H.264 Baseline**, sertakan SPS+PPS inline di setiap keyframe, serta auto-fallback 60 → 30 fps.
+
+---
+
+## 9. Catatan Implementasi & Penyimpangan dari Desain (2026-12-24)
+
+Semua butir di bawah sudah diimplementasikan, diuji (`swift test` 43 test, `android-app/test.sh`
+23 + 5 test) dan dicoba di SM-T285 asli.
+
+### 9.1 Mac host
+
+| Desain awal | Implementasi | Alasan |
+|---|---|---|
+| `queueDepth = 1` | `queueDepth = 4` | `queueDepth` adalah ukuran pool surface, bukan antrean kirim. Dengan 1, ScreenCaptureKit kehabisan surface (satu dipegang untuk refinement, satu sedang di-encode, satu sedang dirender). Frame tetap langsung di-encode tanpa antrean. |
+| Profil Baseline | **Constrained Baseline** (fallback Baseline) + `EnableLowLatencyRateControl` + `ReferenceBufferCount = 1` | Rate control low-latency Apple Silicon menjaga ukuran frame stabil; 1 ref frame memperkecil DPB. |
+| — | SPS di-rewrite: VUI `max_num_reorder_frames = 0`, `max_dec_frame_buffering = max(1, refs)` | Petunjuk agar decoder tidak menahan frame. Decoder SM-T285 tetap menahan 1 frame (lihat 9.3). |
+| Keyframe periodik 2 detik | 10 detik + IDR on-demand (throttle 150 ms) | Keyframe 1280x800 besar (~50–100 KB) dan memicu lonjakan di Wi-Fi 2.4 GHz. Pemulihan tetap lewat `REQUEST_IDR`. |
+| Warna tidak ditentukan | BT.601 (matriks capture dan tag VUI sama) | Cocok dengan asumsi default decoder Android lama, jadi warna tidak bergeser. |
+| Grace period 15 detik | Default: layar virtual hidup selama host berjalan (`--grace-seconds N` tetap ada) | macOS 27 menahan setiap layar baru dalam `.noChoiceMade` sampai user memilih Extend/Mirror. Melepas dan membuat ulang layar akan memunculkan pertanyaan itu lagi dan memindahkan jendela. |
+| Mode tunggal non-HiDPI | Default non-HiDPI; `--hidpi` opsional | Teks lebih besar untuk yang membutuhkan. |
+| TXT `name=<hostname>` | TXT `v`, `w`, `h`; nama ada di nama layanan `TabMon @ <nama Mac>` | Nama layanan sudah tampil di daftar tablet. |
+| — | Refinement idle: setelah 120 ms diam, frame terakhir di-encode ulang hingga 4 kali (jeda 60 ms) | Mempertajam teks yang buram saat gerakan. |
+| — | **Pengulangan frame terakhir** (`flushRepeats = 2`, ~1,25 interval frame setelah perubahan terakhir, dan 1 kali setelah tiap refinement) | Decoder SM-T285 baru mengeluarkan frame N setelah frame N+1 tiba. Tanpa ini, perubahan terakhir (ketikan, posisi kursor, keyframe pemulihan) tertahan sampai refinement ~120 ms kemudian. Hasil ukur: ~106 ms → ~20–40 ms. |
+| — | Power assertion `PreventUserIdleDisplaySleep` selama streaming | Layar Mac tidak tidur selama tablet menampilkannya. |
+| Client kedua selalu BUSY | BUSY hanya bila tablet aktif berasal dari IP lain dan berkomunikasi dalam 4 detik terakhir; IP yang sama boleh langsung mengambil alih | Reconnect tablet yang sama setelah Wi-Fi berkedip tidak perlu menunggu timeout. |
+| — | Setelah kirim gagal, P-frame tidak dikirim sampai IDR berikutnya | Tablet toh tidak bisa men-decode P-frame tanpa referensi, jadi bandwidth dialihkan ke keyframe. |
+| — | `--test-pattern`: pola sintetis tanpa layar virtual dan tanpa rekam layar | Menguji Wi-Fi, decoder dan latensi tanpa izin Screen Recording, tanpa pertanyaan Extend, dan tanpa isi layar keluar dari Mac. |
+| — | Peringatan Local Network | macOS 27 memblokir `sendto` UDP dengan `EHOSTUNREACH` bila aplikasi peluncur host tidak punya izin Local Network (TCP dan Bonjour tetap jalan). Host menulis langkah perbaikan sekali per sesi. |
+| — | Tip AWDL di banner | AWDL memicu jeda Wi-Fi periodik (RTT terukur sampai ~118 ms). |
+| — | Opsi diagnostik `--probe-display`, `--selftest-encode` | Menguji layar virtual dan encoder secara terpisah. |
+
+### 9.2 Protokol
+
+| Desain awal | Implementasi | Alasan |
+|---|---|---|
+| Batas `length` 65.536 untuk semua pesan TCP | `TCP_VIDEO_FRAME` dibatasi `13 + maxFrameBytes` (= 1.200.141); pesan lain tetap 65.536 | Keyframe lewat TCP bisa > 64 KB. `maxFrameBytes` = 1024 fragmen × 1172 B, sama dengan batas UDP. |
+| `AUTH_FAIL` 1–3 | Ditambah `4 = RATE_LIMITED` | Tablet bisa membedakan PIN salah dari IP yang sedang di-cooldown. |
+| Heartbeat tidak ditentukan | PING setiap 1 detik, link dianggap mati setelah 4 detik tanpa data | RTT di HUD responsif dan putus cepat terdeteksi. |
+
+### 9.3 Aplikasi Android
+
+| Desain awal | Implementasi | Alasan |
+|---|---|---|
+| Build Gradle/AGP atau CLI | CLI SDK: `aapt2` → `javac --release 8` → **D8 9.x dari `cmdline-tools/latest`** → `zipalign` → `apksigner` | D8 8.2 dari build-tools 34 crash (NPE) pada atribut `MethodParameters` buatan javac 21+. |
+| Ikon vector | PNG mipmap (`tools/make_icons.py`) | Launcher API 25 gagal membuat badged icon dari vector. |
+| TCP fallback hanya pilihan manual | Pilihan manual + **otomatis**: `VIDEO_CONFIG` diterima tetapi tidak ada byte UDP dalam 3 detik → sambung ulang lewat TCP | Menangani blokir UDP (Local Network macOS, router) tanpa campur tangan user. |
+| `releaseOutputBuffer(idx, true)` | `releaseOutputBuffer(idx, System.nanoTime())`, hanya output terbaru | Sama-sama render segera; frame usang dilepas tanpa render. |
+| — | HUD menambah `decode … ms (tahan N)` dan menulis baris HUD ke logcat tiap 5 detik (`adb logcat -s TabMon`) | Membedakan decoder yang menahan frame dari yang lambat; memudahkan uji panjang. |
+| — | Fallback 60 → 30 fps otomatis bila 3 kali input decoder penuh dalam 5 detik, atau bila decoder melaporkan 60 fps tidak didukung | Sesuai §6, dengan kriteria konkret. |
+
+**Temuan perangkat (SM-T285, `OMX.sprd.h264.decoder`):**
+- Probe `android-app/tools/decoder-probe.sh` (1 frame per langkah) menunjukkan frame N baru keluar setelah frame N+1 masuk, ~35–60 ms kemudian dalam mode ByteBuffer.
+- Hasil itu tidak berubah oleh `level_idc` (3.0, 3.1, 4.0), oleh VUI `max_dec_frame_buffering = 1`, maupun oleh stream x264 dengan POC type 2.
+- Saat gerakan terus-menerus 60 fps di Surface, waktu antre-ke-keluar ~44–49 ms (`tahan` ~3,5).
+- Akibatnya, target ~25–60 ms *motion-to-photon* di §1 tidak tercapai dengan decoder ini. Perkiraan realistis *glass-to-glass* adalah ~70–110 ms, tergantung Wi-Fi; perlu dikonfirmasi dengan uji stopwatch (README, Checklist).
