@@ -12,7 +12,7 @@ import java.util.List;
  * app_process, as the shell user, which may inject input.
  *
  * <pre>
- * app_process / TouchProbe [dtap | tap2 | tap3 | scroll | flick | pinch | all]
+ * app_process / TouchProbe [dtap | tap2 | tap3 | scroll | flick | pinch | swipe3u | swipe3d | swipe3l | swipe3r | swipe3 | all]
  * </pre>
  *
  * Against a host started with --test-pattern, the host's log then shows what each gesture did
@@ -37,6 +37,10 @@ public final class TouchProbe {
         if (all || which.equals("flick")) flick();
         if (all || which.equals("pinch")) pinch();
         if (all || which.equals("tap3")) threeFingerTap();
+        if (which.equals("swipe3") || which.equals("swipe3u")) threeFingerSwipe("up", 0, -25);
+        if (which.equals("swipe3") || which.equals("swipe3d")) threeFingerSwipe("down", 0, 25);
+        if (which.equals("swipe3") || which.equals("swipe3l")) threeFingerSwipe("left", -25, 0);
+        if (which.equals("swipe3") || which.equals("swipe3r")) threeFingerSwipe("right", 25, 0);
     }
 
     /** Two quick taps at (640, 400): a double click on the Mac (or the HUD when touch is off). */
@@ -136,6 +140,26 @@ public final class TouchProbe {
         t.up(1);
         t.up(0);
         pause(800);
+    }
+
+    /** Three fingers swipe together in one direction: Mission Control / App Exposé / Spaces. */
+    private static void threeFingerSwipe(String label, float stepX, float stepY) throws Exception {
+        say("swipe3 " + label + ": three fingers moving (" + stepX + ", " + stepY + ") per frame");
+        Touch t = new Touch();
+        t.down(500, 400);
+        t.pause(15);
+        t.down(640, 400);
+        t.pause(15);
+        t.down(780, 400);
+        for (int i = 0; i < 6; i++) {
+            t.pause(16);
+            t.moveAll(stepX, stepY);
+        }
+        t.pause(20);
+        t.up(2);
+        t.up(1);
+        t.up(0);
+        pause(900);
     }
 
     /** Fingers on the glass; ids stay with their finger while indexes shift as fingers lift. */
