@@ -525,9 +525,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         long decodeUs = decoder.takeAverageDecodeLatencyUs();
         String codec = decoder.codecName();
         hudText.setText(String.format(Locale.US,
-                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d",
+                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d",
                 transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP", currentFps, mbps,
-                rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, shownFps,
+                rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
                 receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops()));
         if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon

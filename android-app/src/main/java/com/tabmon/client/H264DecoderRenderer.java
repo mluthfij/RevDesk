@@ -85,6 +85,11 @@ public final class H264DecoderRenderer {
     private volatile long inputDrops;
     private volatile long latencySumUs;
     private volatile long latencySamples;
+    // Frames queued after a frame while it was inside the decoder, waiting to be decoded or held
+    // back: 0 for a decoder that outputs every frame at once. The SM-T285 holds each frame until
+    // the next one arrives, and at 1280x800@60 it runs near its limit, so it shows about 3.5.
+    private long depthSum;
+    private long lastDepthX100;
 
     public H264DecoderRenderer(Callback callback) {
         this.callback = callback;
@@ -328,6 +333,7 @@ public final class H264DecoderRenderer {
             for (int i = 0; i < LATENCY_RING; i++) {
                 if (ringPts[i] == ptsUs && ringQueuedNs[i] != 0) {
                     latencySumUs += (now - ringQueuedNs[i]) / 1_000;
+                    depthSum += (ringNext - 1 - i + LATENCY_RING) % LATENCY_RING;
                     latencySamples++;
                     ringQueuedNs[i] = 0;
                     return;
@@ -420,9 +426,18 @@ public final class H264DecoderRenderer {
     public long takeAverageDecodeLatencyUs() {
         synchronized (ringPts) {
             long average = latencySamples == 0 ? 0 : latencySumUs / latencySamples;
+            lastDepthX100 = latencySamples == 0 ? 0 : depthSum * 100 / latencySamples;
             latencySumUs = 0;
+            depthSum = 0;
             latencySamples = 0;
             return average;
+        }
+    }
+
+    /** Frames the decoder held back on average, over the window of the last latency call. */
+    public double lastAverageDecodeDepth() {
+        synchronized (ringPts) {
+            return lastDepthX100 / 100.0;
         }
     }
 }
