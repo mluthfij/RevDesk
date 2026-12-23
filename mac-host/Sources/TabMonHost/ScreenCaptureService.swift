@@ -1,0 +1,121 @@
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+import Foundation
+import ScreenCaptureKit
+
+enum ScreenCaptureError: Error, LocalizedError {
+    case permissionDenied
+    case displayNotFound(CGDirectDisplayID)
+
+    var errorDescription: String? {
+        switch self {
+        case .permissionDenied:
+            return """
+                Izin Screen Recording belum aktif. Buka System Settings → Privacy & Security → Screen Recording \
+                (Perekaman Layar), aktifkan untuk aplikasi Terminal yang menjalankan tabmon-host, lalu jalankan ulang.
+                """
+        case .displayNotFound(let id):
+            return "ScreenCaptureKit tidak menemukan layar virtual (displayID \(id)). Pastikan layar sudah dipilih sebagai Extend di macOS."
+        }
+    }
+}
+
+/// Captures one display as NV12 (the encoder's native input, so no colour conversion happens on
+/// our side) and hands each new frame's IOSurface-backed pixel buffer straight to `onFrame`.
+///
+/// Only frames whose status is `.complete` are forwarded: when nothing on screen changes,
+/// ScreenCaptureKit sends nothing and neither do we.
+final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate {
+    let displayID: CGDirectDisplayID
+    let width: Int
+    let height: Int
+    private(set) var fps: Int
+
+    private let queue: DispatchQueue
+    private let onFrame: (CVPixelBuffer, UInt64) -> Void
+    private var stream: SCStream?
+
+    /// Called on `queue` if the stream stops on its own (display removed, permission revoked…).
+    var onStopped: ((Error) -> Void)?
+
+    /// `queue` is where frames are delivered; the session encodes on that same serial queue.
+    init(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, queue: DispatchQueue,
+         onFrame: @escaping (CVPixelBuffer, UInt64) -> Void) {
+        self.displayID = displayID
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.queue = queue
+        self.onFrame = onFrame
+    }
+
+    func start() async throws {
+        guard CGPreflightScreenCaptureAccess() else { throw ScreenCaptureError.permissionDenied }
+        let display = try await findDisplay(timeout: 5)
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let stream = SCStream(filter: filter, configuration: makeConfiguration(), delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try await stream.startCapture()
+        self.stream = stream
+        Log.info("Capture layar \(displayID) berjalan: \(width)x\(height) NV12 @ \(fps) fps")
+    }
+
+    func updateFps(_ fps: Int) async throws {
+        self.fps = fps
+        try await stream?.updateConfiguration(makeConfiguration())
+    }
+
+    func stop() async {
+        guard let stream else { return }
+        self.stream = nil
+        try? await stream.stopCapture()
+    }
+
+    private func makeConfiguration() -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        config.width = width
+        config.height = height
+        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_601_4
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        // queueDepth is the size of the surface pool, not a delivery backlog: frames are handed
+        // over as soon as they are rendered. 3 lets the encoder hold one surface while capture
+        // renders the next without stalling.
+        config.queueDepth = 3
+        config.showsCursor = true
+        config.capturesAudio = false
+        config.scalesToFit = true
+        return config
+    }
+
+    private func findDisplay(timeout: TimeInterval) async throws -> SCDisplay {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            if let display = content.displays.first(where: { $0.displayID == displayID }) { return display }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        } while Date() < deadline
+        throw ScreenCaptureError.displayNotFound(displayID)
+    }
+
+    // MARK: SCStreamOutput / SCStreamDelegate
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let rawStatus = attachments.first?[.status] as? Int,
+              SCFrameStatus(rawValue: rawStatus) == .complete,
+              let pixelBuffer = sampleBuffer.imageBuffer
+        else { return }
+        let pts = sampleBuffer.presentationTimeStamp
+        let ptsUs = pts.isValid ? UInt64(max(0, pts.seconds * 1_000_000)) : DispatchTime.now().uptimeNanoseconds / 1_000
+        onFrame(pixelBuffer, ptsUs)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        Log.warn("Capture berhenti: \(error.localizedDescription)")
+        self.stream = nil
+        queue.async { self.onStopped?(error) }
+    }
+}

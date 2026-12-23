@@ -1,8 +1,12 @@
 import CoreGraphics
 import Foundation
 
-// Temporary entry point: only `--probe-display` until the full CLI session lands.
+// Temporary entry point: only diagnostics until the full CLI session lands.
 let arguments = CommandLine.arguments
+
+if let index = arguments.firstIndex(of: "--selftest-encode"), arguments.indices.contains(index + 1) {
+    exit(EncoderSelfTest.run(outputPath: arguments[index + 1]))
+}
 
 guard arguments.contains("--probe-display") else {
     print("Pemakaian: tabmon-host --probe-display [--hidpi] [--probe-seconds N]")
