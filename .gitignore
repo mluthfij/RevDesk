@@ -1,0 +1,29 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Swift / mac-host
+mac-host/.build/
+mac-host/.swiftpm/
+*.dSYM/
+
+# Android / android-app
+android-app/build/
+android-app/out/
+*.apk
+*.aab
+*.dex
+*.keystore
+*.jks
+local.properties
+
+# Secrets & local config
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/
+.vscode/
+*.iml
