@@ -10,13 +10,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -126,6 +129,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private long hudLastNs;
     private long hudLastRendered;
     private long hudLastBytes;
+    private int hudTicks;
 
     // Written by network threads.
     private volatile int videoWidth = Protocol.DEFAULT_WIDTH;
@@ -175,6 +179,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onClick(View v) {
                 onConnectClicked();
+            }
+        });
+        // "Done" on the keyboard (or Enter) after typing the PIN connects right away.
+        pinInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER;
+                if (actionId == EditorInfo.IME_ACTION_DONE || enter) {
+                    if (!enter || event.getAction() == KeyEvent.ACTION_DOWN) onConnectClicked();
+                    return true;
+                }
+                return false;
             }
         });
         findViewById(R.id.hudDisconnect).setOnClickListener(new View.OnClickListener() {
@@ -511,6 +527,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
                 receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops()));
+        if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon
         hudFps.setText(currentFps + " fps");
         hudBitrate.setText(String.format(Locale.US, "%.1f Mbps", currentBitrate / 1000.0));
     }
