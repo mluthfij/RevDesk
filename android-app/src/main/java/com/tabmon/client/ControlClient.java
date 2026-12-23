@@ -40,6 +40,9 @@ public final class ControlClient {
         /** After every successful (re)authentication, before any video of that session. */
         void onAuthenticated(Protocol.AuthOk session, InetAddress hostAddress);
 
+        /** The host's touch input state changed mid-session (e.g. Accessibility was granted). */
+        void onInputState(int inputState);
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -70,13 +73,16 @@ public final class ControlClient {
         this.threadConfigurator = threadConfigurator == null ? ThreadConfigurator.NONE : threadConfigurator;
     }
 
-    /** Starts (or restarts) a connection. udpPort is ignored when preferTcp is set. */
+    /**
+     * Starts (or restarts) a connection. udpPort is ignored when preferTcp is set; touchInput asks
+     * the host to accept touches ({@link #sendPointer}, {@link #sendScroll}).
+     */
     public void connect(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
-            int reqBitrateKbps, boolean preferTcp, Listener listener) {
+            int reqBitrateKbps, boolean preferTcp, boolean touchInput, Listener listener) {
         if (!Protocol.isValidPin(pin)) throw new IllegalArgumentException("PIN must be 6 digits");
         disconnect();
         Connection connection = new Connection(host, port, pin, preferTcp ? 0 : udpPort, reqWidth, reqHeight, reqFps,
-                reqBitrateKbps, preferTcp, listener);
+                reqBitrateKbps, preferTcp, touchInput ? Protocol.CAP_TOUCH_INPUT : 0, listener);
         current = connection;
         connection.start();
     }
@@ -97,6 +103,17 @@ public final class ControlClient {
     public void updateParams(int fps, int bitrateKbps) {
         Connection connection = current;
         if (connection != null) connection.updateParams(fps, bitrateKbps);
+    }
+
+    /** Touch input; dropped unless authenticated. Never blocks: the writer thread sends it. */
+    public void sendPointer(int action, int button, int x, int y) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_INPUT_POINTER, Protocol.encodeInputPointer(action, button, x, y));
+    }
+
+    public void sendScroll(int phase, int dx, int dy, int x, int y) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_INPUT_SCROLL, Protocol.encodeInputScroll(phase, dx, dy, x, y));
     }
 
     public boolean isAuthenticated() {
@@ -125,6 +142,7 @@ public final class ControlClient {
         private volatile int reqFps;
         private volatile int reqBitrateKbps;
         private final boolean preferTcp;
+        private final int capabilities;
         private final Listener listener;
 
         private final Thread reader;
@@ -147,7 +165,7 @@ public final class ControlClient {
         private boolean tcpAwaitingKeyframe;
 
         Connection(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
-                int reqBitrateKbps, boolean preferTcp, Listener listener) {
+                int reqBitrateKbps, boolean preferTcp, int capabilities, Listener listener) {
             this.host = host;
             this.port = port;
             this.pin = pin;
@@ -157,6 +175,7 @@ public final class ControlClient {
             this.reqFps = reqFps;
             this.reqBitrateKbps = reqBitrateKbps;
             this.preferTcp = preferTcp;
+            this.capabilities = capabilities;
             this.listener = listener;
             reader = new Thread(this, "tabmon-control");
             writer = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
@@ -262,7 +281,7 @@ public final class ControlClient {
 
             notifyState(STATE_AUTHENTICATING, "memverifikasi PIN");
             write(Protocol.MSG_HELLO, Protocol.encodeHello(udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps,
-                    preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP));
+                    preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities));
             long deadline = System.nanoTime() + HANDSHAKE_TIMEOUT_NS;
             int type = readBefore(frames, deadline);
             if (type == Protocol.MSG_AUTH_FAIL) throw authFailure(frames);
@@ -333,6 +352,10 @@ public final class ControlClient {
                 case Protocol.MSG_PING:
                     post(Protocol.MSG_PONG, frames.copyPayload());
                     return true;
+                case Protocol.MSG_INPUT_STATUS:
+                    int inputState = Protocol.decodeInputStatus(payload, length);
+                    if (!stopped) listener.onInputState(inputState);
+                    return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host berhenti");
                 default:
@@ -377,6 +400,10 @@ public final class ControlClient {
             }
             post(Protocol.MSG_REQUEST_IDR, Protocol.encodeRequestIdr(Math.max(0, lastGoodSeq)));
             return true;
+        }
+
+        void sendInput(int type, byte[] payload) {
+            if (authenticated && !stopped) post(type, payload);
         }
 
         void updateParams(int fps, int bitrateKbps) {

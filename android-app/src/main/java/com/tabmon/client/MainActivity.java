@@ -448,7 +448,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         DisplayMetrics metrics = displayMetrics();
         control.connect(r.host, r.port, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
-                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, this);
+                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, false, this);
         hudLastNs = System.nanoTime();
         hudLastRendered = 0;
         hudLastBytes = 0;
@@ -603,6 +603,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         });
     }
+
+    @Override
+    public void onInputState(int inputState) {}
 
     @Override
     public void onVideoConfig(Protocol.VideoConfig config) {

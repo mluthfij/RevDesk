@@ -19,8 +19,14 @@ import java.util.List;
 public final class ProtocolAndReassemblerTest {
     // Shared with mac-host/Tests/TabMonCoreTests/ProtocolTests.swift (enum Vectors).
     static final String PING_FRAME_HEX = "544d0109000000080102030405060708";
-    static final String HELLO_PAYLOAD_HEX = "c350" + "0500" + "0320" + "3c" + "09c4" + "00";
-    static final String AUTH_OK_PAYLOAD_HEX = "112233445566778805000320" + "3c00";
+    /** v1 as first released: no trailing capabilities / input-state byte. */
+    static final String HELLO_PAYLOAD_V1_HEX = "c350" + "0500" + "0320" + "3c" + "09c4" + "00";
+    static final String AUTH_OK_PAYLOAD_V1_HEX = "112233445566778805000320" + "3c00";
+    static final String HELLO_PAYLOAD_HEX = HELLO_PAYLOAD_V1_HEX + "01"; // capabilities: touch input
+    static final String AUTH_OK_PAYLOAD_HEX = AUTH_OK_PAYLOAD_V1_HEX + "02"; // input state: active
+    static final String INPUT_POINTER_HEX = "01" + "00" + "8000" + "4000"; // down, left, (0x8000, 0x4000)
+    static final String INPUT_SCROLL_HEX = "01" + "fed4" + "04b0" + "1234" + "abcd"; // began, dx -300, dy 1200
+    static final String INPUT_STATUS_HEX = "01"; // needs permission
     static final String UDP_HEADER_HEX = "54560103" + "1122334455667788" + "0a0b0c0d" + "0001" + "0002" + "0000000000bc614e";
     static final String VIDEO_CONFIG_HEX = "0004" + "6742c01f" + "0004" + "68ce3c80";
     static final String PROOF_123456_HEX = "ff8c15304ce699eeaf1c5c3b775441befa89eb67e7f8b84a5f86b69b2d38f92a";
@@ -36,6 +42,7 @@ public final class ProtocolAndReassemblerTest {
         run("auth ok payload matches shared vector", ProtocolAndReassemblerTest::authOkVector);
         run("udp header matches shared vector", ProtocolAndReassemblerTest::udpHeaderVector);
         run("video config matches shared vector", ProtocolAndReassemblerTest::videoConfigVector);
+        run("touch input payloads match shared vectors", ProtocolAndReassemblerTest::inputVectors);
         run("small payload encodings", ProtocolAndReassemblerTest::smallPayloads);
         run("hmac proof matches shared vectors", ProtocolAndReassemblerTest::hmacVectors);
         run("pin validation", ProtocolAndReassemblerTest::pinValidation);
@@ -74,7 +81,8 @@ public final class ProtocolAndReassemblerTest {
     }
 
     static void helloVector() {
-        assertHex(Protocol.encodeHello(50000, 1280, 800, 60, 2500, Protocol.TRANSPORT_UDP), HELLO_PAYLOAD_HEX, "hello");
+        assertHex(Protocol.encodeHello(50000, 1280, 800, 60, 2500, Protocol.TRANSPORT_UDP, Protocol.CAP_TOUCH_INPUT),
+                HELLO_PAYLOAD_HEX, "hello");
     }
 
     static void authOkVector() throws Exception {
@@ -85,6 +93,11 @@ public final class ProtocolAndReassemblerTest {
         assertEq(ok.height, 800, "height");
         assertEq(ok.fps, 60, "fps");
         assertEq(ok.transport, Protocol.TRANSPORT_UDP, "transport");
+        assertEq(ok.inputState, Protocol.INPUT_ACTIVE, "input state");
+        byte[] older = fromHex(AUTH_OK_PAYLOAD_V1_HEX);
+        assertEq(Protocol.decodeAuthOk(older, older.length).inputState, Protocol.INPUT_UNAVAILABLE, "older host: no touch");
+        byte[] future = fromHex(AUTH_OK_PAYLOAD_V1_HEX + "09");
+        assertEq(Protocol.decodeAuthOk(future, future.length).inputState, Protocol.INPUT_UNAVAILABLE, "unknown state");
         expectWireError(() -> Protocol.decodeAuthOk(payload, 13), "short auth ok");
         byte[] badTransport = payload.clone();
         badTransport[13] = 2;
@@ -112,6 +125,21 @@ public final class ProtocolAndReassemblerTest {
         assertHex(config.pps, "68ce3c80", "pps");
         expectWireError(() -> Protocol.decodeVideoConfig(payload, payload.length - 1), "truncated pps");
         expectWireError(() -> Protocol.decodeVideoConfig(fromHex("0000000468ce3c80"), 8), "empty sps");
+    }
+
+    static void inputVectors() throws Exception {
+        assertHex(Protocol.encodeInputPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, 0x8000, 0x4000),
+                INPUT_POINTER_HEX, "pointer");
+        assertHex(Protocol.encodeInputScroll(Protocol.SCROLL_BEGAN, -300, 1200, 0x1234, 0xABCD), INPUT_SCROLL_HEX, "scroll");
+        byte[] status = fromHex(INPUT_STATUS_HEX);
+        assertEq(Protocol.decodeInputStatus(status, 1), Protocol.INPUT_NEEDS_PERMISSION, "status");
+        assertEq(Protocol.decodeInputStatus(fromHex("03"), 1), Protocol.INPUT_DRY_RUN, "dry run");
+        expectWireError(() -> Protocol.decodeInputStatus(status, 0), "empty status");
+        assertHex(Protocol.encodeControlFrame(Protocol.MSG_INPUT_STATUS, status), "544d010f0000000101", "status frame");
+        assertEq(Protocol.toInputPosition(-5f, 1280f), 0, "clamp low");
+        assertEq(Protocol.toInputPosition(640f, 1280f), 32768, "middle");
+        assertEq(Protocol.toInputPosition(1280f, 1280f), 65535, "right edge");
+        assertEq(Protocol.toInputPosition(2000f, 1280f), 65535, "clamp high");
     }
 
     static void smallPayloads() throws Exception {
@@ -198,7 +226,7 @@ public final class ProtocolAndReassemblerTest {
         expectWireErrorKind(oversized, Protocol.WireFormatException.TOO_LARGE, "oversized control frame");
         expectWireErrorKind(fromHex("00"), Protocol.WireFormatException.INVALID_MAGIC, "bad first magic byte alone");
         expectWireErrorKind(fromHex("544d0209" + "00000000"), Protocol.WireFormatException.UNSUPPORTED_VERSION, "version 2");
-        expectWireErrorKind(fromHex("544d010d" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x0d");
+        expectWireErrorKind(fromHex("544d0110" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x10");
         expectWireErrorKind(fromHex("544d0100" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x00");
         expectWireErrorKind(fromHex("544d0109" + "80000000"), Protocol.WireFormatException.TOO_LARGE, "negative as int");
     }

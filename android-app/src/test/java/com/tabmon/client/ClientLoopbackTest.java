@@ -31,6 +31,7 @@ public final class ClientLoopbackTest {
         run("wrong pin is fatal and stops reconnecting", ClientLoopbackTest::badPin);
         run("busy host is retried with backoff", ClientLoopbackTest::busyRetries);
         run("reconnects after the host disappears, then disconnect sends DISCONNECT", ClientLoopbackTest::reconnectAndDisconnect);
+        run("touch input: negotiated in HELLO / AUTH_OK, status updates, pointer and scroll", ClientLoopbackTest::touchInput);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -78,15 +79,21 @@ public final class ClientLoopbackTest {
             out.write(Protocol.encodeControlFrame(type, payload));
         }
 
-        /** Runs the host side of the handshake; returns the HELLO payload. */
+        /** Runs the host side of the handshake like a host without touch support; returns HELLO. */
         byte[] handshake(int transport) throws IOException {
+            return handshake(transport, -1);
+        }
+
+        /** inputState < 0 sends the original 14-byte AUTH_OK, as hosts without touch support do. */
+        byte[] handshake(int transport, int inputState) throws IOException {
             byte[] hello = expect(Protocol.MSG_HELLO);
             byte[] nonce = new byte[32];
             for (int i = 0; i < 32; i++) nonce[i] = (byte) (i * 3);
             send(Protocol.MSG_CHALLENGE, nonce);
             byte[] proof = expect(Protocol.MSG_AUTH_PROOF);
             check(Arrays.equals(proof, Protocol.computeAuthProof(PIN, nonce)), "client proof is HMAC(pin, nonce)");
-            byte[] ok = new byte[14];
+            byte[] ok = new byte[inputState < 0 ? 14 : 15];
+            if (inputState >= 0) ok[14] = (byte) inputState;
             Protocol.putU64(ok, 0, SID);
             Protocol.putU16(ok, 8, 1280);
             Protocol.putU16(ok, 10, 800);
@@ -120,6 +127,8 @@ public final class ClientLoopbackTest {
             this.host = hostAddress;
             log.add("auth");
         }
+
+        @Override public void onInputState(int inputState) { log.add("input " + inputState); }
 
         @Override public void onVideoConfig(Protocol.VideoConfig config) { log.add("config " + config.sps.length + "/" + config.pps.length); }
 
@@ -187,7 +196,7 @@ public final class ClientLoopbackTest {
             UdpVideoReceiver receiver = new UdpVideoReceiver(null);
             events.control = control;
             int udpPort = receiver.bind();
-            control.connect("127.0.0.1", server.getLocalPort(), PIN, udpPort, 1280, 800, 60, 2500, false, new Events() {
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, udpPort, 1280, 800, 60, 2500, false, false, new Events() {
                 // Forward control events to `events`, starting the receiver on AUTH_OK like MainActivity does.
                 @Override public void onStateChanged(int state, String detail) { events.onStateChanged(state, detail); }
                 @Override public void onAuthenticated(Protocol.AuthOk ok, InetAddress host) {
@@ -240,7 +249,7 @@ public final class ClientLoopbackTest {
         try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
             Events events = new Events();
             ControlClient control = new ControlClient(null);
-            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 30, 1500, true, events);
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 30, 1500, true, false, events);
             try (HostSide host = new HostSide(server.accept())) {
                 byte[] hello = host.handshake(Protocol.TRANSPORT_TCP);
                 assertEq(Protocol.u16(hello, 0), 0, "TCP mode announces no UDP port");
@@ -271,11 +280,42 @@ public final class ClientLoopbackTest {
         }
     }
 
+    static void touchInput() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
+            Events events = new Events();
+            ControlClient control = new ControlClient(null);
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 60, 2500, true, true, events);
+            try (HostSide host = new HostSide(server.accept())) {
+                control.sendPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, 1, 2); // before AUTH_OK: dropped
+                byte[] hello = host.handshake(Protocol.TRANSPORT_TCP, Protocol.INPUT_NEEDS_PERMISSION);
+                assertEq(hello.length, 11, "HELLO carries the capabilities byte");
+                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT, "HELLO asks for touch input");
+                events.await("auth");
+                assertEq(events.session.inputState, Protocol.INPUT_NEEDS_PERMISSION, "AUTH_OK input state");
+
+                host.send(Protocol.MSG_INPUT_STATUS, new byte[] {Protocol.INPUT_ACTIVE});
+                events.await("input " + Protocol.INPUT_ACTIVE);
+
+                control.sendPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_RIGHT, 0x8000, 0x4000);
+                byte[] pointer = host.expect(Protocol.MSG_INPUT_POINTER);
+                check(Arrays.equals(pointer, Protocol.encodeInputPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_RIGHT, 0x8000, 0x4000)),
+                        "first pointer on the wire is the one sent after AUTH_OK");
+                control.sendScroll(Protocol.SCROLL_CHANGED, -300, 1200, 0x1234, 0xABCD);
+                byte[] scroll = host.expect(Protocol.MSG_INPUT_SCROLL);
+                assertEq(scroll[0] & 0xFF, Protocol.SCROLL_CHANGED, "scroll phase");
+                assertEq((int) (short) Protocol.u16(scroll, 1), -300, "scroll dx keeps its sign");
+                assertEq(Protocol.u16(scroll, 3), 1200, "scroll dy");
+            } finally {
+                control.disconnect();
+            }
+        }
+    }
+
     static void badPin() throws Exception {
         try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
             Events events = new Events();
             ControlClient control = new ControlClient(null);
-            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 60, 2500, false, events);
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 60, 2500, false, false, events);
             try (HostSide host = new HostSide(server.accept())) {
                 host.expect(Protocol.MSG_HELLO);
                 host.send(Protocol.MSG_CHALLENGE, new byte[32]);
@@ -299,7 +339,7 @@ public final class ClientLoopbackTest {
         try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
             Events events = new Events();
             ControlClient control = new ControlClient(null);
-            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 60, 2500, false, events);
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 60, 2500, false, false, events);
             try {
                 try (HostSide host = new HostSide(server.accept())) {
                     host.expect(Protocol.MSG_HELLO);
@@ -323,7 +363,7 @@ public final class ClientLoopbackTest {
         try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
             Events events = new Events();
             ControlClient control = new ControlClient(null);
-            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 60, 2500, false, events);
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 60, 2500, false, false, events);
             try {
                 try (HostSide host = new HostSide(server.accept())) {
                     host.handshake(Protocol.TRANSPORT_UDP);
