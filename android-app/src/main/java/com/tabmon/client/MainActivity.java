@@ -9,20 +9,25 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Choreographer;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -39,10 +44,11 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Connect panel, fullscreen video and HUD.
+ * Connect panel, fullscreen video, touch control and HUD.
  *
  * <p>Threads: the UI lives on the main thread; ControlClient and UdpVideoReceiver call back on
  * their own threads and hand frames straight to the decoder there (never through the main thread).
+ * Touches are recognized on the main thread and leave through ControlClient's writer thread.
  * The PIN only ever lives in memory.
  */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback, ControlClient.Listener,
@@ -51,6 +57,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final String PREFS = "tabmon";
     private static final int[] BITRATES = {1_500, 2_500, 4_000};
     private static final long UDP_SILENCE_FALLBACK_NS = 3_000_000_000L;
+    private static final int MAX_TOUCH_POINTERS = 10;
 
     /** Network threads get display-level priority; the frame path gets the highest an app may ask for. */
     private static final ThreadConfigurator PRIORITIES = new ThreadConfigurator() {
@@ -73,18 +80,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final int fps;
         final int bitrateKbps;
         final String decoder;
+        /** The tablet's touches should control the Mac. */
+        final boolean touch;
 
-        Request(String host, int port, boolean tcp, int fps, int bitrateKbps, String decoder) {
+        Request(String host, int port, boolean tcp, int fps, int bitrateKbps, String decoder, boolean touch) {
             this.host = host;
             this.port = port;
             this.tcp = tcp;
             this.fps = fps;
             this.bitrateKbps = bitrateKbps;
             this.decoder = decoder;
+            this.touch = touch;
         }
 
         Request withTcp() {
-            return new Request(host, port, true, fps, bitrateKbps, decoder);
+            return new Request(host, port, true, fps, bitrateKbps, decoder, touch);
+        }
+
+        Request withParams(int newFps, int newBitrateKbps) {
+            return new Request(host, port, tcp, newFps, newBitrateKbps, decoder, touch);
         }
     }
 
@@ -110,6 +124,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private RadioGroup fpsGroup;
     private RadioGroup bitrateGroup;
     private Spinner decoderSpinner;
+    private CheckBox touchCheck;
     private final List<String> decoderNames = new ArrayList<>();
 
     private ControlClient control;
@@ -117,6 +132,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private H264DecoderRenderer decoder;
     private DiscoveryClient discovery;
     private WifiManager.WifiLock wifiLock;
+    private TouchGestures gestures;
+    private final int[] touchIds = new int[MAX_TOUCH_POINTERS];
+    private final float[] touchXs = new float[MAX_TOUCH_POINTERS];
+    private final float[] touchYs = new float[MAX_TOUCH_POINTERS];
 
     // Main-thread state.
     private boolean streaming;
@@ -130,6 +149,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private long hudLastRendered;
     private long hudLastBytes;
     private int hudTicks;
+    /** The host's Protocol.INPUT_* state for this session. */
+    private int inputState = Protocol.INPUT_UNAVAILABLE;
+    /** Last input state explained in a toast since the user pressed Connect. */
+    private int announcedInputState = -1;
+    private boolean gestureFrameScheduled;
 
     // Written by network threads.
     private volatile int videoWidth = Protocol.DEFAULT_WIDTH;
@@ -164,6 +188,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         fpsGroup = (RadioGroup) findViewById(R.id.fpsGroup);
         bitrateGroup = (RadioGroup) findViewById(R.id.bitrateGroup);
         decoderSpinner = (Spinner) findViewById(R.id.decoderSpinner);
+        touchCheck = (CheckBox) findViewById(R.id.touchCheck);
 
         video.getHolder().addCallback(this);
         control = new ControlClient(PRIORITIES);
@@ -171,6 +196,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         decoder = new H264DecoderRenderer(this);
         discovery = new DiscoveryClient(this);
         wifiLock = createWifiLock();
+        gestures = new TouchGestures(touchSink, ViewConfiguration.get(this).getScaledTouchSlop(),
+                ViewConfiguration.getLongPressTimeout(), getResources().getDisplayMetrics().density);
 
         setUpDecoderChoices();
         restoreSettings();
@@ -216,7 +243,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         });
 
-        final GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+        final GestureDetector hudGestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDown(MotionEvent e) {
                 return true;
@@ -224,14 +251,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (streaming) hud.setVisibility(hud.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                toggleHud();
                 return true;
             }
         });
+        // Reached only by touches the video leaves alone: with touch control off or unavailable.
         root.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                return gestures.onTouchEvent(event);
+                return hudGestures.onTouchEvent(event);
+            }
+        });
+        video.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                return onVideoTouch(v, event);
             }
         });
         root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
@@ -316,11 +350,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         boolean tcp = transportGroup.getCheckedRadioButtonId() == R.id.transportTcp;
         int decoderIndex = decoderSpinner.getSelectedItemPosition();
         String decoderName = decoderIndex > 0 && decoderIndex <= decoderNames.size() ? decoderNames.get(decoderIndex - 1) : "";
+        boolean touch = touchCheck.isChecked();
 
         prefs.edit().putString("host", host).putInt("port", port).putBoolean("tcp", tcp).putInt("fps", fps)
-                .putInt("bitrate", bitrate).putString("decoder", decoderName).apply(); // never the PIN
+                .putInt("bitrate", bitrate).putString("decoder", decoderName).putBoolean("touch", touch)
+                .apply(); // never the PIN
         sessionPin = pin;
-        startStreaming(new Request(host, port, tcp, fps, bitrate, decoderName));
+        announcedInputState = -1;
+        startStreaming(new Request(host, port, tcp, fps, bitrate, decoderName, touch));
     }
 
     private static int bitrateFromChoice(int id) {
@@ -338,6 +375,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         bitrateGroup.check(bitrate == 1_500 ? R.id.bitrate1500 : bitrate == 4_000 ? R.id.bitrate4000 : R.id.bitrate2500);
         int index = decoderNames.indexOf(prefs.getString("decoder", ""));
         decoderSpinner.setSelection(index < 0 ? 0 : index + 1);
+        touchCheck.setChecked(prefs.getBoolean("touch", true));
     }
 
     private void setUpDecoderChoices() {
@@ -428,6 +466,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         rttMs = -1;
         videoConfigAtNs = 0;
         tcpBytes = 0;
+        inputState = Protocol.INPUT_UNAVAILABLE;
         discovery.stop();
         panel.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
@@ -448,7 +487,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         DisplayMetrics metrics = displayMetrics();
         control.connect(r.host, r.port, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
-                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, false, this);
+                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, this);
         hudLastNs = System.nanoTime();
         hudLastRendered = 0;
         hudLastBytes = 0;
@@ -458,7 +497,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void stopStreaming(String error, boolean showPanel) {
         boolean wasStreaming = streaming;
+        stopTouch(); // releases anything held on the Mac before DISCONNECT goes out
         streaming = false;
+        inputState = Protocol.INPUT_UNAVAILABLE;
         ui.removeCallbacks(hudTicker);
         control.disconnect();
         receiver.stop();
@@ -477,9 +518,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         currentBitrate = bitrate;
         control.updateParams(fps, bitrate);
         prefs.edit().putInt("fps", fps).putInt("bitrate", bitrate).apply();
-        if (request != null) {
-            request = new Request(request.host, request.port, request.tcp, fps, bitrate, request.decoder);
-        }
+        if (request != null) request = request.withParams(fps, bitrate);
         updateHud();
     }
 
@@ -525,14 +564,142 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         long decodeUs = decoder.takeAverageDecodeLatencyUs();
         String codec = decoder.codecName();
         hudText.setText(String.format(Locale.US,
-                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d",
+                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s",
                 transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP", currentFps, mbps,
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
-                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops()));
+                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel()));
         if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon
         hudFps.setText(currentFps + " fps");
         hudBitrate.setText(String.format(Locale.US, "%.1f Mbps", currentBitrate / 1000.0));
+    }
+
+    private void toggleHud() {
+        if (streaming) hud.setVisibility(hud.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+    }
+
+    // ---- Touch control (main thread) ----
+
+    /** Touches on the video steer the Mac while the host accepts them (in test mode it only logs them). */
+    private boolean touchControlsMac() {
+        return streaming && request != null && request.touch
+                && (inputState == Protocol.INPUT_ACTIVE || inputState == Protocol.INPUT_DRY_RUN);
+    }
+
+    private boolean onVideoTouch(View v, MotionEvent event) {
+        if (!touchControlsMac()) return false; // falls through to the root: double tap shows the HUD
+        // Deliver every touch sample as it arrives: by default Android batches them to the next
+        // display frame (up to 16 ms later) and extrapolates their positions.
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) v.requestUnbufferedDispatch(event);
+        int count = Math.min(event.getPointerCount(), MAX_TOUCH_POINTERS);
+        for (int i = 0; i < count; i++) {
+            touchIds[i] = event.getPointerId(i);
+            touchXs[i] = event.getX(i);
+            touchYs[i] = event.getY(i);
+        }
+        gestures.setViewSize(v.getWidth(), v.getHeight());
+        gestures.onTouch(event.getActionMasked(), event.getActionIndex(), count, touchIds, touchXs, touchYs,
+                event.getEventTime());
+        scheduleGestureWork();
+        return true;
+    }
+
+    /** Arms the long-press timer and, while a flick glides, the per-frame callback. */
+    private void scheduleGestureWork() {
+        ui.removeCallbacks(gestureDeadline);
+        long deadline = gestures.nextDeadline();
+        if (deadline >= 0) ui.postAtTime(gestureDeadline, deadline); // MotionEvent times are uptimeMillis
+        if (gestures.isAnimating() && !gestureFrameScheduled) {
+            gestureFrameScheduled = true;
+            Choreographer.getInstance().postFrameCallback(gestureFrame);
+        }
+    }
+
+    private final Runnable gestureDeadline = new Runnable() {
+        @Override
+        public void run() {
+            gestures.onDeadline(SystemClock.uptimeMillis());
+            scheduleGestureWork();
+        }
+    };
+
+    private final Choreographer.FrameCallback gestureFrame = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            gestureFrameScheduled = false;
+            gestures.onFrame(SystemClock.uptimeMillis());
+            scheduleGestureWork();
+        }
+    };
+
+    /** Ends whatever gesture is open on the Mac and stops the timers. */
+    private void stopTouch() {
+        gestures.cancel();
+        ui.removeCallbacks(gestureDeadline);
+        if (gestureFrameScheduled) {
+            Choreographer.getInstance().removeFrameCallback(gestureFrame);
+            gestureFrameScheduled = false;
+        }
+    }
+
+    private final TouchGestures.Sink touchSink = new TouchGestures.Sink() {
+        @Override
+        public void pointer(int action, int button, int x, int y) {
+            control.sendPointer(action, button, x, y);
+        }
+
+        @Override
+        public void scroll(int phase, int dx, int dy, int x, int y) {
+            control.sendScroll(phase, dx, dy, x, y);
+        }
+
+        @Override
+        public void toggleHud() {
+            MainActivity.this.toggleHud();
+        }
+
+        @Override
+        public void longPressed() {
+            video.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        }
+    };
+
+    private void applyInputState(int state) {
+        if (!streaming) return;
+        int previous = inputState;
+        inputState = state;
+        if (!touchControlsMac()) stopTouch();
+        if (request == null || !request.touch || state == announcedInputState) return;
+        announcedInputState = state;
+        String message;
+        switch (state) {
+            case Protocol.INPUT_ACTIVE:
+                message = (previous == Protocol.INPUT_NEEDS_PERMISSION ? "Izin diberikan. " : "")
+                        + "Sentuh aktif: ketuk = klik, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll, "
+                        + "ketuk tiga jari = info.";
+                break;
+            case Protocol.INPUT_DRY_RUN:
+                message = "Mode uji: sentuhan hanya dicatat di terminal Mac, tidak menggerakkan apa pun. Ketuk tiga jari = info.";
+                break;
+            case Protocol.INPUT_NEEDS_PERMISSION:
+                message = "Agar sentuh berfungsi, di Mac buka System Settings > Privacy & Security > Accessibility "
+                        + "dan izinkan aplikasi yang menjalankan tabmon-host (mis. Terminal).";
+                break;
+            default:
+                message = "Mac ini tidak menerima sentuhan (tabmon-host versi lama, atau dijalankan dengan --no-input).";
+                break;
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private String touchLabel() {
+        if (request == null || !request.touch) return "mati (pilihan di tablet)";
+        switch (inputState) {
+            case Protocol.INPUT_ACTIVE: return "aktif";
+            case Protocol.INPUT_DRY_RUN: return "mode uji (hanya dicatat)";
+            case Protocol.INPUT_NEEDS_PERMISSION: return "menunggu izin Accessibility di Mac";
+            default: return "tidak didukung host";
+        }
     }
 
     // ---- ControlClient.Listener (control thread) ----
@@ -600,12 +767,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void run() {
                 video.getHolder().setFixedSize(session.width, session.height);
                 layoutVideo();
+                applyInputState(session.inputState);
             }
         });
     }
 
     @Override
-    public void onInputState(int inputState) {}
+    public void onInputState(final int state) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                applyInputState(state);
+            }
+        });
+    }
 
     @Override
     public void onVideoConfig(Protocol.VideoConfig config) {
@@ -707,6 +882,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        stopTouch();
         decoder.setSurface(null); // must finish before the surface goes away
     }
 
