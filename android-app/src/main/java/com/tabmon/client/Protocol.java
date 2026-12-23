@@ -1,0 +1,483 @@
+package com.tabmon.client;
+
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * Wire protocol v1, kept byte-for-byte identical to mac-host/Sources/TabMonCore/Protocol.swift.
+ * All multi-byte integers are big-endian.
+ *
+ * <p>Pure Java (no android.*) so test.sh can exercise it on a desktop JVM.
+ */
+public final class Protocol {
+    public static final byte TCP_MAGIC_0 = 0x54; // 'T'
+    public static final byte TCP_MAGIC_1 = 0x4D; // 'M'
+    public static final byte UDP_MAGIC_0 = 0x54; // 'T'
+    public static final byte UDP_MAGIC_1 = 0x56; // 'V'
+    public static final int VERSION = 1;
+
+    public static final int TCP_HEADER_SIZE = 8;
+    /** Upper bound for every control message except TCP_VIDEO_FRAME. */
+    public static final int MAX_TCP_PAYLOAD = 65_536;
+    public static final int UDP_HEADER_SIZE = 28;
+    /** Whole datagram, below the Wi-Fi MTU so IP never fragments. */
+    public static final int MAX_UDP_DATAGRAM = 1_200;
+    public static final int MAX_UDP_PAYLOAD = MAX_UDP_DATAGRAM - UDP_HEADER_SIZE; // 1172
+    public static final int MAX_FRAGMENTS = 1_024;
+    public static final int MAX_FRAME_BYTES = MAX_FRAGMENTS * MAX_UDP_PAYLOAD; // 1_200_128
+    public static final int TCP_VIDEO_HEADER_SIZE = 13;
+    public static final int MAX_TCP_VIDEO_PAYLOAD = TCP_VIDEO_HEADER_SIZE + MAX_FRAME_BYTES;
+
+    public static final int DEFAULT_PORT = 47_910;
+    /** DNS-SD type as NsdManager expects it (with the trailing dot). */
+    public static final String SERVICE_TYPE = "_tabmon._tcp.";
+    public static final long MIN_IDR_INTERVAL_NS = 150_000_000L;
+    private static final byte[] AUTH_SUFFIX = "tabmon-v1".getBytes(StandardCharsets.UTF_8);
+
+    public static final int DEFAULT_WIDTH = 1_280;
+    public static final int DEFAULT_HEIGHT = 800;
+    public static final int DEFAULT_FPS = 60;
+    public static final int DEFAULT_BITRATE_KBPS = 2_500;
+    public static final int MIN_BITRATE_KBPS = 1_000;
+    public static final int MAX_BITRATE_KBPS = 6_000;
+
+    public static final int MSG_HELLO = 0x01;
+    public static final int MSG_CHALLENGE = 0x02;
+    public static final int MSG_AUTH_PROOF = 0x03;
+    public static final int MSG_AUTH_OK = 0x04;
+    public static final int MSG_AUTH_FAIL = 0x05;
+    public static final int MSG_VIDEO_CONFIG = 0x06;
+    public static final int MSG_REQUEST_IDR = 0x07;
+    public static final int MSG_UPDATE_PARAMS = 0x08;
+    public static final int MSG_PING = 0x09;
+    public static final int MSG_PONG = 0x0A;
+    public static final int MSG_TCP_VIDEO_FRAME = 0x0B;
+    public static final int MSG_DISCONNECT = 0x0C;
+
+    public static final int TRANSPORT_UDP = 0;
+    public static final int TRANSPORT_TCP = 1;
+
+    public static final int AUTH_FAIL_BAD_PIN = 1;
+    public static final int AUTH_FAIL_BAD_VERSION = 2;
+    public static final int AUTH_FAIL_BUSY = 3;
+    public static final int AUTH_FAIL_RATE_LIMITED = 4;
+
+    public static final int FLAG_KEYFRAME = 1;
+    public static final int FLAG_END_OF_FRAME = 1 << 1;
+
+    public static final int NAL_IDR = 5;
+    public static final int NAL_SPS = 7;
+    public static final int NAL_PPS = 8;
+
+    private Protocol() {}
+
+    /** A malformed or hostile message. {@link #kind} says what was wrong. */
+    public static final class WireFormatException extends IOException {
+        private static final long serialVersionUID = 1L;
+        public static final int INVALID_MAGIC = 1;
+        public static final int UNSUPPORTED_VERSION = 2;
+        public static final int UNKNOWN_TYPE = 3;
+        public static final int TOO_LARGE = 4;
+        public static final int TRUNCATED = 5;
+        public static final int INVALID_VALUE = 6;
+
+        public final int kind;
+
+        public WireFormatException(int kind, String message) {
+            super(message);
+            this.kind = kind;
+        }
+    }
+
+    // ---- Big-endian helpers ----
+
+    public static void putU16(byte[] b, int offset, int value) {
+        b[offset] = (byte) (value >>> 8);
+        b[offset + 1] = (byte) value;
+    }
+
+    public static void putU32(byte[] b, int offset, long value) {
+        for (int i = 0; i < 4; i++) b[offset + i] = (byte) (value >>> (24 - 8 * i));
+    }
+
+    public static void putU64(byte[] b, int offset, long value) {
+        for (int i = 0; i < 8; i++) b[offset + i] = (byte) (value >>> (56 - 8 * i));
+    }
+
+    public static int u16(byte[] b, int offset) {
+        return ((b[offset] & 0xFF) << 8) | (b[offset + 1] & 0xFF);
+    }
+
+    public static long u32(byte[] b, int offset) {
+        return ((long) (b[offset] & 0xFF) << 24) | ((b[offset + 1] & 0xFF) << 16) | ((b[offset + 2] & 0xFF) << 8)
+                | (b[offset + 3] & 0xFF);
+    }
+
+    public static long u64(byte[] b, int offset) {
+        long value = 0;
+        for (int i = 0; i < 8; i++) value = (value << 8) | (b[offset + i] & 0xFF);
+        return value;
+    }
+
+    // ---- TCP control framing: [magic "TM":2][version:1][type:1][length:u32][payload] ----
+
+    public static int maxPayload(int type) {
+        return type == MSG_TCP_VIDEO_FRAME ? MAX_TCP_VIDEO_PAYLOAD : MAX_TCP_PAYLOAD;
+    }
+
+    public static byte[] encodeControlFrame(int type, byte[] payload) {
+        int length = payload == null ? 0 : payload.length;
+        byte[] frame = new byte[TCP_HEADER_SIZE + length];
+        frame[0] = TCP_MAGIC_0;
+        frame[1] = TCP_MAGIC_1;
+        frame[2] = (byte) VERSION;
+        frame[3] = (byte) type;
+        putU32(frame, 4, length);
+        if (length > 0) System.arraycopy(payload, 0, frame, TCP_HEADER_SIZE, length);
+        return frame;
+    }
+
+    /**
+     * Reads whole control frames from a socket stream into one reusable buffer. A
+     * {@link java.net.SocketTimeoutException} thrown by the stream leaves any partial frame in
+     * place, so a short socket timeout can double as a tick without losing data.
+     */
+    public static final class ControlFrameReader {
+        private final InputStream in;
+        private final byte[] header = new byte[TCP_HEADER_SIZE];
+        private int headerFilled;
+        private int pendingType = -1;
+        private int pendingLength = -1;
+        private byte[] payload = new byte[256];
+        private int payloadFilled;
+        private int lastLength;
+
+        public ControlFrameReader(InputStream in) {
+            this.in = in;
+        }
+
+        /**
+         * Blocks until one whole frame is read and returns its type; {@link #payload()} and
+         * {@link #payloadLength()} then describe it until the next call. A hostile header is
+         * rejected before anything is buffered for it.
+         */
+        public int read() throws IOException {
+            while (headerFilled < TCP_HEADER_SIZE) {
+                int n = in.read(header, headerFilled, TCP_HEADER_SIZE - headerFilled);
+                if (n < 0) throw new EOFException("connection closed");
+                for (int i = headerFilled; i < Math.min(2, headerFilled + n); i++) {
+                    if (header[i] != (i == 0 ? TCP_MAGIC_0 : TCP_MAGIC_1)) {
+                        throw new WireFormatException(WireFormatException.INVALID_MAGIC, "bad magic");
+                    }
+                }
+                headerFilled += n;
+            }
+            if (pendingLength < 0) {
+                int version = header[2] & 0xFF;
+                if (version != VERSION) {
+                    throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
+                }
+                int type = header[3] & 0xFF;
+                if (type < MSG_HELLO || type > MSG_DISCONNECT) {
+                    throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
+                }
+                long length = u32(header, 4);
+                if (length > maxPayload(type)) {
+                    throw new WireFormatException(WireFormatException.TOO_LARGE, "length " + length);
+                }
+                if (payload.length < length) {
+                    payload = new byte[(int) Math.max(length, Math.min(payload.length * 2L, maxPayload(type)))];
+                }
+                pendingType = type;
+                pendingLength = (int) length;
+                payloadFilled = 0;
+            }
+            while (payloadFilled < pendingLength) {
+                int n = in.read(payload, payloadFilled, pendingLength - payloadFilled);
+                if (n < 0) throw new EOFException("connection closed mid-frame");
+                payloadFilled += n;
+            }
+            int type = pendingType;
+            lastLength = pendingLength;
+            headerFilled = 0;
+            pendingType = -1;
+            pendingLength = -1;
+            return type;
+        }
+
+        /** The internal buffer: valid for {@link #payloadLength()} bytes until the next read. */
+        public byte[] payload() {
+            return payload;
+        }
+
+        public int payloadLength() {
+            return lastLength;
+        }
+
+        public byte[] copyPayload() {
+            return Arrays.copyOf(payload, lastLength);
+        }
+    }
+
+    // ---- Control payloads ----
+
+    public static byte[] encodeHello(int udpPort, int width, int height, int fps, int bitrateKbps, int transport) {
+        byte[] p = new byte[10];
+        putU16(p, 0, udpPort);
+        putU16(p, 2, width);
+        putU16(p, 4, height);
+        p[6] = (byte) fps;
+        putU16(p, 7, bitrateKbps);
+        p[9] = (byte) transport;
+        return p;
+    }
+
+    /** What the host granted. */
+    public static final class AuthOk {
+        public final long sessionId;
+        public final int width;
+        public final int height;
+        public final int fps;
+        public final int transport;
+
+        public AuthOk(long sessionId, int width, int height, int fps, int transport) {
+            this.sessionId = sessionId;
+            this.width = width;
+            this.height = height;
+            this.fps = fps;
+            this.transport = transport;
+        }
+    }
+
+    public static AuthOk decodeAuthOk(byte[] p, int length) throws WireFormatException {
+        require(length >= 14, "AUTH_OK");
+        int transport = p[13] & 0xFF;
+        if (transport != TRANSPORT_UDP && transport != TRANSPORT_TCP) {
+            throw new WireFormatException(WireFormatException.INVALID_VALUE, "transport " + transport);
+        }
+        return new AuthOk(u64(p, 0), u16(p, 8), u16(p, 10), p[12] & 0xFF, transport);
+    }
+
+    public static int decodeAuthFail(byte[] p, int length) throws WireFormatException {
+        require(length >= 1, "AUTH_FAIL");
+        return p[0] & 0xFF;
+    }
+
+    public static String authFailName(int reason) {
+        switch (reason) {
+            case AUTH_FAIL_BAD_PIN: return "BAD_PIN";
+            case AUTH_FAIL_BAD_VERSION: return "BAD_VERSION";
+            case AUTH_FAIL_BUSY: return "BUSY";
+            case AUTH_FAIL_RATE_LIMITED: return "RATE_LIMITED";
+            default: return "UNKNOWN(" + reason + ")";
+        }
+    }
+
+    /** SPS / PPS as raw NAL units (no start code). */
+    public static final class VideoConfig {
+        public final byte[] sps;
+        public final byte[] pps;
+
+        public VideoConfig(byte[] sps, byte[] pps) {
+            this.sps = sps;
+            this.pps = pps;
+        }
+    }
+
+    public static VideoConfig decodeVideoConfig(byte[] p, int length) throws WireFormatException {
+        require(length >= 2, "VIDEO_CONFIG");
+        int spsLength = u16(p, 0);
+        require(length >= 2 + spsLength + 2, "VIDEO_CONFIG sps");
+        int ppsLength = u16(p, 2 + spsLength);
+        require(length >= 4 + spsLength + ppsLength, "VIDEO_CONFIG pps");
+        if (spsLength == 0 || ppsLength == 0) {
+            throw new WireFormatException(WireFormatException.INVALID_VALUE, "empty parameter set");
+        }
+        return new VideoConfig(Arrays.copyOfRange(p, 2, 2 + spsLength),
+                Arrays.copyOfRange(p, 4 + spsLength, 4 + spsLength + ppsLength));
+    }
+
+    public static byte[] encodeRequestIdr(long lastGoodSeq) {
+        byte[] p = new byte[4];
+        putU32(p, 0, lastGoodSeq);
+        return p;
+    }
+
+    public static byte[] encodeUpdateParams(int fps, int bitrateKbps) {
+        byte[] p = new byte[3];
+        p[0] = (byte) fps;
+        putU16(p, 1, bitrateKbps);
+        return p;
+    }
+
+    public static byte[] encodePing(long timestampMs) {
+        byte[] p = new byte[8];
+        putU64(p, 0, timestampMs);
+        return p;
+    }
+
+    public static long decodePing(byte[] p, int length) throws WireFormatException {
+        require(length >= 8, "PING/PONG");
+        return u64(p, 0);
+    }
+
+    private static void require(boolean condition, String what) throws WireFormatException {
+        if (!condition) throw new WireFormatException(WireFormatException.TRUNCATED, what + " truncated");
+    }
+
+    // ---- Video headers ----
+
+    /** Reusable (allocation-free) view of a UDP datagram header or a TCP_VIDEO_FRAME prefix. */
+    public static final class VideoHeader {
+        public int flags;
+        public long sessionId;
+        public long frameSeq;
+        public int fragIdx;
+        public int fragCount;
+        public long ptsUs;
+
+        public boolean isKeyframe() {
+            return (flags & FLAG_KEYFRAME) != 0;
+        }
+
+        /**
+         * 28-byte header: magic "TV", version, flags, sessionId, frameSeq, fragIdx, fragCount,
+         * ptsUs. Returns false (and leaves the fields alone) for anything malformed.
+         */
+        public boolean parseUdp(byte[] d, int length) {
+            if (d == null || length < UDP_HEADER_SIZE || length > MAX_UDP_DATAGRAM || length > d.length) return false;
+            if (d[0] != UDP_MAGIC_0 || d[1] != UDP_MAGIC_1 || (d[2] & 0xFF) != VERSION) return false;
+            int idx = u16(d, 16);
+            int count = u16(d, 18);
+            if (count == 0 || count > MAX_FRAGMENTS || idx >= count) return false;
+            flags = d[3] & 0xFF;
+            sessionId = u64(d, 4);
+            frameSeq = u32(d, 12);
+            fragIdx = idx;
+            fragCount = count;
+            ptsUs = u64(d, 20);
+            return true;
+        }
+
+        /** TCP_VIDEO_FRAME prefix: frameSeq:u32, flags:u8, ptsUs:u64; the Annex-B frame follows. */
+        public boolean parseTcpVideo(byte[] p, int length) {
+            if (p == null || length < TCP_VIDEO_HEADER_SIZE || length > p.length) return false;
+            frameSeq = u32(p, 0);
+            flags = p[4] & 0xFF;
+            ptsUs = u64(p, 5);
+            sessionId = 0;
+            fragIdx = 0;
+            fragCount = 1;
+            return true;
+        }
+    }
+
+    public static boolean decodeUdpHeader(byte[] datagram, int length, VideoHeader out) {
+        return out.parseUdp(datagram, length);
+    }
+
+    /**
+     * Same split as the host's PacketFragmenter: every fragment except the last carries exactly
+     * {@link #MAX_UDP_PAYLOAD} bytes; KEYFRAME is on every fragment, END_OF_FRAME on the last.
+     */
+    public static byte[][] fragment(byte[] frame, int length, long sessionId, long frameSeq, long ptsUs, boolean keyframe) {
+        if (length <= 0 || length > MAX_FRAME_BYTES || length > frame.length) return new byte[0][];
+        int count = (length + MAX_UDP_PAYLOAD - 1) / MAX_UDP_PAYLOAD;
+        byte[][] datagrams = new byte[count][];
+        for (int i = 0; i < count; i++) {
+            int offset = i * MAX_UDP_PAYLOAD;
+            int chunk = Math.min(MAX_UDP_PAYLOAD, length - offset);
+            byte[] d = new byte[UDP_HEADER_SIZE + chunk];
+            d[0] = UDP_MAGIC_0;
+            d[1] = UDP_MAGIC_1;
+            d[2] = (byte) VERSION;
+            d[3] = (byte) ((keyframe ? FLAG_KEYFRAME : 0) | (i == count - 1 ? FLAG_END_OF_FRAME : 0));
+            putU64(d, 4, sessionId);
+            putU32(d, 12, frameSeq);
+            putU16(d, 16, i);
+            putU16(d, 18, count);
+            putU64(d, 20, ptsUs);
+            System.arraycopy(frame, offset, d, UDP_HEADER_SIZE, chunk);
+            datagrams[i] = d;
+        }
+        return datagrams;
+    }
+
+    // ---- Pairing ----
+
+    public static boolean isValidPin(String pin) {
+        if (pin == null || pin.length() != 6) return false;
+        for (int i = 0; i < 6; i++) {
+            char c = pin.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    /** HMAC-SHA256(key = UTF-8(pin), message = nonce || "tabmon-v1"). */
+    public static byte[] computeAuthProof(String pin, byte[] nonce) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(pin.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            mac.update(nonce);
+            mac.update(AUTH_SUFFIX);
+            return mac.doFinal();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("HmacSHA256 unavailable", e);
+        }
+    }
+
+    // ---- H.264 Annex-B ----
+
+    public static int nalType(byte nalHeader) {
+        return nalHeader & 0x1F;
+    }
+
+    public static byte[] toAnnexB(byte[] nal) {
+        byte[] out = new byte[4 + nal.length];
+        out[3] = 1;
+        System.arraycopy(nal, 0, out, 4, nal.length);
+        return out;
+    }
+
+    /**
+     * Finds the SPS and PPS that precede the first slice of an Annex-B access unit and returns
+     * them with 4-byte start codes ({csd-0, csd-1}), or null if the unit carries none.
+     */
+    public static byte[][] extractParameterSets(byte[] data, int length) {
+        byte[] sps = null;
+        byte[] pps = null;
+        int startCode = nextStartCode(data, 0, length);
+        while (startCode >= 0) {
+            int nalStart = startCode + 3;
+            int next = nextStartCode(data, nalStart, length);
+            int nalEnd = next < 0 ? length : next;
+            while (nalEnd > nalStart && data[nalEnd - 1] == 0) nalEnd--; // zero byte of a 4-byte start code
+            if (nalEnd > nalStart) {
+                int type = nalType(data[nalStart]);
+                if (type >= 1 && type <= 5) break; // slices follow the parameter sets
+                byte[] nal = new byte[4 + nalEnd - nalStart];
+                nal[3] = 1;
+                System.arraycopy(data, nalStart, nal, 4, nalEnd - nalStart);
+                if (type == NAL_SPS && sps == null) sps = nal;
+                if (type == NAL_PPS && pps == null) pps = nal;
+                if (sps != null && pps != null) return new byte[][] {sps, pps};
+            }
+            startCode = next;
+        }
+        return null;
+    }
+
+    private static int nextStartCode(byte[] d, int from, int length) {
+        for (int i = from; i + 2 < length; i++) {
+            if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1) return i;
+        }
+        return -1;
+    }
+}

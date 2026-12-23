@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Compiles the platform-independent client classes (no android.* imports) with plain javac and
+# runs the zero-dependency JVM test. No Gradle, no downloads.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+if [[ -z "${JAVA_HOME:-}" && -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]]; then
+  export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
+JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
+
+SRC=src/main/java/com/tabmon/client
+OUT=build/test-classes
+rm -rf "$OUT"
+mkdir -p "$OUT"
+
+"$JAVAC" --release 8 -Xlint:all -Xlint:-options -Werror -d "$OUT" \
+  "$SRC/Protocol.java" \
+  "$SRC/FrameReassembler.java" \
+  src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java
+
+"$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
