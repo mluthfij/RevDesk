@@ -8,7 +8,7 @@ Proyek ini terdiri dari dua bagian:
 
 | Bagian | Isi |
 |---|---|
-| `mac-host/` | CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
+| `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
 | `android-app/` | APK Java ringan (~70 KB, tanpa library pihak ketiga): discovery, kontrol TCP, penerima UDP, decoder MediaCodec ke SurfaceView, pengenal gerakan sentuh |
 
 Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
@@ -58,6 +58,21 @@ sisi Anda adalah kebersihan Wi-Fi: lihat [Tuning Wi-Fi](#tuning-wi-fi).
 - Mac dan tablet berada di **Wi-Fi yang sama**, dan router tidak memakai *AP/client isolation*.
 
 ## 1. Jalankan host di Mac
+
+### Cara utama: aplikasi menu bar `TabMon.app` (tanpa Terminal)
+
+```bash
+bash mac-host/build-app.sh
+cp -R mac-host/build/TabMon.app /Applications/   # opsional
+open mac-host/build/TabMon.app                   # atau buka TabMon dari Applications/Spotlight
+```
+
+- Ikon **TabMon** muncul di menu bar kanan atas (tanpa ikon Dock dan tanpa jendela Terminal).
+- Klik ikon → nyalakan switch **TabMon** untuk mengaktifkan host, lihat/salin **PIN 6 digit** dan alamat Mac, atur kontrol sentuh / HiDPI / mulai otomatis, atau buka jendela **Log** bila perlu.
+- Gunakan **PIN kustom…** jika ingin PIN tetap sementara (hanya disimpan di memori, tidak ditulis ke disk).
+- Skrip `build-app.sh` otomatis memakai sertifikat **Apple Development** lokal jika tersedia (agar macOS mengingat izin Screen Recording, Local Network, dan Accessibility saat build ulang).
+
+### Alternatif: CLI `tabmon-host` di Terminal
 
 ```bash
 cd mac-host
@@ -234,8 +249,9 @@ SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitte
 ## Struktur repo
 
 ```text
-mac-host/      Swift package: TabMonCore (protokol, Annex-B, rewrite SPS), TabMonHost (CLI),
-               TabMonVirtualDisplay (shim Obj-C CGVirtualDisplay), Tests/
+mac-host/      Swift package: TabMonCore (protokol, Annex-B, rewrite SPS), TabMonHostLib (runtime host bersama),
+               TabMonApp (menu bar app tanpa Terminal), TabMonHost (CLI),
+               TabMonVirtualDisplay (shim Obj-C CGVirtualDisplay), build-app.sh, tools/, Tests/
 android-app/   AndroidManifest.xml, res/, src/main (aplikasi), src/test (unit test, smoke client),
                tools/ (probe decoder, probe sentuh, generator ikon), build.sh, test.sh, smoke.sh
 docs/          Spesifikasi desain dan rencana implementasi
