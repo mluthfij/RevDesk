@@ -1,0 +1,473 @@
+package com.tabmon.client;
+
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NoRouteToHostException;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * TCP control channel to tabmon-host: HELLO → CHALLENGE → AUTH_PROOF → AUTH_OK, then a PING
+ * every second, IDR and parameter requests, and (TCP fallback) whole video frames.
+ *
+ * <p>Reconnects by itself with a 1 s → 2 s → 4 s backoff, except when the host rejects the PIN
+ * or the protocol version: those end the connection for good ({@link Listener#onFatalError}).
+ * Pure Java (no android.*). Listener calls arrive on the client's reader thread; nothing is
+ * written to the socket from the caller's thread, so every public method is safe on Android's
+ * main thread.
+ */
+public final class ControlClient {
+    public static final int STATE_CONNECTING = 1;
+    public static final int STATE_AUTHENTICATING = 2;
+    public static final int STATE_CONNECTED = 3;
+    public static final int STATE_RECONNECTING = 4;
+    public static final int STATE_STOPPED = 5;
+
+    public interface Listener {
+        void onStateChanged(int state, String detail);
+
+        /** After every successful (re)authentication, before any video of that session. */
+        void onAuthenticated(Protocol.AuthOk session, InetAddress hostAddress);
+
+        void onVideoConfig(Protocol.VideoConfig config);
+
+        /**
+         * TCP fallback frame, already filtered so it is decodable (after a host-side drop,
+         * P-frames are held back until the next keyframe). {@code data} is valid only during
+         * the call.
+         */
+        void onTcpVideoFrame(byte[] data, int offset, int length, long frameSeq, long ptsUs, boolean keyframe);
+
+        void onRtt(int rttMs);
+
+        /** Wrong PIN, protocol mismatch or rate limit: the client has stopped. */
+        void onFatalError(int authFailReason, String message);
+    }
+
+    static final int CONNECT_TIMEOUT_MS = 5_000;
+    static final long HANDSHAKE_TIMEOUT_NS = 5_000_000_000L;
+    static final int READ_TICK_MS = 250;
+    /** Matches the host: no inbound byte for this long means the link is dead. */
+    static final long DEAD_AFTER_NS = 4_000_000_000L;
+    static final long PING_INTERVAL_MS = 1_000;
+    static final long[] BACKOFF_MS = {1_000, 2_000, 4_000};
+
+    private final ThreadConfigurator threadConfigurator;
+    private volatile Connection current;
+
+    public ControlClient(ThreadConfigurator threadConfigurator) {
+        this.threadConfigurator = threadConfigurator == null ? ThreadConfigurator.NONE : threadConfigurator;
+    }
+
+    /** Starts (or restarts) a connection. udpPort is ignored when preferTcp is set. */
+    public void connect(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
+            int reqBitrateKbps, boolean preferTcp, Listener listener) {
+        if (!Protocol.isValidPin(pin)) throw new IllegalArgumentException("PIN must be 6 digits");
+        disconnect();
+        Connection connection = new Connection(host, port, pin, preferTcp ? 0 : udpPort, reqWidth, reqHeight, reqFps,
+                reqBitrateKbps, preferTcp, listener);
+        current = connection;
+        connection.start();
+    }
+
+    /** Sends DISCONNECT (if authenticated) and stops reconnecting. Listener calls stop. */
+    public void disconnect() {
+        Connection connection = current;
+        current = null;
+        if (connection != null) connection.stop();
+    }
+
+    /** Asks the host for a keyframe. Throttled to one request per 150 ms; returns false if dropped. */
+    public boolean requestIdr(long lastGoodSeq) {
+        Connection connection = current;
+        return connection != null && connection.requestIdr(lastGoodSeq);
+    }
+
+    public void updateParams(int fps, int bitrateKbps) {
+        Connection connection = current;
+        if (connection != null) connection.updateParams(fps, bitrateKbps);
+    }
+
+    public boolean isAuthenticated() {
+        Connection connection = current;
+        return connection != null && connection.authenticated;
+    }
+
+    /** The host refused us for good; carried out of the session loop to stop reconnecting. */
+    private static final class FatalAuthException extends IOException {
+        private static final long serialVersionUID = 1L;
+        final int reason;
+
+        FatalAuthException(int reason, String message) {
+            super(message);
+            this.reason = reason;
+        }
+    }
+
+    private final class Connection implements Runnable {
+        private final String host;
+        private final int port;
+        private final String pin;
+        private final int udpPort;
+        private final int reqWidth;
+        private final int reqHeight;
+        private volatile int reqFps;
+        private volatile int reqBitrateKbps;
+        private final boolean preferTcp;
+        private final Listener listener;
+
+        private final Thread reader;
+        private final ScheduledExecutorService writer;
+        private final Object writeLock = new Object();
+        private volatile boolean stopped;
+        /** Set by disconnect(): from then on the listener hears nothing more from this connection. */
+        private volatile boolean userStopped;
+        private volatile Socket socket;
+        private volatile OutputStream out;
+        private volatile boolean authenticated;
+        private volatile int transport;
+        private boolean idrSent;
+        private long lastIdrNs;
+
+        // TCP fallback gate (reader thread only).
+        private final Protocol.VideoHeader tcpHeader = new Protocol.VideoHeader();
+        private long tcpLastSeq;
+        private long tcpLastDelivered;
+        private boolean tcpAwaitingKeyframe;
+
+        Connection(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
+                int reqBitrateKbps, boolean preferTcp, Listener listener) {
+            this.host = host;
+            this.port = port;
+            this.pin = pin;
+            this.udpPort = udpPort;
+            this.reqWidth = reqWidth;
+            this.reqHeight = reqHeight;
+            this.reqFps = reqFps;
+            this.reqBitrateKbps = reqBitrateKbps;
+            this.preferTcp = preferTcp;
+            this.listener = listener;
+            reader = new Thread(this, "tabmon-control");
+            writer = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+                @Override
+                public Thread newThread(final Runnable runnable) {
+                    Thread thread = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            threadConfigurator.configure(ThreadConfigurator.CONTROL_WRITER);
+                            runnable.run();
+                        }
+                    }, "tabmon-control-writer");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+        }
+
+        void start() {
+            reader.setDaemon(true);
+            reader.start();
+        }
+
+        /**
+         * The writer thread sends DISCONNECT and then closes the socket; the reader leaves the
+         * socket open once userStopped is set so the goodbye is not cut off.
+         */
+        void stop() {
+            final boolean sayGoodbye = authenticated;
+            userStopped = true;
+            stopped = true;
+            try {
+                writer.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (sayGoodbye) {
+                            try {
+                                write(Protocol.MSG_DISCONNECT, null);
+                            } catch (IOException ignored) {
+                                // closing anyway
+                            }
+                        }
+                        closeSocket();
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                closeSocket();
+            }
+            writer.shutdown();
+            reader.interrupt();
+        }
+
+        @Override
+        public void run() {
+            threadConfigurator.configure(ThreadConfigurator.CONTROL);
+            int failures = 0;
+            while (!stopped) {
+                String reason;
+                boolean wasAuthenticated = false;
+                try {
+                    wasAuthenticated = session();
+                    reason = "koneksi berakhir";
+                } catch (FatalAuthException e) {
+                    stopped = true;
+                    if (!userStopped) listener.onFatalError(e.reason, e.getMessage());
+                    break;
+                } catch (IOException e) {
+                    reason = describe(e);
+                } finally {
+                    authenticated = false;
+                    if (!userStopped) closeSocket(); // after disconnect() the writer closes it
+                }
+                if (stopped) break;
+                if (wasAuthenticated) failures = 0;
+                long delay = BACKOFF_MS[Math.min(failures, BACKOFF_MS.length - 1)];
+                failures++;
+                notifyState(STATE_RECONNECTING, reason + " — sambung ulang dalam " + delay / 1000 + " dtk");
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+            if (!userStopped) listener.onStateChanged(STATE_STOPPED, "berhenti");
+        }
+
+        /** One TCP connection. Returns true if it got as far as AUTH_OK. */
+        private boolean session() throws IOException {
+            notifyState(STATE_CONNECTING, host + ":" + port);
+            Socket s = new Socket();
+            socket = s;
+            if (stopped) throw new IOException("dihentikan");
+            s.setTcpNoDelay(true);
+            try {
+                s.setTrafficClass(0xB8);
+            } catch (IOException ignored) {
+                // DSCP is a hint only
+            }
+            s.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+            s.setSoTimeout(READ_TICK_MS);
+            out = s.getOutputStream();
+            Protocol.ControlFrameReader frames = new Protocol.ControlFrameReader(s.getInputStream());
+
+            notifyState(STATE_AUTHENTICATING, "memverifikasi PIN");
+            write(Protocol.MSG_HELLO, Protocol.encodeHello(udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps,
+                    preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP));
+            long deadline = System.nanoTime() + HANDSHAKE_TIMEOUT_NS;
+            int type = readBefore(frames, deadline);
+            if (type == Protocol.MSG_AUTH_FAIL) throw authFailure(frames);
+            if (type != Protocol.MSG_CHALLENGE || frames.payloadLength() != 32) {
+                throw new Protocol.WireFormatException(Protocol.WireFormatException.INVALID_VALUE, "expected CHALLENGE");
+            }
+            write(Protocol.MSG_AUTH_PROOF, Protocol.computeAuthProof(pin, frames.copyPayload()));
+            type = readBefore(frames, deadline);
+            if (type == Protocol.MSG_AUTH_FAIL) throw authFailure(frames);
+            if (type != Protocol.MSG_AUTH_OK) {
+                throw new Protocol.WireFormatException(Protocol.WireFormatException.INVALID_VALUE, "expected AUTH_OK");
+            }
+            Protocol.AuthOk ok = Protocol.decodeAuthOk(frames.payload(), frames.payloadLength());
+            transport = ok.transport;
+            tcpLastSeq = -1;
+            tcpLastDelivered = -1;
+            tcpAwaitingKeyframe = true;
+            synchronized (this) {
+                idrSent = false;
+            }
+            authenticated = true;
+            if (stopped) return true;
+            listener.onAuthenticated(ok, s.getInetAddress());
+            notifyState(STATE_CONNECTED, ok.transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP");
+
+            ScheduledFuture<?> pinger = writer.scheduleAtFixedRate(new Runnable() {
+                @Override
+                public void run() {
+                    post(Protocol.MSG_PING, Protocol.encodePing(nowMs()));
+                }
+            }, 0, PING_INTERVAL_MS, TimeUnit.MILLISECONDS);
+            try {
+                long lastInbound = System.nanoTime();
+                while (!stopped) {
+                    try {
+                        type = frames.read();
+                    } catch (SocketTimeoutException tick) {
+                        if (System.nanoTime() - lastInbound > DEAD_AFTER_NS) {
+                            throw new IOException("host tidak menjawab 4 detik");
+                        }
+                        continue;
+                    }
+                    lastInbound = System.nanoTime();
+                    if (!handle(type, frames)) break;
+                }
+            } finally {
+                pinger.cancel(false);
+            }
+            return true;
+        }
+
+        /** Returns false when the host said goodbye. */
+        private boolean handle(int type, Protocol.ControlFrameReader frames) throws IOException {
+            byte[] payload = frames.payload();
+            int length = frames.payloadLength();
+            switch (type) {
+                case Protocol.MSG_VIDEO_CONFIG:
+                    Protocol.VideoConfig config = Protocol.decodeVideoConfig(payload, length);
+                    if (!stopped) listener.onVideoConfig(config);
+                    return true;
+                case Protocol.MSG_TCP_VIDEO_FRAME:
+                    onTcpVideo(payload, length);
+                    return true;
+                case Protocol.MSG_PONG:
+                    long rtt = nowMs() - Protocol.decodePing(payload, length);
+                    if (!stopped && rtt >= 0 && rtt < 60_000) listener.onRtt((int) rtt);
+                    return true;
+                case Protocol.MSG_PING:
+                    post(Protocol.MSG_PONG, frames.copyPayload());
+                    return true;
+                case Protocol.MSG_DISCONNECT:
+                    throw new EOFException("host berhenti");
+                default:
+                    return true; // nothing else is expected after AUTH_OK; ignore
+            }
+        }
+
+        private void onTcpVideo(byte[] payload, int length) throws IOException {
+            if (!tcpHeader.parseTcpVideo(payload, length)) {
+                throw new Protocol.WireFormatException(Protocol.WireFormatException.TRUNCATED, "TCP_VIDEO_FRAME");
+            }
+            if (transport != Protocol.TRANSPORT_TCP || length == Protocol.TCP_VIDEO_HEADER_SIZE) return;
+            long seq = tcpHeader.frameSeq;
+            boolean keyframe = tcpHeader.isKeyframe();
+            if (tcpLastSeq >= 0) {
+                int step = FrameReassembler.seqDiff(seq, tcpLastSeq);
+                if (step <= 0) return;
+                if (step > 1) tcpAwaitingKeyframe = true; // the host dropped a frame under backpressure
+            }
+            tcpLastSeq = seq;
+            if (tcpAwaitingKeyframe) {
+                if (!keyframe) {
+                    requestIdr(tcpLastDelivered);
+                    return;
+                }
+                tcpAwaitingKeyframe = false;
+            }
+            tcpLastDelivered = seq;
+            if (!stopped) {
+                listener.onTcpVideoFrame(payload, Protocol.TCP_VIDEO_HEADER_SIZE, length - Protocol.TCP_VIDEO_HEADER_SIZE,
+                        seq, tcpHeader.ptsUs, keyframe);
+            }
+        }
+
+        boolean requestIdr(long lastGoodSeq) {
+            if (!authenticated || stopped) return false;
+            synchronized (this) {
+                long now = System.nanoTime();
+                if (idrSent && now - lastIdrNs < Protocol.MIN_IDR_INTERVAL_NS) return false;
+                idrSent = true;
+                lastIdrNs = now;
+            }
+            post(Protocol.MSG_REQUEST_IDR, Protocol.encodeRequestIdr(Math.max(0, lastGoodSeq)));
+            return true;
+        }
+
+        void updateParams(int fps, int bitrateKbps) {
+            reqFps = fps;
+            reqBitrateKbps = bitrateKbps;
+            if (authenticated) post(Protocol.MSG_UPDATE_PARAMS, Protocol.encodeUpdateParams(fps, bitrateKbps));
+        }
+
+        private int readBefore(Protocol.ControlFrameReader frames, long deadline) throws IOException {
+            while (true) {
+                try {
+                    return frames.read();
+                } catch (SocketTimeoutException tick) {
+                    if (stopped) throw new IOException("dihentikan");
+                    if (System.nanoTime() > deadline) throw new SocketTimeoutException("host tidak menjawab handshake");
+                }
+            }
+        }
+
+        private IOException authFailure(Protocol.ControlFrameReader frames) throws IOException {
+            int reason = Protocol.decodeAuthFail(frames.payload(), frames.payloadLength());
+            switch (reason) {
+                case Protocol.AUTH_FAIL_BUSY:
+                    return new IOException("Mac sedang dipakai tablet lain");
+                case Protocol.AUTH_FAIL_BAD_PIN:
+                    return new FatalAuthException(reason, "PIN salah. Lihat PIN di terminal Mac.");
+                case Protocol.AUTH_FAIL_BAD_VERSION:
+                    return new FatalAuthException(reason, "Versi protokol beda. Perbarui aplikasi dan tabmon-host.");
+                case Protocol.AUTH_FAIL_RATE_LIMITED:
+                    return new FatalAuthException(reason, "Terlalu banyak PIN salah. Tunggu 30 detik.");
+                default:
+                    return new FatalAuthException(reason, "Ditolak host (" + Protocol.authFailName(reason) + ")");
+            }
+        }
+
+        /** Queues a frame on the writer thread; never blocks the caller. */
+        private void post(final int type, final byte[] payload) {
+            try {
+                writer.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            write(type, payload);
+                        } catch (IOException e) {
+                            closeSocket(); // the reader notices and reconnects
+                        }
+                    }
+                });
+            } catch (RejectedExecutionException ignored) {
+                // stopping
+            }
+        }
+
+        private void write(int type, byte[] payload) throws IOException {
+            byte[] frame = Protocol.encodeControlFrame(type, payload);
+            synchronized (writeLock) {
+                OutputStream stream = out;
+                if (stream == null) throw new IOException("not connected");
+                stream.write(frame);
+            }
+        }
+
+        private void closeSocket() {
+            Socket s = socket;
+            out = null;
+            if (s != null) {
+                try {
+                    s.close();
+                } catch (IOException ignored) {
+                    // already closed
+                }
+            }
+        }
+
+        private void notifyState(int state, String detail) {
+            if (!stopped) listener.onStateChanged(state, detail);
+        }
+    }
+
+    static long nowMs() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    static String describe(IOException e) {
+        if (e instanceof ConnectException) return "Mac menolak koneksi (tabmon-host belum jalan?)";
+        if (e instanceof NoRouteToHostException) return "Mac tidak terjangkau di Wi-Fi ini";
+        if (e instanceof UnknownHostException) return "alamat Mac tidak dikenal";
+        if (e instanceof SocketTimeoutException) return "Mac tidak menjawab";
+        if (e instanceof Protocol.WireFormatException) return "pesan tidak valid dari host";
+        if (e instanceof EOFException) return e.getMessage() == null ? "koneksi ditutup host" : e.getMessage();
+        String message = e.getMessage();
+        return message == null ? e.getClass().getSimpleName() : message;
+    }
+}

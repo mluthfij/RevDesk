@@ -15,9 +15,15 @@ OUT=build/test-classes
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+# Every class that does not touch android.* is compiled and exercised here.
 "$JAVAC" --release 8 -Xlint:all -Xlint:-options -Werror -d "$OUT" \
   "$SRC/Protocol.java" \
   "$SRC/FrameReassembler.java" \
-  src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java
+  "$SRC/ThreadConfigurator.java" \
+  "$SRC/ControlClient.java" \
+  "$SRC/UdpVideoReceiver.java" \
+  src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
+  src/test/java/com/tabmon/client/ClientLoopbackTest.java
 
 "$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
+"$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
