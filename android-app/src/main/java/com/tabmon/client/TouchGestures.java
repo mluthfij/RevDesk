@@ -1,0 +1,516 @@
+package com.tabmon.client;
+
+/**
+ * Turns touches on the video into mouse and scroll commands for the Mac.
+ *
+ * <pre>
+ * tap                      left click where the finger touched
+ * touch and move           left drag, pressed where the finger first touched
+ * double tap               double click (the Mac counts clicks with its own interval)
+ * hold still               right click, with a haptic tick
+ * two-finger tap           right click between the fingers
+ * two-finger move          scroll that follows the fingers; a flick glides on
+ * three-finger tap         show / hide the HUD (stays on the tablet)
+ * </pre>
+ *
+ * <p>Nothing but the cursor position reaches the Mac until the gesture is known: a tap is sent
+ * when the finger lifts and a drag once the finger passes the touch slop, so a second finger never
+ * leaves a stray click behind.
+ *
+ * <p>Plain Java with no android.* so the desktop tests can drive it. MainActivity feeds it, all
+ * on the main thread: MotionEvent data, the long-press deadline ({@link #nextDeadline}) and,
+ * while a flick glides, display frames ({@link #onFrame}). Positions come in as view pixels and
+ * leave as wire units, 0..65535 across the video. Times are milliseconds on one clock
+ * (SystemClock.uptimeMillis on the tablet).
+ */
+final class TouchGestures {
+    // MotionEvent.ACTION_* (android.view is out of reach of the desktop tests).
+    static final int ACTION_DOWN = 0;
+    static final int ACTION_UP = 1;
+    static final int ACTION_MOVE = 2;
+    static final int ACTION_CANCEL = 3;
+    static final int ACTION_POINTER_DOWN = 5;
+    static final int ACTION_POINTER_UP = 6;
+
+    /** Receives the commands, on the thread that feeds the recognizer. */
+    interface Sink {
+        /** Protocol.POINTER_* and BUTTON_*, wire position. */
+        void pointer(int action, int button, int x, int y);
+
+        /** Protocol.SCROLL_*, finger travel since the last call and the fingers' position, wire units. */
+        void scroll(int phase, int dx, int dy, int x, int y);
+
+        void toggleHud();
+
+        /** A long press just became a right click: time for haptic feedback. */
+        void longPressed();
+    }
+
+    /** Longest multi-finger touch, first finger down to last finger up, that still counts as a tap. */
+    static final long MULTI_TAP_MS = 600;
+
+    /** Momentum loses this factor of its speed every millisecond (iOS's normal deceleration). */
+    static final double DECAY_PER_MS = 0.998;
+    private static final double DECAY_RATE = -Math.log(DECAY_PER_MS);
+    static final float MIN_FLING_DP_PER_MS = 0.25f;
+    static final float MAX_FLING_DP_PER_MS = 8f;
+    static final float STOP_DP_PER_MS = 0.01f;
+    static final long MAX_GLIDE_MS = 3_000;
+    /** A stalled frame does not turn into one big jump. */
+    private static final long MAX_FRAME_MS = 50;
+
+    /** Release velocity comes from this much of the end of the movement. */
+    static final long VELOCITY_WINDOW_MS = 100;
+    /** Fingers that rested this long before lifting do not fling. */
+    static final long VELOCITY_STALE_MS = 50;
+
+    private static final int IDLE = 0;
+    /** One finger down, still inside the slop: tap, drag or long press. */
+    private static final int PENDING = 1;
+    private static final int DRAGGING = 2;
+    /** More than one finger, not scrolling (yet): tap or scroll. */
+    private static final int MULTI = 3;
+    private static final int SCROLLING = 4;
+    /** The gesture is over or not ours; wait for every finger to lift. */
+    private static final int IGNORING = 5;
+
+    private static final int MAX_POINTER_ID = 32;
+    private static final int SAMPLES = 20;
+
+    private final Sink sink;
+    private final float slop;
+    private final long longPressMs;
+    private final double minFlingSpeed;
+    private final double maxFlingSpeed;
+    private final double stopSpeed;
+
+    private float viewWidth = 1;
+    private float viewHeight = 1;
+
+    private int state = IDLE;
+    private long downTime;
+    private int maxPointers;
+
+    // One finger: tap / drag / long press.
+    private int primaryId;
+    private float downX;
+    private float downY;
+    private float lastX;
+    private float lastY;
+    /** The touch landed on a gliding scroll: it stops the glide and a tap does not click. */
+    private boolean stoppedGlide;
+
+    // Several fingers: tap / scroll.
+    private final float[] startX = new float[MAX_POINTER_ID];
+    private final float[] startY = new float[MAX_POINTER_ID];
+    private boolean fingersMoved;
+    private float tapX;
+    private float tapY;
+    private float centroidX;
+    private float centroidY;
+    private float refX;
+    private float refY;
+    /** Finger travel since the second finger landed, then the glide's, in view pixels. */
+    private double travelX;
+    private double travelY;
+    private long sentX;
+    private long sentY;
+
+    // Release velocity.
+    private final long[] sampleT = new long[SAMPLES];
+    private final double[] sampleX = new double[SAMPLES];
+    private final double[] sampleY = new double[SAMPLES];
+    private int sampleHead;
+    private int sampleCount;
+    private long lastMoveTime;
+
+    // Glide.
+    private boolean gliding;
+    private boolean glideBegan;
+    private double vx;
+    private double vy;
+    private long glideStart;
+    private long glideLast;
+
+    /**
+     * touchSlopPx: ViewConfiguration.getScaledTouchSlop(); longPressMs:
+     * ViewConfiguration.getLongPressTimeout(); density: DisplayMetrics.density.
+     */
+    TouchGestures(Sink sink, float touchSlopPx, long longPressMs, float density) {
+        this.sink = sink;
+        this.slop = touchSlopPx;
+        this.longPressMs = longPressMs;
+        minFlingSpeed = MIN_FLING_DP_PER_MS * density;
+        maxFlingSpeed = MAX_FLING_DP_PER_MS * density;
+        stopSpeed = STOP_DP_PER_MS * density;
+    }
+
+    /** The touched view's size: positions are reported as fractions of it. */
+    void setViewSize(int width, int height) {
+        viewWidth = Math.max(1, width);
+        viewHeight = Math.max(1, height);
+    }
+
+    /**
+     * One MotionEvent: getActionMasked(), getActionIndex(), and per pointer index getPointerId(),
+     * getX(), getY(); time is getEventTime().
+     */
+    void onTouch(int action, int actionIndex, int count, int[] ids, float[] xs, float[] ys, long time) {
+        if (count <= 0) return;
+        // The deadline passed but its timer has not run yet: it still wins over this event.
+        if (state == PENDING && action != ACTION_DOWN && time >= downTime + longPressMs) onDeadline(time);
+        switch (action) {
+            case ACTION_DOWN:
+                down(ids[0], xs[0], ys[0], time);
+                break;
+            case ACTION_POINTER_DOWN:
+                if (actionIndex < count) pointerDown(actionIndex, count, ids, xs, ys);
+                break;
+            case ACTION_MOVE:
+                move(count, ids, xs, ys, time);
+                break;
+            case ACTION_POINTER_UP:
+                if (actionIndex < count) pointerUp(actionIndex, count, ids, xs, ys, time);
+                break;
+            case ACTION_UP:
+                up(count, ids, xs, ys, time);
+                break;
+            case ACTION_CANCEL:
+                cancel();
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** When {@link #onDeadline} is due (the long press), or -1 when nothing is pending. */
+    long nextDeadline() {
+        return state == PENDING ? downTime + longPressMs : -1;
+    }
+
+    void onDeadline(long now) {
+        if (state != PENDING || now < downTime + longPressMs) return;
+        state = IGNORING;
+        sink.longPressed();
+        click(Protocol.BUTTON_RIGHT, downX, downY);
+    }
+
+    /** True while a flick glides: call {@link #onFrame} every display frame until it is false. */
+    boolean isAnimating() {
+        return gliding;
+    }
+
+    void onFrame(long now) {
+        if (!gliding) return;
+        long dt = Math.min(now - glideLast, MAX_FRAME_MS);
+        if (dt <= 0) return;
+        glideLast = now;
+        double decay = Math.pow(DECAY_PER_MS, dt);
+        // Exact distance covered while the speed decays over dt.
+        travelX += vx * (1 - decay) / DECAY_RATE;
+        travelY += vy * (1 - decay) / DECAY_RATE;
+        vx *= decay;
+        vy *= decay;
+        emitScroll(glideBegan ? Protocol.SCROLL_MOMENTUM : Protocol.SCROLL_MOMENTUM_BEGAN);
+        glideBegan = true;
+        if (Math.hypot(vx, vy) < stopSpeed || now - glideStart >= MAX_GLIDE_MS) {
+            gliding = false;
+            emitScroll(Protocol.SCROLL_MOMENTUM_ENDED);
+        }
+    }
+
+    /**
+     * Ends whatever is open, so the Mac never keeps a button held or a scroll going: on
+     * ACTION_CANCEL, and when touch input stops (input state change, stream stop).
+     */
+    void cancel() {
+        finishOpenGesture();
+        stopGlide();
+    }
+
+    // ---- Touch phases ----
+
+    private void down(int id, float x, float y, long time) {
+        finishOpenGesture(); // an UP went missing
+        stoppedGlide = gliding;
+        stopGlide();
+        state = PENDING;
+        downTime = time;
+        maxPointers = 1;
+        primaryId = id;
+        downX = lastX = x;
+        downY = lastY = y;
+        rememberStart(id, x, y);
+        sink.pointer(Protocol.POINTER_MOVE, Protocol.BUTTON_LEFT, wireX(x), wireY(y)); // the cursor comes to the finger
+    }
+
+    private void pointerDown(int index, int count, int[] ids, float[] xs, float[] ys) {
+        rememberStart(ids[index], xs[index], ys[index]);
+        switch (state) {
+            case PENDING:
+                state = MULTI;
+                maxPointers = count;
+                fingersMoved = false;
+                travelX = travelY = 0;
+                sentX = sentY = 0;
+                for (int i = 0; i < count; i++) rememberStart(ids[i], xs[i], ys[i]);
+                resetCentroid(count, xs, ys, -1);
+                tapX = centroidX;
+                tapY = centroidY;
+                break;
+            case MULTI:
+            case SCROLLING:
+                maxPointers = Math.max(maxPointers, count);
+                resetCentroid(count, xs, ys, -1);
+                break;
+            default:
+                break; // a drag keeps following its first finger; ignored stays ignored
+        }
+    }
+
+    private void move(int count, int[] ids, float[] xs, float[] ys, long time) {
+        switch (state) {
+            case PENDING: {
+                int i = indexOf(primaryId, count, ids);
+                if (i < 0) return;
+                lastX = xs[i];
+                lastY = ys[i];
+                if (Math.hypot(lastX - downX, lastY - downY) > slop) {
+                    state = DRAGGING;
+                    sink.pointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, wireX(downX), wireY(downY));
+                    sink.pointer(Protocol.POINTER_MOVE, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+                }
+                break;
+            }
+            case DRAGGING: {
+                int i = indexOf(primaryId, count, ids);
+                if (i < 0 || (xs[i] == lastX && ys[i] == lastY)) return;
+                lastX = xs[i];
+                lastY = ys[i];
+                sink.pointer(Protocol.POINTER_MOVE, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+                break;
+            }
+            case MULTI: {
+                track(count, xs, ys);
+                for (int i = 0; i < count && !fingersMoved; i++) {
+                    int id = ids[i];
+                    if (id >= 0 && id < MAX_POINTER_ID && Math.hypot(xs[i] - startX[id], ys[i] - startY[id]) > slop) {
+                        fingersMoved = true;
+                    }
+                }
+                // Two fingers moving together scroll; apart or together (a pinch) they do not.
+                if (maxPointers == 2 && count >= 2 && Math.hypot(travelX, travelY) > slop) {
+                    state = SCROLLING;
+                    sampleCount = 0;
+                    addSample(time);
+                    emitScroll(Protocol.SCROLL_BEGAN); // carries the travel so far: nothing is lost
+                }
+                break;
+            }
+            case SCROLLING:
+                if (track(count, xs, ys)) {
+                    addSample(time);
+                    emitScroll(Protocol.SCROLL_CHANGED);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void pointerUp(int index, int count, int[] ids, float[] xs, float[] ys, long time) {
+        move(count, ids, xs, ys, time); // where the fingers were as one lifted
+        switch (state) {
+            case DRAGGING:
+                if (ids[index] == primaryId) {
+                    sink.pointer(Protocol.POINTER_UP, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+                    state = IGNORING;
+                }
+                break;
+            case MULTI:
+            case SCROLLING:
+                resetCentroid(count, xs, ys, index); // the rest carry on without a jump
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void up(int count, int[] ids, float[] xs, float[] ys, long time) {
+        move(count, ids, xs, ys, time);
+        switch (state) {
+            case PENDING:
+                if (!stoppedGlide) click(Protocol.BUTTON_LEFT, downX, downY);
+                break;
+            case DRAGGING:
+                sink.pointer(Protocol.POINTER_UP, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+                break;
+            case MULTI:
+                if (!fingersMoved && time - downTime <= MULTI_TAP_MS) {
+                    if (maxPointers == 2) {
+                        click(Protocol.BUTTON_RIGHT, tapX, tapY);
+                    } else if (maxPointers == 3) {
+                        sink.toggleHud();
+                    }
+                }
+                break;
+            case SCROLLING:
+                emitScroll(Protocol.SCROLL_ENDED);
+                if (releaseVelocity(time)) startGlide(time);
+                break;
+            default:
+                break;
+        }
+        state = IDLE;
+    }
+
+    // ---- Helpers ----
+
+    private void finishOpenGesture() {
+        if (state == DRAGGING) {
+            sink.pointer(Protocol.POINTER_UP, Protocol.BUTTON_LEFT, wireX(lastX), wireY(lastY));
+        } else if (state == SCROLLING) {
+            emitScroll(Protocol.SCROLL_ENDED);
+        }
+        state = IDLE;
+    }
+
+    private void click(int button, float x, float y) {
+        int wx = wireX(x);
+        int wy = wireY(y);
+        sink.pointer(Protocol.POINTER_DOWN, button, wx, wy);
+        sink.pointer(Protocol.POINTER_UP, button, wx, wy);
+    }
+
+    private void rememberStart(int id, float x, float y) {
+        if (id < 0 || id >= MAX_POINTER_ID) return;
+        startX[id] = x;
+        startY[id] = y;
+    }
+
+    private static int indexOf(int id, int count, int[] ids) {
+        for (int i = 0; i < count; i++) {
+            if (ids[i] == id) return i;
+        }
+        return -1;
+    }
+
+    /** Centroid of the fingers, leaving out index {@code skip} (one that is lifting). */
+    private boolean centroid(int count, float[] xs, float[] ys, int skip) {
+        float sx = 0;
+        float sy = 0;
+        int n = 0;
+        for (int i = 0; i < count; i++) {
+            if (i == skip) continue;
+            sx += xs[i];
+            sy += ys[i];
+            n++;
+        }
+        if (n == 0) return false;
+        centroidX = sx / n;
+        centroidY = sy / n;
+        return true;
+    }
+
+    /** A finger came or went: measure from the new centroid, so the scroll does not jump. */
+    private void resetCentroid(int count, float[] xs, float[] ys, int skip) {
+        if (!centroid(count, xs, ys, skip)) return;
+        refX = centroidX;
+        refY = centroidY;
+    }
+
+    /** Adds the centroid's movement to the travel; true if it moved. */
+    private boolean track(int count, float[] xs, float[] ys) {
+        if (!centroid(count, xs, ys, -1)) return false;
+        float dx = centroidX - refX;
+        float dy = centroidY - refY;
+        refX = centroidX;
+        refY = centroidY;
+        if (dx == 0 && dy == 0) return false;
+        travelX += dx;
+        travelY += dy;
+        return true;
+    }
+
+    /**
+     * Sends the travel not reported yet, in whole wire units. Working from the running total means
+     * rounding never adds up to drift.
+     */
+    private void emitScroll(int phase) {
+        long totalX = Math.round(travelX / viewWidth * Protocol.INPUT_FULL_SCALE);
+        long totalY = Math.round(travelY / viewHeight * Protocol.INPUT_FULL_SCALE);
+        int dx = clampS16(totalX - sentX);
+        int dy = clampS16(totalY - sentY);
+        sentX += dx;
+        sentY += dy;
+        sink.scroll(phase, dx, dy, wireX(centroidX), wireY(centroidY));
+    }
+
+    private void addSample(long time) {
+        sampleT[sampleHead] = time;
+        sampleX[sampleHead] = travelX;
+        sampleY[sampleHead] = travelY;
+        sampleHead = (sampleHead + 1) % SAMPLES;
+        if (sampleCount < SAMPLES) sampleCount++;
+        lastMoveTime = time;
+    }
+
+    /** Least-squares finger velocity at release, px per ms; false if the fingers had come to rest. */
+    private boolean releaseVelocity(long now) {
+        if (sampleCount < 2 || now - lastMoveTime > VELOCITY_STALE_MS) return false;
+        double n = 0;
+        double st = 0;
+        double sx = 0;
+        double sy = 0;
+        double stt = 0;
+        double stx = 0;
+        double sty = 0;
+        for (int k = 0; k < sampleCount; k++) {
+            int i = (sampleHead - 1 - k + SAMPLES) % SAMPLES;
+            double t = sampleT[i] - now;
+            if (t < -VELOCITY_WINDOW_MS) break;
+            n++;
+            st += t;
+            sx += sampleX[i];
+            sy += sampleY[i];
+            stt += t * t;
+            stx += t * sampleX[i];
+            sty += t * sampleY[i];
+        }
+        double den = n * stt - st * st;
+        if (n < 2 || den < 1e-9) return false;
+        vx = (n * stx - st * sx) / den;
+        vy = (n * sty - st * sy) / den;
+        return true;
+    }
+
+    private void startGlide(long time) {
+        double speed = Math.hypot(vx, vy);
+        if (speed < minFlingSpeed) return;
+        if (speed > maxFlingSpeed) {
+            vx *= maxFlingSpeed / speed;
+            vy *= maxFlingSpeed / speed;
+        }
+        gliding = true;
+        glideBegan = false;
+        glideStart = glideLast = time;
+    }
+
+    private void stopGlide() {
+        if (!gliding) return;
+        gliding = false;
+        if (glideBegan) emitScroll(Protocol.SCROLL_MOMENTUM_ENDED);
+    }
+
+    private int wireX(float x) {
+        return Protocol.toInputPosition(x, viewWidth);
+    }
+
+    private int wireY(float y) {
+        return Protocol.toInputPosition(y, viewHeight);
+    }
+
+    private static int clampS16(long value) {
+        return (int) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, value));
+    }
+}

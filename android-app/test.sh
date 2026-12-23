@@ -22,8 +22,11 @@ mkdir -p "$OUT"
   "$SRC/ThreadConfigurator.java" \
   "$SRC/ControlClient.java" \
   "$SRC/UdpVideoReceiver.java" \
+  "$SRC/TouchGestures.java" \
   src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
-  src/test/java/com/tabmon/client/ClientLoopbackTest.java
+  src/test/java/com/tabmon/client/ClientLoopbackTest.java \
+  src/test/java/com/tabmon/client/TouchGesturesTest.java
 
 "$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
+"$JAVA" -cp "$OUT" com.tabmon.client.TouchGesturesTest
