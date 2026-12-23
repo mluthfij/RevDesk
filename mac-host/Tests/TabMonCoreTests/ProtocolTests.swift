@@ -13,6 +13,7 @@ enum Vectors {
     static let inputPointerHex = "01" + "00" + "8000" + "4000"  // down, left, (0x8000, 0x4000)
     static let inputScrollHex = "01" + "fed4" + "04b0" + "1234" + "abcd"  // began, dx -300, dy 1200
     static let inputStatusHex = "01"  // needs permission
+    static let inputSwipeHex = "03" + "01" + "8000" + "4000"  // 3 fingers, up, (0x8000, 0x4000)
     static let udpHeaderHex = "54560103" + "1122334455667788" + "0a0b0c0d" + "0001" + "0002" + "0000000000bc614e"
     static let proofPin123456Hex = "ff8c15304ce699eeaf1c5c3b775441befa89eb67e7f8b84a5f86b69b2d38f92a"
     static let nonce0to31 = Data((0..<32).map { UInt8($0) })
@@ -372,6 +373,20 @@ final class InputMappingTests: XCTestCase {
         let d = InputMapping.distance(dx: -6_554, dy: 13_107, in: CGSize(width: 1280, height: 800))
         XCTAssertEqual(d.dx, -128, accuracy: 0.1)  // a tenth of the width, to the left
         XCTAssertEqual(d.dy, 160, accuracy: 0.1)  // a fifth of the height, down
+    }
+
+    func testSwipePayloadAndShortcuts() throws {
+        let swipe = InputSwipePayload(fingers: 3, direction: .up, x: 0x8000, y: 0x4000)
+        XCTAssertEqual(swipe.encode().hex, Vectors.inputSwipeHex)
+        XCTAssertEqual(try InputSwipePayload.decode(swipe.encode()), swipe)
+        XCTAssertThrowsError(try InputSwipePayload.decode(Data([0, 1, 0, 0, 0, 0])))  // zero fingers
+        XCTAssertThrowsError(try InputSwipePayload.decode(Data([3, 9, 0, 0, 0, 0])))  // unknown direction
+        XCTAssertThrowsError(try InputSwipePayload.decode(Data([3, 1, 0])))  // truncated
+
+        XCTAssertEqual(InputMapping.swipeShortcut(for: .up).keyCode, 126)
+        XCTAssertEqual(InputMapping.swipeShortcut(for: .down).keyCode, 125)
+        XCTAssertEqual(InputMapping.swipeShortcut(for: .left).keyCode, 124)
+        XCTAssertEqual(InputMapping.swipeShortcut(for: .right).keyCode, 123)
     }
 }
 

@@ -58,6 +58,8 @@ public enum ControlMessageType: UInt8, Sendable {
     case inputScroll = 0x0E
     /// Host → tablet: the touch input state changed (only to tablets that declared touch input).
     case inputStatus = 0x0F
+    /// Three-finger swipe gesture, tablet → host (Mission Control / App Exposé / Spaces).
+    case inputSwipe = 0x10
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -524,6 +526,50 @@ public struct InputStatusPayload: Equatable, Sendable {
     }
 }
 
+/// Direction the fingers moved across the tablet.
+public enum SwipeDirection: UInt8, Sendable {
+    case up = 1
+    case down = 2
+    case left = 3
+    case right = 4
+}
+
+/// Multi-finger swipe gesture; `x`/`y` locate the gesture on the video frame (0..65535).
+public struct InputSwipePayload: Equatable, Sendable {
+    public static let size = 6
+    public var fingers: UInt8
+    public var direction: SwipeDirection
+    public var x: UInt16
+    public var y: UInt16
+
+    public init(fingers: UInt8, direction: SwipeDirection, x: UInt16, y: UInt16) {
+        self.fingers = fingers
+        self.direction = direction
+        self.x = x
+        self.y = y
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u8(fingers)
+        w.u8(direction.rawValue)
+        w.u16(x)
+        w.u16(y)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> InputSwipePayload {
+        var r = ByteReader(data)
+        let fingers = try r.u8()
+        let rawDirection = try r.u8()
+        guard fingers > 0 else { throw ProtocolError.invalidValue("swipe fingers=\(fingers)") }
+        guard let direction = SwipeDirection(rawValue: rawDirection) else {
+            throw ProtocolError.invalidValue("swipe direction=\(rawDirection)")
+        }
+        return InputSwipePayload(fingers: fingers, direction: direction, x: try r.u16(), y: try r.u16())
+    }
+}
+
 /// Pure geometry for touch input (unit-tested; the CGEvent side lives in the host).
 public enum InputMapping {
     public static let fullScale = 65_535.0
@@ -539,6 +585,17 @@ public enum InputMapping {
     /// Normalized finger movement in points on a display of `size`.
     public static func distance(dx: Int16, dy: Int16, in size: CGSize) -> (dx: Double, dy: Double) {
         (Double(dx) / fullScale * size.width, Double(dy) / fullScale * size.height)
+    }
+
+    /// Standard macOS trackpad three-finger swipe shortcuts (Ctrl + Arrow):
+    /// up = Mission Control, down = App Exposé, left = Space right, right = Space left.
+    public static func swipeShortcut(for direction: SwipeDirection) -> (keyCode: UInt16, label: String) {
+        switch direction {
+        case .up: return (126, "Mission Control (Ctrl+↑)")
+        case .down: return (125, "App Exposé (Ctrl+↓)")
+        case .left: return (124, "Space kanan (Ctrl+→)")
+        case .right: return (123, "Space kiri (Ctrl+←)")
+        }
     }
 }
 

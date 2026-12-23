@@ -69,6 +69,10 @@ final class InputInjector: @unchecked Sendable {
         queue.async { self.scroll(scroll) }
     }
 
+    func handle(_ swipe: InputSwipePayload) {
+        queue.async { self.swipe(swipe) }
+    }
+
     /// The tablet left: never leave a mouse button held or a scroll gesture open.
     func reset() {
         queue.async { self.finishOpenGestures() }
@@ -178,6 +182,39 @@ final class InputInjector: @unchecked Sendable {
         default: break
         }
         deliver(event, log: log)
+    }
+
+    // MARK: - Swipe (Mission Control / App Exposé / Spaces)
+
+    private static let controlKeyCode: CGKeyCode = 59
+
+    private func swipe(_ s: InputSwipePayload) {
+        guard mode != .off, s.fingers == 3, let bounds = targetBounds() else { return }
+        finishOpenGestures()
+        let point = InputMapping.point(x: s.x, y: s.y, in: bounds)
+        lastPoint = point
+        let shortcut = InputMapping.swipeShortcut(for: s.direction)
+        // Focus the display under the fingers so Mission Control / Spaces acts on it.
+        if mode == .post { mouse(.mouseMoved, at: point, button: .left) }
+        postControlArrow(keyCode: CGKeyCode(shortcut.keyCode), label: "swipe 3 jari → \(shortcut.label) di \(describe(point))")
+    }
+
+    /// WindowServer honors Ctrl+Arrow from a HID source when Control is pressed as its own event.
+    private func postControlArrow(keyCode: CGKeyCode, label: String) {
+        let arrowFlags: CGEventFlags = [.maskControl, .maskNumericPad, .maskSecondaryFn]
+        guard let ctrlDown = CGEvent(keyboardEventSource: source, virtualKey: Self.controlKeyCode, keyDown: true),
+              let arrowDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let arrowUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false),
+              let ctrlUp = CGEvent(keyboardEventSource: source, virtualKey: Self.controlKeyCode, keyDown: false)
+        else { return }
+        ctrlDown.flags = .maskControl
+        arrowDown.flags = arrowFlags
+        arrowUp.flags = arrowFlags
+        ctrlUp.flags = []
+        deliver(ctrlDown, log: label)
+        deliver(arrowDown, log: nil)
+        deliver(arrowUp, log: nil)
+        deliver(ctrlUp, log: nil)
     }
 
     // MARK: - Helpers

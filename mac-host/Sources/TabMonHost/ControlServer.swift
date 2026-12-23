@@ -27,6 +27,7 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didRequestFps fps: Int, bitrateKbps: Int)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceivePointer pointer: InputPointerPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveScroll scroll: InputScrollPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveSwipe swipe: InputSwipePayload)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
 }
 
@@ -60,7 +61,7 @@ final class ControlServer {
     private var activeSnapshot: ClientConnection?
 
     private static let fromClient: Set<ControlMessageType> = [
-        .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect, .inputPointer, .inputScroll,
+        .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect, .inputPointer, .inputScroll, .inputSwipe,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String]) {
@@ -272,6 +273,12 @@ final class ControlServer {
             let scroll = try InputScrollPayload.decode(frame.payload)
             if client.capabilities.contains(.touchInput) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveScroll: scroll)
+            }
+
+        case (.authenticated(let sessionId), .inputSwipe):
+            let swipe = try InputSwipePayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveSwipe: swipe)
             }
 
         case (.authenticated, .ping):

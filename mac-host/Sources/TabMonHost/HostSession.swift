@@ -316,7 +316,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         switch state {
         case .active:
             injector.setMode(.post)
-            Log.info("Sentuhan aktif: ketuk = klik, tahan = klik kanan, dua jari = scroll, ketuk tiga jari = info tablet.")
+            Log.info("Sentuhan aktif: ketuk = klik, tahan = klik kanan, dua jari = scroll, geser tiga jari = Mission Control/Exposé/Spaces, ketuk tiga jari = info tablet.")
         case .dryRun:
             injector.setMode(.dryRun)
             Log.info("Sentuhan mode uji: gerakan di tablet hanya dicatat di log ini, tidak dikirim ke macOS.")
@@ -581,6 +581,10 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveScroll scroll: InputScrollPayload) {
         injector.handle(scroll)
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveSwipe swipe: InputSwipePayload) {
+        injector.handle(swipe)
     }
 
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {
