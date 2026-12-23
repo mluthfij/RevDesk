@@ -1,0 +1,744 @@
+package com.tabmon.client;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.util.DisplayMetrics;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.RadioGroup;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.net.InetAddress;
+import java.net.SocketException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Connect panel, fullscreen video and HUD.
+ *
+ * <p>Threads: the UI lives on the main thread; ControlClient and UdpVideoReceiver call back on
+ * their own threads and hand frames straight to the decoder there (never through the main thread).
+ * The PIN only ever lives in memory.
+ */
+public final class MainActivity extends Activity implements SurfaceHolder.Callback, ControlClient.Listener,
+        UdpVideoReceiver.FrameCallback, H264DecoderRenderer.Callback, DiscoveryClient.Listener {
+
+    private static final String PREFS = "tabmon";
+    private static final int[] BITRATES = {1_500, 2_500, 4_000};
+    private static final long UDP_SILENCE_FALLBACK_NS = 3_000_000_000L;
+
+    /** Network threads get display-level priority; the frame path gets the highest an app may ask for. */
+    private static final ThreadConfigurator PRIORITIES = new ThreadConfigurator() {
+        @Override
+        public void configure(String role) {
+            int priority = VIDEO_RECEIVER.equals(role) ? Process.THREAD_PRIORITY_URGENT_DISPLAY : Process.THREAD_PRIORITY_DISPLAY;
+            try {
+                Process.setThreadPriority(priority);
+            } catch (RuntimeException e) {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
+            }
+        }
+    };
+
+    /** Everything needed to (re)connect, except the PIN. */
+    private static final class Request {
+        final String host;
+        final int port;
+        final boolean tcp;
+        final int fps;
+        final int bitrateKbps;
+        final String decoder;
+
+        Request(String host, int port, boolean tcp, int fps, int bitrateKbps, String decoder) {
+            this.host = host;
+            this.port = port;
+            this.tcp = tcp;
+            this.fps = fps;
+            this.bitrateKbps = bitrateKbps;
+            this.decoder = decoder;
+        }
+
+        Request withTcp() {
+            return new Request(host, port, true, fps, bitrateKbps, decoder);
+        }
+    }
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Map<String, DiscoveryClient.DiscoveredHost> hosts = new LinkedHashMap<>();
+
+    private SharedPreferences prefs;
+    private FrameLayout root;
+    private SurfaceView video;
+    private TextView overlay;
+    private View hud;
+    private TextView hudText;
+    private Button hudFps;
+    private Button hudBitrate;
+    private View panel;
+    private TextView status;
+    private LinearLayout hostList;
+    private TextView hostEmpty;
+    private EditText hostInput;
+    private EditText portInput;
+    private EditText pinInput;
+    private RadioGroup transportGroup;
+    private RadioGroup fpsGroup;
+    private RadioGroup bitrateGroup;
+    private Spinner decoderSpinner;
+    private final List<String> decoderNames = new ArrayList<>();
+
+    private ControlClient control;
+    private UdpVideoReceiver receiver;
+    private H264DecoderRenderer decoder;
+    private DiscoveryClient discovery;
+    private WifiManager.WifiLock wifiLock;
+
+    // Main-thread state.
+    private boolean streaming;
+    private boolean resumeOnReturn;
+    private boolean firstFrameShown;
+    private String sessionPin;
+    private Request request;
+    private int currentFps;
+    private int currentBitrate;
+    private long hudLastNs;
+    private long hudLastRendered;
+    private long hudLastBytes;
+
+    // Written by network threads.
+    private volatile int videoWidth = Protocol.DEFAULT_WIDTH;
+    private volatile int videoHeight = Protocol.DEFAULT_HEIGHT;
+    private volatile int transport = Protocol.TRANSPORT_UDP;
+    private volatile int rttMs = -1;
+    private volatile long videoConfigAtNs;
+    private volatile long udpBytesAtVideoConfig;
+    private volatile long tcpBytes;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+        prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+
+        root = (FrameLayout) findViewById(R.id.root);
+        video = (SurfaceView) findViewById(R.id.video);
+        overlay = (TextView) findViewById(R.id.overlay);
+        hud = findViewById(R.id.hud);
+        hudText = (TextView) findViewById(R.id.hudText);
+        hudFps = (Button) findViewById(R.id.hudFps);
+        hudBitrate = (Button) findViewById(R.id.hudBitrate);
+        panel = findViewById(R.id.panel);
+        status = (TextView) findViewById(R.id.status);
+        hostList = (LinearLayout) findViewById(R.id.hostList);
+        hostEmpty = (TextView) findViewById(R.id.hostEmpty);
+        hostInput = (EditText) findViewById(R.id.hostInput);
+        portInput = (EditText) findViewById(R.id.portInput);
+        pinInput = (EditText) findViewById(R.id.pinInput);
+        transportGroup = (RadioGroup) findViewById(R.id.transportGroup);
+        fpsGroup = (RadioGroup) findViewById(R.id.fpsGroup);
+        bitrateGroup = (RadioGroup) findViewById(R.id.bitrateGroup);
+        decoderSpinner = (Spinner) findViewById(R.id.decoderSpinner);
+
+        video.getHolder().addCallback(this);
+        control = new ControlClient(PRIORITIES);
+        receiver = new UdpVideoReceiver(PRIORITIES);
+        decoder = new H264DecoderRenderer(this);
+        discovery = new DiscoveryClient(this);
+        wifiLock = createWifiLock();
+
+        setUpDecoderChoices();
+        restoreSettings();
+
+        findViewById(R.id.connectButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onConnectClicked();
+            }
+        });
+        findViewById(R.id.hudDisconnect).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stopStreaming(null, true);
+            }
+        });
+        hudFps.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                changeParams(currentFps == 60 ? 30 : 60, currentBitrate);
+            }
+        });
+        hudBitrate.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int next = BITRATES[0];
+                for (int i = 0; i < BITRATES.length; i++) {
+                    if (BITRATES[i] == currentBitrate) next = BITRATES[(i + 1) % BITRATES.length];
+                }
+                changeParams(currentFps, next);
+            }
+        });
+
+        final GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                if (streaming) hud.setVisibility(hud.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                return true;
+            }
+        });
+        root.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                return gestures.onTouchEvent(event);
+            }
+        });
+        root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                layoutVideo();
+            }
+        });
+        showPanel(null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (resumeOnReturn && sessionPin != null && request != null) {
+            resumeOnReturn = false;
+            startStreaming(request);
+        } else if (!streaming) {
+            startDiscovery();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        // Nothing streams in the background: free the radio, decoder and the Mac's session.
+        resumeOnReturn = streaming;
+        stopStreaming(null, false);
+        discovery.stop();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopStreaming(null, false);
+        receiver.close();
+        discovery.stop();
+        super.onDestroy();
+    }
+
+    // Deprecated from API 33 (OnBackInvokedCallback); it is the back API on the SM-T285's API 25.
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (streaming) {
+            stopStreaming(null, true);
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && streaming) enterImmersive();
+    }
+
+    // ---- Connect panel ----
+
+    private void onConnectClicked() {
+        String host = hostInput.getText().toString().trim();
+        String pin = pinInput.getText().toString().trim();
+        int port;
+        try {
+            port = Integer.parseInt(portInput.getText().toString().trim());
+        } catch (NumberFormatException e) {
+            port = -1;
+        }
+        if (host.isEmpty()) {
+            showStatus("Isi IP Mac, atau pilih Mac dari daftar.");
+            return;
+        }
+        if (port < 1 || port > 65_535) {
+            showStatus("Port tidak valid (default " + Protocol.DEFAULT_PORT + ").");
+            return;
+        }
+        if (!Protocol.isValidPin(pin)) {
+            showStatus("PIN harus 6 digit angka, lihat terminal Mac.");
+            return;
+        }
+        int fps = fpsGroup.getCheckedRadioButtonId() == R.id.fps30 ? 30 : 60;
+        int bitrate = bitrateFromChoice(bitrateGroup.getCheckedRadioButtonId());
+        boolean tcp = transportGroup.getCheckedRadioButtonId() == R.id.transportTcp;
+        int decoderIndex = decoderSpinner.getSelectedItemPosition();
+        String decoderName = decoderIndex > 0 && decoderIndex <= decoderNames.size() ? decoderNames.get(decoderIndex - 1) : "";
+
+        prefs.edit().putString("host", host).putInt("port", port).putBoolean("tcp", tcp).putInt("fps", fps)
+                .putInt("bitrate", bitrate).putString("decoder", decoderName).apply(); // never the PIN
+        sessionPin = pin;
+        startStreaming(new Request(host, port, tcp, fps, bitrate, decoderName));
+    }
+
+    private static int bitrateFromChoice(int id) {
+        if (id == R.id.bitrate1500) return 1_500;
+        if (id == R.id.bitrate4000) return 4_000;
+        return 2_500;
+    }
+
+    private void restoreSettings() {
+        hostInput.setText(prefs.getString("host", ""));
+        portInput.setText(String.valueOf(prefs.getInt("port", Protocol.DEFAULT_PORT)));
+        transportGroup.check(prefs.getBoolean("tcp", false) ? R.id.transportTcp : R.id.transportUdp);
+        fpsGroup.check(prefs.getInt("fps", 60) == 30 ? R.id.fps30 : R.id.fps60);
+        int bitrate = prefs.getInt("bitrate", Protocol.DEFAULT_BITRATE_KBPS);
+        bitrateGroup.check(bitrate == 1_500 ? R.id.bitrate1500 : bitrate == 4_000 ? R.id.bitrate4000 : R.id.bitrate2500);
+        int index = decoderNames.indexOf(prefs.getString("decoder", ""));
+        decoderSpinner.setSelection(index < 0 ? 0 : index + 1);
+    }
+
+    private void setUpDecoderChoices() {
+        List<String> labels = new ArrayList<>();
+        labels.add(getString(R.string.decoder_auto));
+        try {
+            for (String name : H264DecoderRenderer.listAvcDecoders()) {
+                decoderNames.add(name);
+                labels.add(name + (H264DecoderRenderer.isSoftware(name) ? "  (software)" : "  (hardware)"));
+            }
+        } catch (RuntimeException e) {
+            // codec list unavailable: automatic only
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        decoderSpinner.setAdapter(adapter);
+    }
+
+    private void showPanel(String error) {
+        panel.setVisibility(View.VISIBLE);
+        overlay.setVisibility(View.GONE);
+        hud.setVisibility(View.GONE);
+        if (error == null) {
+            status.setVisibility(View.GONE);
+        } else {
+            showStatus(error);
+        }
+    }
+
+    private void showStatus(String message) {
+        status.setText(message);
+        status.setVisibility(View.VISIBLE);
+    }
+
+    private void startDiscovery() {
+        hosts.clear();
+        renderHosts();
+        discovery.start(this);
+    }
+
+    @Override
+    public void onServiceFound(DiscoveryClient.DiscoveredHost host) {
+        hosts.put(host.name, host);
+        renderHosts();
+        if (hosts.size() == 1 && hostInput.getText().toString().trim().isEmpty()) fillHost(host);
+    }
+
+    @Override
+    public void onServiceLost(String name) {
+        hosts.remove(name);
+        renderHosts();
+    }
+
+    private void renderHosts() {
+        hostList.removeAllViews();
+        for (final DiscoveryClient.DiscoveredHost host : hosts.values()) {
+            Button row = new Button(this, null, android.R.attr.borderlessButtonStyle);
+            row.setAllCaps(false);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setText(host.toString());
+            row.setTextSize(16);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    fillHost(host);
+                }
+            });
+            hostList.addView(row);
+        }
+        hostEmpty.setVisibility(hosts.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void fillHost(DiscoveryClient.DiscoveredHost host) {
+        hostInput.setText(host.host);
+        portInput.setText(String.valueOf(host.port));
+        pinInput.requestFocus();
+    }
+
+    // ---- Streaming lifecycle ----
+
+    private void startStreaming(Request r) {
+        hideKeyboard();
+        request = r;
+        streaming = true;
+        firstFrameShown = false;
+        currentFps = r.fps;
+        currentBitrate = r.bitrateKbps;
+        rttMs = -1;
+        videoConfigAtNs = 0;
+        tcpBytes = 0;
+        discovery.stop();
+        panel.setVisibility(View.GONE);
+        hud.setVisibility(View.GONE);
+        showOverlay("Menghubungkan ke " + r.host + "…");
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        enterImmersive();
+        if (wifiLock != null) wifiLock.acquire();
+        decoder.setPreferredCodec(r.decoder);
+
+        int udpPort = 0;
+        boolean tcp = r.tcp;
+        if (!tcp) {
+            try {
+                udpPort = receiver.bind();
+            } catch (SocketException e) {
+                tcp = true;
+            }
+        }
+        DisplayMetrics metrics = displayMetrics();
+        control.connect(r.host, r.port, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
+                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, this);
+        hudLastNs = System.nanoTime();
+        hudLastRendered = 0;
+        hudLastBytes = 0;
+        ui.removeCallbacks(hudTicker);
+        ui.postDelayed(hudTicker, 1_000);
+    }
+
+    private void stopStreaming(String error, boolean showPanel) {
+        boolean wasStreaming = streaming;
+        streaming = false;
+        ui.removeCallbacks(hudTicker);
+        control.disconnect();
+        receiver.stop();
+        decoder.release();
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        exitImmersive();
+        if (showPanel) {
+            showPanel(error);
+            if (wasStreaming) startDiscovery();
+        }
+    }
+
+    private void changeParams(int fps, int bitrate) {
+        currentFps = fps;
+        currentBitrate = bitrate;
+        control.updateParams(fps, bitrate);
+        prefs.edit().putInt("fps", fps).putInt("bitrate", bitrate).apply();
+        if (request != null) {
+            request = new Request(request.host, request.port, request.tcp, fps, bitrate, request.decoder);
+        }
+        updateHud();
+    }
+
+    private void showOverlay(String message) {
+        overlay.setText(message);
+        overlay.setVisibility(View.VISIBLE);
+    }
+
+    private final Runnable hudTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!streaming) return;
+            checkUdpSilence();
+            updateHud();
+            ui.postDelayed(this, 1_000);
+        }
+    };
+
+    /** VIDEO_CONFIG arrived over TCP but no UDP datagram followed: UDP is blocked, use TCP. */
+    private void checkUdpSilence() {
+        long configAt = videoConfigAtNs;
+        if (request == null || request.tcp || transport != Protocol.TRANSPORT_UDP || configAt == 0) return;
+        if (System.nanoTime() - configAt < UDP_SILENCE_FALLBACK_NS || receiver.bytesReceived() > udpBytesAtVideoConfig) return;
+        Toast.makeText(this, "Paket UDP tidak sampai ke tablet. Beralih ke TCP.", Toast.LENGTH_LONG).show();
+        Request fallback = request.withTcp();
+        stopStreaming(null, false);
+        startStreaming(fallback);
+    }
+
+    private void updateHud() {
+        long now = System.nanoTime();
+        long rendered = decoder.framesRendered();
+        long bytes = transport == Protocol.TRANSPORT_UDP ? receiver.bytesReceived() : tcpBytes;
+        double seconds = Math.max(0.001, (now - hudLastNs) / 1e9);
+        double shownFps = (rendered - hudLastRendered) / seconds;
+        double mbps = (bytes - hudLastBytes) * 8 / seconds / 1e6;
+        hudLastNs = now;
+        hudLastRendered = rendered;
+        hudLastBytes = bytes;
+        long decodeUs = decoder.takeAverageDecodeLatencyUs();
+        String codec = decoder.codecName();
+        hudText.setText(String.format(Locale.US,
+                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d",
+                transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP", currentFps, mbps,
+                rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, shownFps,
+                codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
+                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops()));
+        hudFps.setText(currentFps + " fps");
+        hudBitrate.setText(String.format(Locale.US, "%.1f Mbps", currentBitrate / 1000.0));
+    }
+
+    // ---- ControlClient.Listener (control thread) ----
+
+    @Override
+    public void onStateChanged(final int state, final String detail) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming) return;
+                switch (state) {
+                    case ControlClient.STATE_CONNECTING:
+                        showOverlay("Menghubungkan ke " + detail + "…");
+                        break;
+                    case ControlClient.STATE_AUTHENTICATING:
+                        showOverlay("Memverifikasi PIN…");
+                        break;
+                    case ControlClient.STATE_CONNECTED:
+                        if (!firstFrameShown) {
+                            showOverlay("Tersambung (" + detail + "). Menunggu gambar dari Mac…\n"
+                                    + "Jika macOS bertanya cara memakai layar 'TabMon', pilih Extend / Perluas.");
+                        } else {
+                            overlay.setVisibility(View.GONE);
+                        }
+                        break;
+                    case ControlClient.STATE_RECONNECTING:
+                        showOverlay("Koneksi terputus: " + detail);
+                        break;
+                    default:
+                        stopStreaming("Koneksi berhenti.", true);
+                        break;
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onAuthenticated(final Protocol.AuthOk session, InetAddress hostAddress) {
+        videoWidth = session.width;
+        videoHeight = session.height;
+        transport = session.transport;
+        videoConfigAtNs = 0;
+        decoder.setStreamFormat(session.width, session.height, session.fps);
+        if (session.transport == Protocol.TRANSPORT_UDP) {
+            try {
+                receiver.start(session.sessionId, hostAddress, this);
+            } catch (SocketException e) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (streaming && request != null) {
+                            Request fallback = request.withTcp();
+                            stopStreaming(null, false);
+                            startStreaming(fallback);
+                        }
+                    }
+                });
+                return;
+            }
+        } else {
+            receiver.stop();
+        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                video.getHolder().setFixedSize(session.width, session.height);
+                layoutVideo();
+            }
+        });
+    }
+
+    @Override
+    public void onVideoConfig(Protocol.VideoConfig config) {
+        udpBytesAtVideoConfig = receiver.bytesReceived();
+        videoConfigAtNs = System.nanoTime();
+    }
+
+    @Override
+    public void onTcpVideoFrame(byte[] data, int offset, int length, long frameSeq, long ptsUs, boolean keyframe) {
+        tcpBytes += length;
+        if (!decoder.submitFrame(data, offset, length, ptsUs, keyframe)) control.requestIdr(frameSeq);
+    }
+
+    @Override
+    public void onRtt(int rtt) {
+        rttMs = rtt;
+    }
+
+    @Override
+    public void onFatalError(final int authFailReason, final String message) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (authFailReason == Protocol.AUTH_FAIL_BAD_PIN) {
+                    sessionPin = null;
+                    pinInput.setText("");
+                }
+                stopStreaming(message, true);
+            }
+        });
+    }
+
+    // ---- UdpVideoReceiver.FrameCallback (receiver thread) ----
+
+    @Override
+    public void onFrame(byte[] data, int offset, int length, long frameSeq, long ptsUs, boolean keyframe) {
+        if (!decoder.submitFrame(data, offset, length, ptsUs, keyframe)) control.requestIdr(frameSeq);
+    }
+
+    @Override
+    public void onKeyframeNeeded(long lastGoodSeq) {
+        control.requestIdr(lastGoodSeq);
+    }
+
+    // ---- H264DecoderRenderer.Callback ----
+
+    @Override
+    public void onKeyframeNeeded() {
+        control.requestIdr(0);
+    }
+
+    @Override
+    public void onDecoderStarted(String codecName, boolean hardware) {}
+
+    @Override
+    public void onFirstFrameRendered() {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                firstFrameShown = true;
+                if (streaming) overlay.setVisibility(View.GONE);
+            }
+        });
+    }
+
+    @Override
+    public void onFpsFallbackSuggested(final int fps) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming || currentFps <= fps) return;
+                Toast.makeText(MainActivity.this, "Decoder tablet tidak sanggup " + currentFps + " fps, turun ke " + fps + " fps.",
+                        Toast.LENGTH_LONG).show();
+                changeParams(fps, currentBitrate);
+            }
+        });
+    }
+
+    @Override
+    public void onDecoderError(final String message) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (streaming) showOverlay(message);
+            }
+        });
+    }
+
+    // ---- Surface ----
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {}
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        decoder.setSurface(holder.getSurface());
+        if (streaming) control.requestIdr(0);
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        decoder.setSurface(null); // must finish before the surface goes away
+    }
+
+    /** Fit the stream's aspect ratio inside the screen, centred (letterbox if they differ). */
+    private void layoutVideo() {
+        int width = root.getWidth();
+        int height = root.getHeight();
+        if (width == 0 || height == 0) return;
+        float scale = Math.min(width / (float) videoWidth, height / (float) videoHeight);
+        int w = Math.round(videoWidth * scale);
+        int h = Math.round(videoHeight * scale);
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) video.getLayoutParams();
+        if (params.width != w || params.height != h) {
+            params.width = w;
+            params.height = h;
+            params.gravity = Gravity.CENTER;
+            video.setLayoutParams(params);
+        }
+    }
+
+    // ---- Platform helpers ----
+
+    // WIFI_MODE_FULL_HIGH_PERF is deprecated from API 29, where LOW_LATENCY replaces it; the SM-T285
+    // runs API 25, where HIGH_PERF is what turns the radio's power saving off.
+    @SuppressWarnings("deprecation")
+    private WifiManager.WifiLock createWifiLock() {
+        WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        if (wifi == null) return null;
+        int mode = Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+        WifiManager.WifiLock lock = wifi.createWifiLock(mode, "TabMon:stream");
+        lock.setReferenceCounted(false);
+        return lock;
+    }
+
+    @SuppressWarnings("deprecation")
+    private DisplayMetrics displayMetrics() {
+        DisplayMetrics metrics = new DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+        return metrics;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void enterImmersive() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void exitImmersive() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(root.getWindowToken(), 0);
+    }
+}

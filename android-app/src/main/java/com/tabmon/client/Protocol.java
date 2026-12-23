@@ -451,13 +451,18 @@ public final class Protocol {
      * them with 4-byte start codes ({csd-0, csd-1}), or null if the unit carries none.
      */
     public static byte[][] extractParameterSets(byte[] data, int length) {
+        return extractParameterSets(data, 0, length);
+    }
+
+    public static byte[][] extractParameterSets(byte[] data, int offset, int length) {
         byte[] sps = null;
         byte[] pps = null;
-        int startCode = nextStartCode(data, 0, length);
+        int end = offset + length;
+        int startCode = nextStartCode(data, offset, end);
         while (startCode >= 0) {
             int nalStart = startCode + 3;
-            int next = nextStartCode(data, nalStart, length);
-            int nalEnd = next < 0 ? length : next;
+            int next = nextStartCode(data, nalStart, end);
+            int nalEnd = next < 0 ? end : next;
             while (nalEnd > nalStart && data[nalEnd - 1] == 0) nalEnd--; // zero byte of a 4-byte start code
             if (nalEnd > nalStart) {
                 int type = nalType(data[nalStart]);
@@ -474,8 +479,8 @@ public final class Protocol {
         return null;
     }
 
-    private static int nextStartCode(byte[] d, int from, int length) {
-        for (int i = from; i + 2 < length; i++) {
+    private static int nextStartCode(byte[] d, int from, int end) {
+        for (int i = from; i + 2 < end; i++) {
             if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1) return i;
         }
         return -1;

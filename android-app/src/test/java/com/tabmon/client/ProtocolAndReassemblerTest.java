@@ -268,6 +268,12 @@ public final class ProtocolAndReassemblerTest {
         assertHex(sets[1], "0000000168ce3c80", "csd-1 is Annex-B PPS");
         byte[] pFrame = fromHex("00000001" + "419a2233");
         check(Protocol.extractParameterSets(pFrame, pFrame.length) == null, "P-frame has none");
+        byte[] prefixed = new byte[13 + keyframe.length];
+        System.arraycopy(keyframe, 0, prefixed, 13, keyframe.length);
+        byte[][] fromOffset = Protocol.extractParameterSets(prefixed, 13, keyframe.length);
+        check(fromOffset != null, "found at an offset (TCP frame header in front)");
+        assertHex(fromOffset[0], "000000016742c01f", "SPS at offset");
+        assertHex(fromOffset[1], "0000000168ce3c80", "PPS at offset");
         assertHex(Protocol.toAnnexB(fromHex("68ce3c80")), "0000000168ce3c80", "toAnnexB");
         assertEq(Protocol.nalType((byte) 0x65), 5, "IDR nal type");
     }

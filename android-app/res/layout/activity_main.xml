@@ -1,0 +1,302 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF000000">
+
+    <!-- Video: sized in code to the stream's aspect ratio, centred. -->
+    <SurfaceView
+        android:id="@+id/video"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="center" />
+
+    <TextView
+        android:id="@+id/overlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_margin="32dp"
+        android:background="#CC101418"
+        android:gravity="center"
+        android:padding="20dp"
+        android:textColor="#FFCFD8DC"
+        android:textSize="18sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/hud"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="12dp"
+        android:background="#D0000000"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/hudText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textColor="#FFE0F2F1"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/hudFps"
+                style="@style/HudButton"
+                android:text="@string/hud_fps" />
+
+            <Button
+                android:id="@+id/hudBitrate"
+                style="@style/HudButton"
+                android:text="@string/hud_bitrate" />
+
+            <Button
+                android:id="@+id/hudDisconnect"
+                style="@style/HudButton"
+                android:text="@string/hud_disconnect" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/panel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FF101418"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="32dp"
+            android:paddingTop="20dp"
+            android:paddingEnd="32dp"
+            android:paddingBottom="20dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/app_name"
+                android:textColor="#FFFFFFFF"
+                android:textSize="28sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/subtitle"
+                android:textColor="#FF90A4AE"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="#FF3E2723"
+                android:padding="10dp"
+                android:textColor="#FFFFCCBC"
+                android:textSize="15sp"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <!-- Left column: where to connect. -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="24dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/found_macs" />
+
+                    <LinearLayout
+                        android:id="@+id/hostList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/hostEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingTop="6dp"
+                        android:text="@string/searching"
+                        android:textColor="#FF78909C"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/manual" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <EditText
+                            android:id="@+id/hostInput"
+                            style="@style/Field"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:hint="@string/host_hint"
+                            android:inputType="textUri" />
+
+                        <EditText
+                            android:id="@+id/portInput"
+                            style="@style/Field"
+                            android:layout_width="110dp"
+                            android:layout_marginStart="8dp"
+                            android:hint="@string/port_hint"
+                            android:inputType="number"
+                            android:maxLength="5" />
+                    </LinearLayout>
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/pin_label" />
+
+                    <EditText
+                        android:id="@+id/pinInput"
+                        style="@style/Field"
+                        android:layout_width="match_parent"
+                        android:hint="@string/pin_hint"
+                        android:imeOptions="flagNoExtractUi|actionDone"
+                        android:inputType="numberPassword"
+                        android:maxLength="6"
+                        android:saveEnabled="false" />
+
+                    <Button
+                        android:id="@+id/connectButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:backgroundTint="#FF0288D1"
+                        android:text="@string/connect"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="18sp" />
+                </LinearLayout>
+
+                <!-- Right column: stream options. -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/transport" />
+
+                    <RadioGroup
+                        android:id="@+id/transportGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <RadioButton
+                            android:id="@+id/transportUdp"
+                            style="@style/Choice"
+                            android:checked="true"
+                            android:text="@string/udp" />
+
+                        <RadioButton
+                            android:id="@+id/transportTcp"
+                            style="@style/Choice"
+                            android:text="@string/tcp" />
+                    </RadioGroup>
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/frame_rate" />
+
+                    <RadioGroup
+                        android:id="@+id/fpsGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/fps60"
+                            style="@style/Choice"
+                            android:checked="true"
+                            android:text="@string/fps60" />
+
+                        <RadioButton
+                            android:id="@+id/fps30"
+                            style="@style/Choice"
+                            android:text="@string/fps30" />
+                    </RadioGroup>
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/bitrate" />
+
+                    <RadioGroup
+                        android:id="@+id/bitrateGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/bitrate1500"
+                            style="@style/Choice"
+                            android:text="@string/mbps15" />
+
+                        <RadioButton
+                            android:id="@+id/bitrate2500"
+                            style="@style/Choice"
+                            android:checked="true"
+                            android:text="@string/mbps25" />
+
+                        <RadioButton
+                            android:id="@+id/bitrate4000"
+                            style="@style/Choice"
+                            android:text="@string/mbps40" />
+                    </RadioGroup>
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/decoder" />
+
+                    <Spinner
+                        android:id="@+id/decoderSpinner"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:text="@string/usage_hint"
+                        android:textColor="#FF90A4AE"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/security_hint"
+                        android:textColor="#FFFFB74D"
+                        android:textSize="14sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>

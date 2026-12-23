@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TabMon</string>
+    <string name="subtitle">Layar kedua MacBook lewat Wi-Fi</string>
+    <string name="found_macs">Mac di jaringan ini</string>
+    <string name="searching">Mencari… Pastikan tabmon-host berjalan di Mac dan tablet tersambung ke Wi-Fi yang sama.</string>
+    <string name="manual">Atau isi manual</string>
+    <string name="host_hint">IP Mac, mis. 192.168.1.10</string>
+    <string name="port_hint">Port</string>
+    <string name="pin_label">PIN</string>
+    <string name="pin_hint">6 digit dari terminal Mac</string>
+    <string name="transport">Transport</string>
+    <string name="udp">UDP · latensi terendah</string>
+    <string name="tcp">TCP · cadangan</string>
+    <string name="frame_rate">Frame rate</string>
+    <string name="fps60">60 fps</string>
+    <string name="fps30">30 fps</string>
+    <string name="bitrate">Bitrate</string>
+    <string name="mbps15">1,5 Mbps</string>
+    <string name="mbps25">2,5 Mbps</string>
+    <string name="mbps40">4 Mbps</string>
+    <string name="decoder">Decoder</string>
+    <string name="decoder_auto">Otomatis (hardware dulu)</string>
+    <string name="connect">Hubungkan</string>
+    <string name="usage_hint">Saat streaming: ketuk dua kali untuk info &amp; tombol putus. Tombol Kembali = putus.</string>
+    <string name="security_hint">Video dikirim tanpa enkripsi. Pakai hanya di Wi-Fi pribadi yang tepercaya.</string>
+    <string name="hud_fps">FPS</string>
+    <string name="hud_bitrate">Bitrate</string>
+    <string name="hud_disconnect">Putuskan</string>
+</resources>
