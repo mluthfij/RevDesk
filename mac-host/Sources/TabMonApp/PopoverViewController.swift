@@ -195,8 +195,11 @@ final class PopoverViewController: NSViewController {
         // AWDL tip
         awdlRow.isHidden = !(running && snapshot.awdlActive)
 
-        view.layoutSubtreeIfNeeded()
-        preferredContentSize = view.fittingSize
+        // Defer size refresh outside any active AppKit layout pass to avoid recursion warnings.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isViewLoaded else { return }
+            self.preferredContentSize = self.view.fittingSize
+        }
     }
 
     // MARK: - Sections
