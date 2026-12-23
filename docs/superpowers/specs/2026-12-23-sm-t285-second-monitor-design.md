@@ -14,7 +14,7 @@ Menjadikan SM-T285 sebagai **Extended Display** nirkabel (Wi-Fi LAN saja, tanpa 
 
 **Batasan & Realita Teknis:**
 - **Target latensi:** **~25–60 ms** *motion-to-photon* pada jaringan 2.4 GHz bersih (latensi 0 ms murni secara fisika mustahil di Wi-Fi, sehingga desain difokuskan untuk menghilangkan seluruh *buffering*, *reordering*, *power-save*, dan konversi warna yang bisa dihindari).
-- **MVP Display-Only:** Belum mencakup input sentuh (*touch* → klik mouse macOS) agar komponen tetap minimal dan tidak memerlukan izin *Accessibility* di macOS. Tipe pesan kontrol tetap menyediakan ruang ekspansi di masa depan tanpa merombak protokol.
+- **MVP Display-Only:** Belum mencakup input sentuh (*touch* → klik mouse macOS) agar komponen tetap minimal dan tidak memerlukan izin *Accessibility* di macOS. Tipe pesan kontrol tetap menyediakan ruang ekspansi di masa depan tanpa merombak protokol. *(Kontrol sentuh ditambahkan kemudian tanpa memutus kompatibilitas: lihat §10.)*
 - **Lingkungan Jaringan:** Khusus **Wi-Fi LAN pribadi/tepercaya** (bukan Wi-Fi publik).
 - **Build Toolchain Terverifikasi di Mesin Host:**
   - `swiftc`: Apple Swift 6.4.4 (`arm64-apple-macosx27.2.0`)
@@ -115,6 +115,11 @@ Daftar `msgType`:
 | `0x0A` | `PONG` | Dua arah | `timestampMs: uint64` (untuk estimasi RTT di HUD) |
 | `0x0B` | `TCP_VIDEO_FRAME` | Host → Client | Hanya jika `transportMode = TCP`: `frameSeq: uint32`, `flags: uint8` (`bit0=KEYFRAME`), `ptsUs: uint64`, `nalData: B[]` |
 | `0x0C` | `DISCONNECT` | Dua arah | Kosong (penutupan bersih) |
+| `0x0D` | `INPUT_POINTER` | Client → Host | `action: uint8` (`0=move`, `1=down`, `2=up`), `button: uint8` (`0=kiri`, `1=kanan`), `x: uint16`, `y: uint16` (0–65535 selebar/setinggi layar) — §10 |
+| `0x0E` | `INPUT_SCROLL` | Client → Host | `phase: uint8` (`1=began`, `2=changed`, `3=ended`, `4=momentumBegan`, `5=momentum`, `6=momentumEnded`), `dx: int16`, `dy: int16` (gerak jari dalam 1/65535 lebar/tinggi, positif = kanan/bawah), `x: uint16`, `y: uint16` — §10 |
+| `0x0F` | `INPUT_STATUS` | Host → Client | `inputState: uint8` (`0=unavailable`, `1=needsPermission`, `2=active`, `3=dryRun`), hanya ke client yang meminta sentuh — §10 |
+
+Tambahan opsional (§10): `HELLO` boleh membawa byte ke-11 `capabilities` (`bit0 = touch input`), dan `AUTH_OK` boleh membawa byte ke-15 `inputState`. Kedua sisi mengabaikan byte di luar yang mereka kenal, dan menganggap byte yang tidak ada bernilai 0.
 
 ### 3.3 UDP Video Datagram (Jalur Utama)
 Ukuran total payload UDP maksimum: **1200 byte** (mencegah IP fragmentation di MTU 1500 Wi-Fi 2.4 GHz).
@@ -299,3 +304,48 @@ Semua butir di bawah sudah diimplementasikan, diuji (`swift test` 43 test, `andr
 - Hasil itu tidak berubah oleh `level_idc` (3.0, 3.1, 4.0), oleh VUI `max_dec_frame_buffering = 1`, maupun oleh stream x264 dengan POC type 2.
 - Saat gerakan terus-menerus 60 fps di Surface, waktu antre-ke-keluar ~44–49 ms (`tahan` ~3,5).
 - Akibatnya, target ~25–60 ms *motion-to-photon* di §1 tidak tercapai dengan decoder ini. Perkiraan realistis *glass-to-glass* adalah ~70–110 ms, tergantung Wi-Fi; perlu dikonfirmasi dengan uji stopwatch (README, Checklist).
+
+## 10. Kontrol Sentuh (2026-12-24, branch `feat/touch-input`)
+
+Layar sentuh SM-T285 mengontrol Mac seperti mouse: ketuk = klik, ketuk dua kali = klik ganda, sentuh-geser = drag, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll yang mengikuti jari dengan momentum, ketuk tiga jari = HUD (lokal).
+
+**Pembagian kerja.**
+- **Tablet** (`TouchGestures.java`, Java murni yang diuji di desktop) mengenali gerakan, karena di sanalah waktu sentuhan diketahui dengan presisi. Ia baru mengirim klik saat jari diangkat dan baru memulai drag setelah touch slop terlewati, sehingga jari kedua tidak meninggalkan klik nyasar.
+- **Host** (`InputInjector.swift`) hanya mengeksekusi perintah:
+  - `CGEvent` mouse dengan `mouseEventClickState`; jumlah klik dihitung host memakai `NSEvent.doubleClickInterval` dan jarak ≤ 24 pt (`ClickCounter`);
+  - scroll piksel kontinu dengan `scrollPhase` / `momentumPhase` seperti trackpad;
+  - `localEventsSuppressionInterval = 0`, agar trackpad Mac tidak terkunci 0,25 detik setelah setiap event.
+- Posisi dipetakan ke `CGDisplayBounds` layar virtual. Dalam mode mirror, posisi dipetakan ke layar yang dicerminkan.
+
+**Negosiasi dan kompatibilitas.**
+- Tablet meminta sentuh lewat bit `capabilities` di `HELLO`.
+- Host menjawab `inputState` di `AUTH_OK`:
+  - `unavailable` bila `--no-input` atau tablet tidak meminta;
+  - `dryRun` bila `--test-pattern`: sentuhan hanya dicatat di log;
+  - `needsPermission` tanpa izin Accessibility;
+  - `active` bila semua syarat terpenuhi.
+- Bila izin diberikan saat host berjalan, host (yang memeriksa tiap detik) mengirim `INPUT_STATUS active` tanpa sambung ulang.
+- Host lama mengabaikan byte capabilities dan tidak mengirim `inputState`, sehingga tablet baru menganggapnya `unavailable`. Ketuk dua kali tetap membuka HUD.
+- Tablet lama tidak mengirim capabilities, sehingga host baru tidak pernah mengirim `INPUT_STATUS` kepadanya.
+
+**Latensi.**
+- Sentuhan memakai jalur TCP_NODELAY yang sudah ada, satu pesan 14–17 byte per sampel.
+- `View.requestUnbufferedDispatch` mematikan batching dan *resampling* sentuhan Android ke vsync. Tanpanya ada tambahan hingga 16 ms, dan posisi akhir drag diekstrapolasi beberapa piksel melewati jari.
+
+**Izin dan keamanan.**
+- Memposting event membutuhkan izin Accessibility untuk aplikasi peluncur host. Host meminta sekali per jalan via `CGRequestPostEventAccess()`.
+- Perintah sentuh hanya diterima setelah autentikasi dan hanya dari client yang memintanya.
+- Ancaman yang tetap ada sama dengan video: kanal tidak terenkripsi, dan PIN 6 digit bisa ditebak offline dari handshake yang disadap. Akibatnya kini lebih besar (kontrol Mac), maka README menyarankan `--no-input` di jaringan yang tidak dipercaya.
+- Perbaikan yang bisa dilakukan berikutnya: pertukaran kunci (mis. ECDH + PIN sebagai PAKE) dan enkripsi kanal kontrol.
+
+**Verifikasi.**
+- Unit test:
+  - `swift test`: 53 test, termasuk `ClickCounter`, `InputMapping` dan vektor bersama payload input;
+  - `android-app/test.sh`: 24 + 6 + 19 test, termasuk loopback negosiasi sentuh dan 19 skenario gerakan (momentum, pinch, jari terangkat, cancel, dan tanpa drift pembulatan).
+- Di SM-T285, terhadap host `--test-pattern` (dry run), lewat `adb shell input` dan `tools/touch-probe.sh`:
+  - koordinat tepat 1:1;
+  - tap, klik ganda (`klik ke-2`), drag, long press, ketuk dua jari (klik kanan di titik tengah), scroll (−300 pt tepat), flick dengan momentum, dan pinch (tidak ada aksi);
+  - ketuk tiga jari membuka dan menutup HUD;
+  - tablet baru terhadap host lama: layar jalan, `sentuh: tidak didukung host`, dan ketuk dua kali tetap membuka HUD.
+- Sudah dicek: `NSEvent(cgEvent:)` membaca `wheel1 = +dy` sebagai `scrollingDeltaY` positif (konten turun searah jari), dengan fase yang benar.
+- Belum diverifikasi: event yang benar-benar diposting ke macOS, karena butuh izin Accessibility dari user. Arah scroll di layar sungguhan masuk checklist README.
