@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Builds mac-host/build/TabMon.app (native menu bar app, no Terminal window).
+# Override signing identity via SIGN_IDENTITY env var; otherwise uses the first valid
+# Apple Development certificate so macOS preserves TCC permissions across rebuilds.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+APP_NAME="TabMon"
+BUNDLE_ID="com.tabmon.host"
+OUT_DIR="build"
+APP_BUNDLE="$OUT_DIR/$APP_NAME.app"
+ICONSET="$OUT_DIR/AppIcon.iconset"
+
+echo "[1/4] swift build -c release (TabMonApp)"
+swift build -c release --product TabMonApp
+
+echo "[2/4] Assemble $APP_BUNDLE"
+rm -rf "$APP_BUNDLE" "$ICONSET"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+cp .build/release/TabMonApp "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+
+cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>id</string>
+  <key>CFBundleDisplayName</key>
+  <string>$APP_NAME</string>
+  <key>CFBundleExecutable</key>
+  <string>$APP_NAME</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>$BUNDLE_ID</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>$APP_NAME</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>TabMon membutuhkan akses jaringan lokal untuk mengirim video layar kedua ke tablet SM-T285 lewat Wi-Fi.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_tabmon._tcp</string>
+  </array>
+</dict>
+</plist>
+EOF
+
+echo "[3/4] Generate AppIcon.icns"
+python3 tools/make_app_icon.py "$ICONSET"
+iconutil -c icns "$ICONSET" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+rm -rf "$ICONSET"
+
+echo "[4/4] Code sign $APP_BUNDLE"
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
+fi
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "  signing with Apple Development identity"
+  codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+else
+  echo "  no Apple Development cert found; using ad-hoc signature"
+  codesign --force --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+fi
+codesign --verify --verbose "$APP_BUNDLE"
+
+echo ""
+echo "App siap: mac-host/$APP_BUNDLE"
+echo "Buka:     open mac-host/$APP_BUNDLE"
+echo "Pasang:   cp -R mac-host/$APP_BUNDLE /Applications/"
