@@ -1,14 +1,14 @@
 import Darwin
 import Foundation
 
-enum NetworkInfo {
-    struct Interface {
-        let name: String
-        let address: String
+public enum NetworkInfo {
+    public struct Interface: Equatable, Sendable {
+        public let name: String
+        public let address: String
     }
 
     /// IPv4 addresses the tablet can reach (skips loopback, VPN tunnels, bridges and AWDL).
-    static func lanAddresses() -> [Interface] {
+    public static func lanAddresses() -> [Interface] {
         var result = [Interface]()
         forEachInterface { name, flags, address in
             guard address.pointee.sa_family == UInt8(AF_INET), flags & IFF_LOOPBACK == 0,
@@ -24,7 +24,7 @@ enum NetworkInfo {
 
     /// AWDL (AirDrop / Continuity) makes the Mac's Wi-Fi radio hop channels about once a second,
     /// which shows up as periodic 30–100 ms stalls in any real-time Wi-Fi stream.
-    static var isAwdlActive: Bool {
+    public static var isAwdlActive: Bool {
         var active = false
         forEachInterface { name, flags, _ in
             if name == "awdl0", flags & IFF_UP != 0, flags & IFF_RUNNING != 0 { active = true }

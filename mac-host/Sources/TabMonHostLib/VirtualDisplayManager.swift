@@ -2,11 +2,11 @@ import CoreGraphics
 import Foundation
 import TabMonVirtualDisplay
 
-enum VirtualDisplayError: Error, LocalizedError {
+public enum VirtualDisplayError: Error, LocalizedError {
     case unavailable(detail: String)
     case creationFailed(detail: String)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .unavailable(let detail):
             return "CGVirtualDisplay tidak tersedia di macOS ini (\(detail)). API privat ini mungkin berubah; perbarui VirtualDisplayManager."
@@ -18,17 +18,17 @@ enum VirtualDisplayError: Error, LocalizedError {
 
 /// Owns one extended display backed by the private `CGVirtualDisplay` API.
 /// All calls must happen on the main queue (the display's termination handler fires there too).
-final class VirtualDisplayManager {
-    let name: String
-    let width: Int
-    let height: Int
-    let refreshRate: Double
-    let hiDPI: Bool
+public final class VirtualDisplayManager {
+    public let name: String
+    public let width: Int
+    public let height: Int
+    public let refreshRate: Double
+    public let hiDPI: Bool
 
     /// Called on the main queue if macOS tears the display down by itself.
-    var onTerminated: (() -> Void)?
+    public var onTerminated: (() -> Void)?
 
-    private(set) var displayID: CGDirectDisplayID?
+    public private(set) var displayID: CGDirectDisplayID?
     private var display: TMVirtualDisplay?
 
     /// Physical size of the SM-T285 panel (7", 16:10). Only informs macOS' DPI bookkeeping.
@@ -38,7 +38,7 @@ final class VirtualDisplayManager {
     private static let productID: UInt32 = 0x0285
     private static let serialNumber: UInt32 = 1
 
-    init(name: String, width: Int, height: Int, refreshRate: Double, hiDPI: Bool) {
+    public init(name: String, width: Int, height: Int, refreshRate: Double, hiDPI: Bool) {
         self.name = name
         self.width = width
         self.height = height
@@ -48,10 +48,10 @@ final class VirtualDisplayManager {
 
     deinit { display?.invalidate() }
 
-    var isRunning: Bool { display != nil }
+    public var isRunning: Bool { display != nil }
 
     @discardableResult
-    func start() throws -> CGDirectDisplayID {
+    public func start() throws -> CGDirectDisplayID {
         dispatchPrecondition(condition: .onQueue(.main))
         if let displayID { return displayID }
         do {
@@ -78,14 +78,14 @@ final class VirtualDisplayManager {
         }
     }
 
-    func stop() {
+    public func stop() {
         dispatchPrecondition(condition: .onQueue(.main))
         display?.invalidate()
         display = nil
         displayID = nil
     }
 
-    var isOnline: Bool {
+    public var isOnline: Bool {
         guard let displayID else { return false }
         return CGDisplayIsOnline(displayID) != 0
     }
@@ -93,7 +93,7 @@ final class VirtualDisplayManager {
     /// macOS 27 keeps every new display "offline" (Control Center shows its screen-mirroring
     /// panel) until the user picks how to use it. Polls on the main queue until CoreGraphics
     /// reports the display online; `onReminder` fires every `reminderInterval` while waiting.
-    func waitUntilOnline(
+    public func waitUntilOnline(
         reminderInterval: TimeInterval = 15,
         onReminder: @escaping () -> Void,
         completion: @escaping (Bool) -> Void
@@ -120,7 +120,7 @@ final class VirtualDisplayManager {
     /// display), undo that and place it to the right of the other display. Returns true when a
     /// change was applied. A normal extended arrangement chosen by the user is left untouched.
     @discardableResult
-    func ensureExtended() -> Bool {
+    public func ensureExtended() -> Bool {
         dispatchPrecondition(condition: .onQueue(.main))
         guard let displayID, isOnline else { return false }
         let others = Self.onlineDisplays().filter { $0 != displayID }
@@ -156,7 +156,7 @@ final class VirtualDisplayManager {
     }
 
     /// Human-readable description of the mode macOS actually applied.
-    func describeCurrentMode() -> String {
+    public func describeCurrentMode() -> String {
         guard let displayID, let mode = CGDisplayCopyDisplayMode(displayID) else { return "mode tidak diketahui" }
         let bounds = CGDisplayBounds(displayID)
         return String(

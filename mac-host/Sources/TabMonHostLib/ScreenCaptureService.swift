@@ -4,16 +4,16 @@ import CoreVideo
 import Foundation
 import ScreenCaptureKit
 
-enum ScreenCaptureError: Error, LocalizedError {
+public enum ScreenCaptureError: Error, LocalizedError {
     case permissionDenied
     case displayNotFound(CGDirectDisplayID)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .permissionDenied:
             return """
-                Izin Screen Recording belum aktif. Buka System Settings → Privacy & Security → Screen Recording \
-                (Perekaman Layar), aktifkan untuk aplikasi Terminal yang menjalankan tabmon-host, lalu jalankan ulang.
+                Izin Screen Recording belum aktif. Buka System Settings → Privacy & Security → Screen & System Audio Recording, \
+                aktifkan untuk aplikasi TabMon atau Terminal yang menjalankan host, lalu jalankan ulang.
                 """
         case .displayNotFound(let id):
             return "ScreenCaptureKit tidak menemukan layar virtual (displayID \(id)). Pastikan layar sudah dipilih sebagai Extend di macOS."

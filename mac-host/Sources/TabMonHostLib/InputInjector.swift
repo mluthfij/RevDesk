@@ -9,7 +9,7 @@ import TabMonCore
 /// Settings lists under Privacy & Security → Accessibility for the app that launched tabmon-host
 /// (Terminal, iTerm, …). Commands run in arrival order on a private serial queue; every entry
 /// point is thread-safe.
-final class InputInjector: @unchecked Sendable {
+public final class InputInjector: @unchecked Sendable {
     enum Mode {
         /// Drop everything (no tablet, no permission, or --no-input).
         case off
@@ -19,10 +19,10 @@ final class InputInjector: @unchecked Sendable {
         case dryRun
     }
 
-    static var isPermitted: Bool { CGPreflightPostEventAccess() }
+    public static var isPermitted: Bool { CGPreflightPostEventAccess() }
 
     /// Shows macOS' own prompt pointing at Privacy & Security → Accessibility (once per app).
-    static func requestPermission() { _ = CGRequestPostEventAccess() }
+    public static func requestPermission() { _ = CGRequestPostEventAccess() }
 
     private let queue = DispatchQueue(label: "tabmon.input", qos: .userInteractive)
     private let source: CGEventSource?

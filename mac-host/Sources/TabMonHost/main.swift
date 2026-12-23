@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import TabMonCore
+import TabMonHostLib
 
 struct CLIOptions {
     var port = ProtocolConstants.defaultPort
