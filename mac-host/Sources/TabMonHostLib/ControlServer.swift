@@ -142,10 +142,6 @@ final class ControlServer {
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
         wsOptions.maximumMessageSize = TunnelConfig.maxWebSocketMessageBytes
-        wsOptions.setClientRequestHandler(queue) { [weak self] _, headers in
-            self?.recordCfConnectingIp(from: headers)
-            return NWProtocolWebSocket.Response(status: .accept, subprotocol: nil, additionalHeaders: nil)
-        }
         wsParams.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
 
         let listener = try NWListener(using: wsParams)
@@ -162,19 +158,6 @@ final class ControlServer {
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection, isWebSocket: true) }
         listener.start(queue: queue)
         wsListener = listener
-    }
-
-    /// Reads `CF-Connecting-IP` only as a rate-limiter bucket key and log label when unambiguous.
-    private func recordCfConnectingIp(from headers: [(name: String, value: String)]) {
-        let pending = connections.values.filter { $0.isWebSocket && !$0.wsUpgradeSeen }
-        guard pending.count == 1, let client = pending.first else { return }
-        client.wsUpgradeSeen = true
-        guard let raw = headers.first(where: { $0.name.lowercased() == "cf-connecting-ip" })?.value else { return }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 64,
-              AddressClassifier.classify(interface: nil, address: trimmed) != .hostname
-        else { return }
-        client.ip = trimmed
     }
 
     func stop() {
@@ -283,30 +266,45 @@ final class ControlServer {
         if client.isWebSocket {
             client.connection.receiveMessage { [weak self] data, context, isComplete, error in
                 guard let self, !client.closed else { return }
-                if let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata {
-                    if metadata.opcode == .text {
+                let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+                if let metadata {
+                    switch metadata.opcode {
+                    case .binary:
+                        if let data, !data.isEmpty {
+                            guard client.buffer.count + data.count <= TunnelConfig.maxWebSocketMessageBytes else {
+                                Log.warn("Menutup koneksi WS \(client.ip): buffer melewati batas 2 MB.")
+                                self.close(client, reason: "pesan terlalu besar")
+                                return
+                            }
+                            client.buffer.append(data)
+                            client.lastInboundNs = Self.now()
+                            self.process(client)
+                        }
+                    case .ping, .pong:
+                        // autoReplyPing answers pings automatically; keep payloads out of the TM decoder.
+                        break
+                    case .close:
+                        self.close(client, reason: "tablet menutup koneksi")
+                        return
+                    case .text:
                         Log.warn("Menutup koneksi WS \(client.ip): frame teks tidak didukung.")
                         self.close(client, reason: "frame teks tidak didukung")
                         return
-                    }
-                    if metadata.opcode == .close {
-                        self.close(client, reason: "tablet menutup koneksi")
+                    default:
+                        Log.warn("Menutup koneksi WS \(client.ip): opcode \(metadata.opcode) tidak didukung.")
+                        self.close(client, reason: "opcode WebSocket tidak didukung")
                         return
                     }
-                }
-                if let data, !data.isEmpty {
-                    guard client.buffer.count + data.count <= TunnelConfig.maxWebSocketMessageBytes else {
-                        Log.warn("Menutup koneksi WS \(client.ip): buffer melewati batas 2 MB.")
-                        self.close(client, reason: "pesan terlalu besar")
-                        return
-                    }
-                    client.buffer.append(data)
-                    client.lastInboundNs = Self.now()
-                    self.process(client)
                 }
                 if client.closed { return }
-                if isComplete || error != nil {
-                    self.close(client, reason: error.map { "error jaringan: \($0.localizedDescription)" } ?? "tablet menutup koneksi")
+                // For NWProtocolWebSocket, `isComplete` marks one logical WS message (not EOF).
+                // Connection closure arrives as opcode == .close, non-nil `error`, or a final empty context.
+                if let error {
+                    self.close(client, reason: "error jaringan: \(error.localizedDescription)")
+                    return
+                }
+                if isComplete && metadata == nil && (data == nil || data?.isEmpty == true) && context?.isFinal == true {
+                    self.close(client, reason: "tablet menutup koneksi")
                     return
                 }
                 self.receive(client)
@@ -555,8 +553,7 @@ private final class ClientConnection {
     let connection: NWConnection
     let host: NWEndpoint.Host
     let isWebSocket: Bool
-    var ip: String
-    var wsUpgradeSeen = false
+    let ip: String
     let createdNs = ControlServer.now()
     var state: State = .awaitingHello
     var sessionId: UInt64?

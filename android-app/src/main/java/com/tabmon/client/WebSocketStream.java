@@ -86,36 +86,55 @@ public final class WebSocketStream implements Closeable {
     private static Socket openLoopbackSocket(Protocol.Endpoint endpoint, int connectTimeoutMs, int readTimeoutMs)
             throws IOException {
         Socket socket = new Socket();
-        socket.setTcpNoDelay(true);
-        socket.connect(new InetSocketAddress(endpoint.host, endpoint.port), connectTimeoutMs);
-        socket.setSoTimeout(readTimeoutMs);
-        return socket;
+        try {
+            socket.setTcpNoDelay(true);
+            socket.connect(new InetSocketAddress(endpoint.host, endpoint.port), connectTimeoutMs);
+            socket.setSoTimeout(readTimeoutMs);
+            return socket;
+        } catch (IOException | RuntimeException e) {
+            closeQuietly(socket);
+            throw e;
+        }
     }
 
     private static Socket openTlsSocket(Protocol.Endpoint endpoint, int connectTimeoutMs, int readTimeoutMs)
             throws IOException {
         Socket tcp = new Socket();
-        tcp.setTcpNoDelay(true);
-        tcp.connect(new InetSocketAddress(endpoint.host, endpoint.port), connectTimeoutMs);
-        tcp.setSoTimeout(readTimeoutMs);
-
-        SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-        SSLSocket ssl = (SSLSocket) factory.createSocket(tcp, endpoint.host, endpoint.port, true);
-        ssl.setTcpNoDelay(true);
-        ssl.setSoTimeout(readTimeoutMs);
+        SSLSocket ssl = null;
         try {
-            SSLParameters params = ssl.getSSLParameters();
-            params.setEndpointIdentificationAlgorithm("HTTPS");
-            ssl.setSSLParameters(params);
-        } catch (NoSuchMethodError ignored) {
-            // API 23 fallback: verified below via HostnameVerifier
+            tcp.setTcpNoDelay(true);
+            tcp.connect(new InetSocketAddress(endpoint.host, endpoint.port), connectTimeoutMs);
+            tcp.setSoTimeout(readTimeoutMs);
+
+            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            ssl = (SSLSocket) factory.createSocket(tcp, endpoint.host, endpoint.port, true);
+            ssl.setTcpNoDelay(true);
+            ssl.setSoTimeout(readTimeoutMs);
+            try {
+                SSLParameters params = ssl.getSSLParameters();
+                params.setEndpointIdentificationAlgorithm("HTTPS");
+                ssl.setSSLParameters(params);
+            } catch (NoSuchMethodError ignored) {
+                // API 23 fallback: verified below via HostnameVerifier
+            }
+            ssl.startHandshake();
+            HostnameVerifier verifier = HttpsURLConnection.getDefaultHostnameVerifier();
+            if (!verifier.verify(endpoint.host, ssl.getSession())) {
+                throw new IOException("Sertifikat TLS tidak cocok untuk host " + endpoint.host);
+            }
+            return ssl;
+        } catch (IOException | RuntimeException e) {
+            closeQuietly(ssl != null ? ssl : tcp);
+            throw e;
         }
-        ssl.startHandshake();
-        HostnameVerifier verifier = HttpsURLConnection.getDefaultHostnameVerifier();
-        if (!verifier.verify(endpoint.host, ssl.getSession())) {
-            throw new IOException("Sertifikat TLS tidak cocok untuk host " + endpoint.host);
+    }
+
+    private static void closeQuietly(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // best effort cleanup
         }
-        return ssl;
     }
 
     private static void performHandshake(Protocol.Endpoint endpoint, InputStream rawIn, OutputStream rawOut)

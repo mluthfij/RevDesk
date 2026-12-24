@@ -84,7 +84,7 @@ public enum TunnelConfig {
 
     /// Extracts a Quick Tunnel hostname from `cloudflared` output and returns `wss://<host>`.
     public static func parseQuickTunnelUrl(from logText: String) -> String? {
-        let pattern = #"https://([a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.trycloudflare\.com)"#
+        let pattern = #"https://([a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.trycloudflare\.com)(?![a-zA-Z0-9-]|\.[a-zA-Z0-9])"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let nsRange = NSRange(logText.startIndex..<logText.endIndex, in: logText)
         for match in regex.matches(in: logText, range: nsRange) {

@@ -321,8 +321,10 @@ public final class ControlClient {
                 } catch (IOException e) {
                     reason = describe(e);
                 } finally {
+                    boolean wasAuth = authenticated;
                     authenticated = false;
-                    if (!userStopped) closeSocket(); // after disconnect() the writer closes it
+                    // Leave the socket open only when disconnect() queued a goodbye on an authenticated session.
+                    if (!userStopped || !wasAuth) closeSocket();
                 }
                 if (stopped) break;
                 if (wasAuthenticated) failures = 0;
@@ -350,9 +352,13 @@ public final class ControlClient {
             InputStream inStream;
             InetAddress peerAddress;
             if (endpoint.useWebSocket) {
+                if (stopped) throw new IOException("dihentikan");
                 WebSocketStream ws = WebSocketStream.connect(endpoint, connectTimeout, READ_TICK_MS);
                 transportResource = ws;
-                if (stopped) throw new IOException("dihentikan");
+                if (stopped) {
+                    closeSocket();
+                    throw new IOException("dihentikan");
+                }
                 inStream = ws.getInputStream();
                 out = ws.getOutputStream();
                 peerAddress = null;

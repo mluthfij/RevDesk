@@ -694,7 +694,7 @@ public final class Protocol {
         if (hash >= 0 && hash < pathStart) pathStart = hash;
 
         String authority = rest.substring(0, pathStart);
-        if (authority.isEmpty() || authority.indexOf('@') >= 0) return null;
+        if (authority.isEmpty() || authority.indexOf('@') >= 0 || authority.indexOf('\\') >= 0) return null;
 
         String pathAndQuery = rest.substring(pathStart);
         int fragIdx = pathAndQuery.indexOf('#');
@@ -707,6 +707,7 @@ public final class Protocol {
         } else {
             path = pathAndQuery;
         }
+        if (hasUnsafeHttpChar(authority) || hasUnsafeHttpChar(path)) return null;
 
         String host;
         int port = secure ? 443 : 80;
@@ -734,6 +735,14 @@ public final class Protocol {
         if (host.isEmpty()) return null;
         if (!secure && !isLoopbackHost(host)) return null;
         return new Endpoint(host, port, path, true, secure);
+    }
+
+    private static boolean hasUnsafeHttpChar(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || c == 0x7F) return true;
+        }
+        return false;
     }
 
     private static int parsePort(String raw) {

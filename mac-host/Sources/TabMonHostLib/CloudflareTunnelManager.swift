@@ -98,7 +98,11 @@ public final class CloudflareTunnelManager {
 
             merged.fileHandleForReading.readabilityHandler = { [weak self] handle in
                 let data = handle.availableData
-                guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+                guard !data.isEmpty else {
+                    handle.readabilityHandler = nil
+                    return
+                }
+                let chunk = String(decoding: data, as: UTF8.self)
                 self?.queue.async { self?.consumeOutput(chunk, mode: mode) }
             }
             proc.terminationHandler = { [weak self] finished in

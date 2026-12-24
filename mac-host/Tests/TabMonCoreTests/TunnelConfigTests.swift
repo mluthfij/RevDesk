@@ -54,6 +54,11 @@ final class TunnelConfigTests: XCTestCase {
 
         let unrelated = "https://example.com/trycloudflare.com"
         XCTAssertNil(TunnelConfig.parseQuickTunnelUrl(from: unrelated))
+
+        let evilSuffix = "https://foo.trycloudflare.com.evil.com/path"
+        XCTAssertNil(TunnelConfig.parseQuickTunnelUrl(from: evilSuffix))
+        let evilHyphen = "https://foo.trycloudflare.com-evil.net"
+        XCTAssertNil(TunnelConfig.parseQuickTunnelUrl(from: evilHyphen))
     }
 
     func testTunnelSecretRejectsSixDigitPinAndAcceptsStrongPassphrase() {

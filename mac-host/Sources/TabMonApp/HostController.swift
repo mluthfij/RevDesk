@@ -109,7 +109,7 @@ final class HostController {
         Snapshot(
             host: hostStatus,
             pin: currentPin,
-            isCustomSecret: customPin != nil,
+            isCustomSecret: customPin != nil && currentPin == customPin,
             port: port,
             addresses: NetworkInfo.lanAddresses(),
             vpnAddresses: NetworkInfo.vpnAddresses(),
@@ -191,12 +191,13 @@ final class HostController {
         )
 
         let newSession = HostSession(config: config)
-        newSession.onStatus = { [weak self] status in
-            self?.hostStatus = status
-            self?.emit()
+        newSession.onStatus = { [weak self, weak newSession] status in
+            guard let self, let newSession, self.session === newSession else { return }
+            self.hostStatus = status
+            self.emit()
         }
-        newSession.onFatalError = { [weak self] message in
-            guard let self else { return }
+        newSession.onFatalError = { [weak self, weak newSession] message in
+            guard let self, let newSession, self.session === newSession else { return }
             self.lastError = message
             self.stop()
         }
@@ -221,6 +222,8 @@ final class HostController {
             return
         }
         session = nil
+        active.onStatus = nil
+        active.onFatalError = nil
         hostStatus = HostStatus()
         emit()
         active.shutdown { [weak self] in

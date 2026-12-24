@@ -299,6 +299,10 @@ public final class ProtocolAndReassemblerTest {
         check(Protocol.parseEndpoint("http://tabmon.example.com", 47910) == null, "http rejected");
         check(Protocol.parseEndpoint("wss://user:pass@tabmon.example.com", 47910) == null, "userinfo rejected");
         check(Protocol.parseEndpoint("wss://tabmon.example.com:99999", 47910) == null, "port range rejected");
+        check(Protocol.parseEndpoint("wss://tabmon.example.com/a\r\nX-Inject: 1", 47910) == null, "CRLF in path rejected");
+        check(Protocol.parseEndpoint("wss://tabmon.example.com/has space", 47910) == null, "space in path rejected");
+        check(Protocol.parseEndpoint("wss://bad host.example.com/ws", 47910) == null, "space in host rejected");
+        check(Protocol.parseEndpoint("wss://evil.com\\@good.com/ws", 47910) == null, "backslash in authority rejected");
 
         check(!Protocol.isValidTunnelSecret("123456"), "6-digit pin rejected for tunnel");
         check(!Protocol.isValidTunnelSecret("short-pass"), "short pass rejected");
