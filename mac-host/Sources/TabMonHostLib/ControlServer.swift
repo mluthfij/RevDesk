@@ -7,6 +7,14 @@ struct ClientRequest {
     let hello: HelloPayload
     let host: NWEndpoint.Host
     let ip: String
+    let viaTunnel: Bool
+
+    init(hello: HelloPayload, host: NWEndpoint.Host, ip: String, viaTunnel: Bool = false) {
+        self.hello = hello
+        self.host = host
+        self.ip = ip
+        self.viaTunnel = viaTunnel
+    }
 }
 
 /// What the host grants (sent back in AUTH_OK).
@@ -40,8 +48,10 @@ protocol ControlServerDelegate: AnyObject {
 /// heartbeats, IDR / parameter requests, touch input, and (fallback mode) whole video frames.
 final class ControlServer {
     private let policy: RemotePolicy
+    private let tunnelPolicy = RemotePolicy.forMode(remote: true)
 
     let port: UInt16
+    let tunnelPort: UInt16?
     let serviceName: String
     let txtRecord: [String: String]
     weak var delegate: ControlServerDelegate?
@@ -51,9 +61,11 @@ final class ControlServer {
     let queue = DispatchQueue(label: "tabmon.control", qos: .userInteractive)
     private let pin: String
     private var listener: NWListener?
+    private var wsListener: NWListener?
     private var connections: [ObjectIdentifier: ClientConnection] = [:]
     private var active: ClientConnection?
     private let rateLimiter: AuthRateLimiter
+    private let tunnelRateLimiter: AuthRateLimiter
     private let idrThrottle = IdrThrottle()
     private var heartbeat: DispatchSourceTimer?
 
@@ -67,13 +79,20 @@ final class ControlServer {
         .setAudio,
     ]
 
-    init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String], remoteMode: Bool = false) {
+    init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
+         remoteMode: Bool = false, tunnelPort: UInt16? = nil) {
+        if tunnelPort != nil {
+            precondition(TunnelConfig.isValidTunnelSecret(pin), "Tunnel mode requires a 12-128 char passphrase")
+        }
         self.port = port
+        self.tunnelPort = tunnelPort
         self.pin = pin
         self.serviceName = serviceName
         self.txtRecord = txtRecord
         self.policy = RemotePolicy.forMode(remote: remoteMode)
         self.rateLimiter = AuthRateLimiter(maxFailures: policy.authMaxFailures, cooldownMs: policy.authCooldownMs)
+        self.tunnelRateLimiter = AuthRateLimiter(
+            maxFailures: tunnelPolicy.authMaxFailures, cooldownMs: tunnelPolicy.authCooldownMs)
     }
 
     func start() throws {
@@ -96,9 +115,13 @@ final class ControlServer {
                 break
             }
         }
-        listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+        listener.newConnectionHandler = { [weak self] connection in self?.accept(connection, isWebSocket: false) }
         listener.start(queue: queue)
         self.listener = listener
+
+        if let tunnelPort {
+            try startWebSocketListener(on: tunnelPort)
+        }
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
@@ -107,12 +130,61 @@ final class ControlServer {
         heartbeat = timer
     }
 
+    private func startWebSocketListener(on wsPort: UInt16) throws {
+        guard let nwWsPort = NWEndpoint.Port(rawValue: wsPort) else { throw ProtocolError.invalidValue("tunnelPort") }
+        let wsTcp = NWProtocolTCP.Options()
+        wsTcp.noDelay = true
+        let wsParams = NWParameters(tls: nil, tcp: wsTcp)
+        wsParams.allowLocalEndpointReuse = true
+        wsParams.serviceClass = .interactiveVideo
+        wsParams.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: nwWsPort)
+
+        let wsOptions = NWProtocolWebSocket.Options()
+        wsOptions.autoReplyPing = true
+        wsOptions.maximumMessageSize = TunnelConfig.maxWebSocketMessageBytes
+        wsOptions.setClientRequestHandler(queue) { [weak self] _, headers in
+            self?.recordCfConnectingIp(from: headers)
+            return NWProtocolWebSocket.Response(status: .accept, subprotocol: nil, additionalHeaders: nil)
+        }
+        wsParams.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
+
+        let listener = try NWListener(using: wsParams)
+        listener.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                Log.info("WebSocket tunnel listener siap di 127.0.0.1:\(wsPort) (loopback saja, tanpa Bonjour)")
+            case .failed(let error):
+                self?.onFatalError?("WebSocket listener gagal: \(error.localizedDescription)")
+            default:
+                break
+            }
+        }
+        listener.newConnectionHandler = { [weak self] connection in self?.accept(connection, isWebSocket: true) }
+        listener.start(queue: queue)
+        wsListener = listener
+    }
+
+    /// Reads `CF-Connecting-IP` only as a rate-limiter bucket key and log label when unambiguous.
+    private func recordCfConnectingIp(from headers: [(name: String, value: String)]) {
+        let pending = connections.values.filter { $0.isWebSocket && !$0.wsUpgradeSeen }
+        guard pending.count == 1, let client = pending.first else { return }
+        client.wsUpgradeSeen = true
+        guard let raw = headers.first(where: { $0.name.lowercased() == "cf-connecting-ip" })?.value else { return }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 64,
+              AddressClassifier.classify(interface: nil, address: trimmed) != .hostname
+        else { return }
+        client.ip = trimmed
+    }
+
     func stop() {
         queue.sync {
             if let active { send(.disconnect, to: active) }
             for client in Array(connections.values) { close(client, reason: "host berhenti", notify: false) }
             heartbeat?.cancel()
             heartbeat = nil
+            wsListener?.cancel()
+            wsListener = nil
             listener?.cancel()
             listener = nil
         }
@@ -159,8 +231,9 @@ final class ControlServer {
         activeLock.unlock()
         guard let client, client.sessionId == sessionId, client.capabilities.contains(.audio) else { return false }
         let bytes = ControlFrame(type: .tcpAudioFrame, payload: frame).encode()
-        guard client.reserve(bytes.count, limit: policy.maxTcpAudioInflightBytes) else { return false }
-        client.connection.send(content: bytes, completion: .contentProcessed { _ in client.release(bytes.count) })
+        let activePolicy = client.isWebSocket ? tunnelPolicy : policy
+        guard client.reserve(bytes.count, limit: activePolicy.maxTcpAudioInflightBytes) else { return false }
+        sendBytes(bytes, to: client) { _ in client.release(bytes.count) }
         return true
     }
 
@@ -177,19 +250,21 @@ final class ControlServer {
         ).encode()
         payload.append(data)
         let bytes = ControlFrame(type: .tcpVideoFrame, payload: payload).encode()
-        guard client.reserve(bytes.count, limit: policy.maxTcpInflightBytes) else { return false }
-        client.connection.send(content: bytes, completion: .contentProcessed { _ in client.release(bytes.count) })
+        let activePolicy = client.isWebSocket ? tunnelPolicy : policy
+        guard client.reserve(bytes.count, limit: activePolicy.maxTcpInflightBytes) else { return false }
+        sendBytes(bytes, to: client) { _ in client.release(bytes.count) }
         return true
     }
 
     // MARK: - Connections
 
-    private func accept(_ connection: NWConnection) {
+    private func accept(_ connection: NWConnection, isWebSocket: Bool) {
         guard case .hostPort(let host, _) = connection.endpoint else {
             connection.cancel()
             return
         }
-        let client = ClientConnection(connection: connection, host: host, ip: Self.describe(host))
+        let initialIp = isWebSocket ? "tunnel" : Self.describe(host)
+        let client = ClientConnection(connection: connection, host: host, ip: initialIp, isWebSocket: isWebSocket)
         connections[ObjectIdentifier(client)] = client
         connection.stateUpdateHandler = { [weak self, weak client] state in
             guard let self, let client else { return }
@@ -200,11 +275,44 @@ final class ControlServer {
             }
         }
         connection.start(queue: queue)
-        Log.info("Tablet terhubung dari \(client.ip), menunggu autentikasi…")
+        Log.info("Tablet terhubung dari \(client.ip)\(isWebSocket ? " (WSS tunnel)" : ""), menunggu autentikasi…")
         receive(client)
     }
 
     private func receive(_ client: ClientConnection) {
+        if client.isWebSocket {
+            client.connection.receiveMessage { [weak self] data, context, isComplete, error in
+                guard let self, !client.closed else { return }
+                if let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata {
+                    if metadata.opcode == .text {
+                        Log.warn("Menutup koneksi WS \(client.ip): frame teks tidak didukung.")
+                        self.close(client, reason: "frame teks tidak didukung")
+                        return
+                    }
+                    if metadata.opcode == .close {
+                        self.close(client, reason: "tablet menutup koneksi")
+                        return
+                    }
+                }
+                if let data, !data.isEmpty {
+                    guard client.buffer.count + data.count <= TunnelConfig.maxWebSocketMessageBytes else {
+                        Log.warn("Menutup koneksi WS \(client.ip): buffer melewati batas 2 MB.")
+                        self.close(client, reason: "pesan terlalu besar")
+                        return
+                    }
+                    client.buffer.append(data)
+                    client.lastInboundNs = Self.now()
+                    self.process(client)
+                }
+                if client.closed { return }
+                if isComplete || error != nil {
+                    self.close(client, reason: error.map { "error jaringan: \($0.localizedDescription)" } ?? "tablet menutup koneksi")
+                    return
+                }
+                self.receive(client)
+            }
+            return
+        }
         client.connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
             guard let self, !client.closed else { return }
             if let data, !data.isEmpty {
@@ -244,31 +352,35 @@ final class ControlServer {
     }
 
     private func handle(_ frame: ControlFrame, from client: ClientConnection) throws {
+        let activeLimiter = client.isWebSocket ? tunnelRateLimiter : rateLimiter
+        let activePolicy = client.isWebSocket ? tunnelPolicy : policy
         switch (client.state, frame.type) {
         case (.awaitingHello, .hello):
             let hello = try HelloPayload.decode(frame.payload)
-            if rateLimiter.isBlocked(ip: client.ip, nowMs: Self.nowMs()) {
-                Log.warn("Tablet \(client.ip) diblokir sementara (terlalu banyak PIN salah).")
+            if activeLimiter.isBlocked(ip: client.ip, nowMs: Self.nowMs()) {
+                Log.warn("Tablet \(client.ip) diblokir sementara (terlalu banyak kunci salah).")
                 return fail(client, .rateLimited)
             }
             // Another live tablet keeps the slot. The same address reconnecting (Wi-Fi blip, app
-            // restart) may take over at once; it still has to prove the PIN.
+            // restart) may take over at once; it still has to prove the secret.
             if let active, active !== client, active.ip != client.ip,
-               Self.now() &- active.lastInboundNs < policy.staleAfterNs {
+               Self.now() &- active.lastInboundNs < activePolicy.staleAfterNs {
                 Log.warn("Menolak \(client.ip): sudah ada tablet aktif (\(active.ip)).")
                 return fail(client, .busy)
             }
             let nonce = PairingCrypto.generateNonce32()
-            client.state = .awaitingProof(nonce: nonce, request: ClientRequest(hello: hello, host: client.host, ip: client.ip))
+            client.state = .awaitingProof(
+                nonce: nonce,
+                request: ClientRequest(hello: hello, host: client.host, ip: client.ip, viaTunnel: client.isWebSocket))
             send(ControlFrame(type: .challenge, payload: nonce), to: client)
 
         case (.awaitingProof(let nonce, let request), .authProof):
             guard PairingCrypto.verifyProof(pin: pin, nonce: nonce, proof: frame.payload) else {
-                rateLimiter.recordFailure(ip: client.ip, nowMs: Self.nowMs())
-                Log.warn("PIN salah dari \(client.ip).")
+                activeLimiter.recordFailure(ip: client.ip, nowMs: Self.nowMs())
+                Log.warn("Kunci pairing salah dari \(client.ip).")
                 return fail(client, .badPin)
             }
-            rateLimiter.recordSuccess(ip: client.ip)
+            activeLimiter.recordSuccess(ip: client.ip)
             if let previous = active, previous !== client {
                 close(previous, reason: "digantikan koneksi baru")
             }
@@ -354,8 +466,19 @@ final class ControlServer {
         }
     }
 
+    private func sendBytes(_ bytes: Data, to client: ClientConnection, completion: @escaping @Sendable (NWError?) -> Void) {
+        let context: NWConnection.ContentContext
+        if client.isWebSocket {
+            let meta = NWProtocolWebSocket.Metadata(opcode: .binary)
+            context = NWConnection.ContentContext(identifier: "tm", metadata: [meta])
+        } else {
+            context = .defaultMessage
+        }
+        client.connection.send(content: bytes, contentContext: context, isComplete: true, completion: .contentProcessed(completion))
+    }
+
     private func send(_ frame: ControlFrame, to client: ClientConnection) {
-        client.connection.send(content: frame.encode(), completion: .contentProcessed { _ in })
+        sendBytes(frame.encode(), to: client) { _ in }
     }
 
     private func send(_ type: ControlMessageType, to client: ClientConnection) {
@@ -363,12 +486,9 @@ final class ControlServer {
     }
 
     private func fail(_ client: ClientConnection, _ reason: AuthFailReason) {
-        let connection = client.connection
-        connection.send(
-            content: ControlFrame(type: .authFail, payload: Data([reason.rawValue])).encode(),
-            completion: .contentProcessed { [weak self] _ in
-                self?.queue.asyncAfter(deadline: .now() + 0.2) { self?.close(client, reason: "autentikasi ditolak") }
-            })
+        sendBytes(ControlFrame(type: .authFail, payload: Data([reason.rawValue])).encode(), to: client) { [weak self] _ in
+            self?.queue.asyncAfter(deadline: .now() + 0.2) { self?.close(client, reason: "autentikasi ditolak") }
+        }
         client.state = .rejected
     }
 
@@ -396,11 +516,14 @@ final class ControlServer {
 
     private func checkTimeouts() {
         let now = Self.now()
-        let seconds = policy.staleAfterNs / 1_000_000_000
         for client in Array(connections.values) {
+            let activePolicy = client.isWebSocket ? tunnelPolicy : policy
+            let seconds = activePolicy.staleAfterNs / 1_000_000_000
             if client === active {
-                if now &- client.lastInboundNs > policy.staleAfterNs { close(client, reason: "timeout (tidak ada heartbeat \(seconds) detik)") }
-            } else if now &- client.createdNs > policy.handshakeTimeoutNs {
+                if now &- client.lastInboundNs > activePolicy.staleAfterNs {
+                    close(client, reason: "timeout (tidak ada heartbeat \(seconds) detik)")
+                }
+            } else if now &- client.createdNs > activePolicy.handshakeTimeoutNs {
                 close(client, reason: "handshake timeout")
             }
         }
@@ -431,7 +554,9 @@ private final class ClientConnection {
 
     let connection: NWConnection
     let host: NWEndpoint.Host
-    let ip: String
+    let isWebSocket: Bool
+    var ip: String
+    var wsUpgradeSeen = false
     let createdNs = ControlServer.now()
     var state: State = .awaitingHello
     var sessionId: UInt64?
@@ -443,10 +568,11 @@ private final class ClientConnection {
     private let inflightLock = NSLock()
     private var inflightBytes = 0
 
-    init(connection: NWConnection, host: NWEndpoint.Host, ip: String) {
+    init(connection: NWConnection, host: NWEndpoint.Host, ip: String, isWebSocket: Bool) {
         self.connection = connection
         self.host = host
         self.ip = ip
+        self.isWebSocket = isWebSocket
     }
 
     /// An empty pipe always accepts one frame (even a large keyframe); otherwise stay under `limit`.
