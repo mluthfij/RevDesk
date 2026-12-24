@@ -49,6 +49,9 @@ final class PopoverViewController: NSViewController {
     private let streamRow = NSStackView()
     private let streamValueLabel = NSTextField(labelWithString: "")
     private let touchStatusLabel = NSTextField(labelWithString: "")
+    private let lockRow = NSStackView()
+    private let lockStatusLabel = NSTextField(labelWithString: "")
+    private let unlockButton = NSButton()
 
     // Permissions
     private let permissionsCard = NSBox()
@@ -276,6 +279,26 @@ final class PopoverViewController: NSViewController {
             touchStatusLabel.textColor = .secondaryLabelColor
         }
 
+        switch snapshot.host.inputLock {
+        case .unavailable:
+            lockRow.isHidden = true
+        case .unlocked:
+            lockRow.isHidden = false
+            lockStatusLabel.stringValue = "Tidak terkunci (atur dari tablet)"
+            lockStatusLabel.textColor = .secondaryLabelColor
+            unlockButton.isHidden = true
+        case .locked:
+            lockRow.isHidden = false
+            lockStatusLabel.stringValue = "Keyboard & trackpad terkunci · Ctrl+C"
+            lockStatusLabel.textColor = .systemOrange
+            unlockButton.isHidden = false
+        case .lockedKeyboardOpen:
+            lockRow.isHidden = false
+            lockStatusLabel.stringValue = "Trackpad terkunci · keyboard lolos (Secure Input)"
+            lockStatusLabel.textColor = .systemOrange
+            unlockButton.isHidden = false
+        }
+
         // Permissions
         let showPerms = !snapshot.hasScreenRecording || (snapshot.inputEnabled && !snapshot.hasAccessibility) || snapshot.host.localNetworkBlocked
         permissionsCard.isHidden = !showPerms
@@ -484,7 +507,21 @@ final class PopoverViewController: NSViewController {
         touchStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         let touchRow = makeInfoRow(label: "Sentuh", valueView: touchStatusLabel, trailing: nil)
 
-        let body = NSStackView(views: [pinCaption, pinValueRow, qrCard, makeSeparator(), addrRow, vpnRow, wssRow, usbRow, displayRow, streamRow, touchRow])
+        lockStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        lockStatusLabel.lineBreakMode = .byTruncatingTail
+        unlockButton.title = "Buka"
+        unlockButton.isBordered = false
+        unlockButton.font = .systemFont(ofSize: 11, weight: .semibold)
+        unlockButton.contentTintColor = .controlAccentColor
+        unlockButton.target = self
+        unlockButton.action = #selector(onUnlockLocalInput)
+        unlockButton.toolTip = "Buka kunci keyboard dan trackpad Mac"
+        let lRow = makeInfoRow(label: "Kunci", valueView: lockStatusLabel, trailing: unlockButton)
+        lockRow.orientation = .horizontal
+        lockRow.addArrangedSubview(lRow)
+        lRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let body = NSStackView(views: [pinCaption, pinValueRow, qrCard, makeSeparator(), addrRow, vpnRow, wssRow, usbRow, displayRow, streamRow, touchRow, lockRow])
         body.orientation = .vertical
         body.alignment = .width
         body.spacing = 6
@@ -1026,6 +1063,7 @@ final class PopoverViewController: NSViewController {
     }
 
     @objc private func onOpenDisplays() { controller.openDisplaysSettings() }
+    @objc private func onUnlockLocalInput() { controller.unlockLocalInput() }
     @objc private func onGrantScreen() { controller.requestScreenRecording() }
     @objc private func onGrantAccessibility() { controller.requestAccessibility() }
     @objc private func onOpenLocalNetwork() { controller.openLocalNetworkSettings() }

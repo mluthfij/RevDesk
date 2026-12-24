@@ -104,6 +104,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if !snapshot.host.running {
             symbolName = "display.2"
             tooltip = "TabMon — Berhenti"
+        } else if snapshot.host.inputLock.isLocked {
+            symbolName = "lock.display"
+            tooltip = "TabMon — Mac dikunci dari tablet (buka: Ctrl+C di keyboard Mac)"
         } else if snapshot.host.clientIP != nil {
             symbolName = "display.2"
             let mode = snapshot.host.transport == .tcp ? "TCP" : "UDP"
@@ -113,10 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             tooltip = "TabMon — Menunggu tablet (PIN \(snapshot.pin))"
         }
         let cfg = NSImage.SymbolConfiguration(pointSize: 15, weight: snapshot.host.clientIP != nil ? .semibold : .regular)
-        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "TabMon")?.withSymbolConfiguration(cfg)
+        let image = (NSImage(systemSymbolName: symbolName, accessibilityDescription: "TabMon")
+            ?? NSImage(systemSymbolName: "display.2", accessibilityDescription: "TabMon"))?.withSymbolConfiguration(cfg)
         if snapshot.host.clientIP != nil {
             image?.isTemplate = false
-            button.image = image?.withSymbolConfiguration(cfg.applying(.init(paletteColors: [.systemGreen, .labelColor])))
+            let tint: NSColor = snapshot.host.inputLock.isLocked ? .systemOrange : .systemGreen
+            button.image = image?.withSymbolConfiguration(cfg.applying(.init(paletteColors: [tint, .labelColor])))
                 ?? image
         } else {
             image?.isTemplate = true

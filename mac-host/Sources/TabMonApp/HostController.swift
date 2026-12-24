@@ -174,6 +174,11 @@ final class HostController {
         }
     }
 
+    /// Gives the Mac its keyboard and trackpad back (the popover is reachable from the tablet).
+    func unlockLocalInput() {
+        session?.unlockLocalInput()
+    }
+
     func toggle() {
         if isRunning { stop() } else { start() }
     }
