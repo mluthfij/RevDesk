@@ -32,6 +32,7 @@ public final class ClientLoopbackTest {
         run("busy host is retried with backoff", ClientLoopbackTest::busyRetries);
         run("reconnects after the host disappears, then disconnect sends DISCONNECT", ClientLoopbackTest::reconnectAndDisconnect);
         run("touch input: negotiated in HELLO / AUTH_OK, status updates, pointer and scroll", ClientLoopbackTest::touchInput);
+        run("audio: CAP_AUDIO, SET_AUDIO, AUDIO_STATUS, TCP and UDP TA frames", ClientLoopbackTest::audioSession);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -86,14 +87,19 @@ public final class ClientLoopbackTest {
 
         /** inputState < 0 sends the original 14-byte AUTH_OK, as hosts without touch support do. */
         byte[] handshake(int transport, int inputState) throws IOException {
+            return handshake(transport, inputState, -1);
+        }
+
+        byte[] handshake(int transport, int inputState, int audioState) throws IOException {
             byte[] hello = expect(Protocol.MSG_HELLO);
             byte[] nonce = new byte[32];
             for (int i = 0; i < 32; i++) nonce[i] = (byte) (i * 3);
             send(Protocol.MSG_CHALLENGE, nonce);
             byte[] proof = expect(Protocol.MSG_AUTH_PROOF);
             check(Arrays.equals(proof, Protocol.computeAuthProof(PIN, nonce)), "client proof is HMAC(pin, nonce)");
-            byte[] ok = new byte[inputState < 0 ? 14 : 15];
+            byte[] ok = new byte[audioState >= 0 ? 16 : (inputState < 0 ? 14 : 15)];
             if (inputState >= 0) ok[14] = (byte) inputState;
+            if (audioState >= 0) ok[15] = (byte) audioState;
             Protocol.putU64(ok, 0, SID);
             Protocol.putU16(ok, 8, 1280);
             Protocol.putU16(ok, 10, 800);
@@ -114,6 +120,7 @@ public final class ClientLoopbackTest {
         final BlockingQueue<String> log = new LinkedBlockingQueue<>();
         final BlockingQueue<Long> frames = new LinkedBlockingQueue<>();
         final BlockingQueue<Long> idrRequests = new LinkedBlockingQueue<>();
+        final BlockingQueue<byte[]> audioFrames = new LinkedBlockingQueue<>();
         volatile Protocol.AuthOk session;
         volatile InetAddress host;
         volatile byte[] lastFrame;
@@ -129,6 +136,12 @@ public final class ClientLoopbackTest {
         }
 
         @Override public void onInputState(int inputState) { log.add("input " + inputState); }
+
+        @Override public void onAudioStatus(int audioState) { log.add("audio " + audioState); }
+
+        @Override public void onTcpAudioFrame(byte[] data, int offset, int length) {
+            audioFrames.add(Arrays.copyOfRange(data, offset, offset + length));
+        }
 
         @Override public void onShowKeyboard() { log.add("showKeyboard"); }
 
@@ -327,6 +340,64 @@ public final class ClientLoopbackTest {
                         "key payload matches wire format");
             } finally {
                 control.disconnect();
+            }
+        }
+    }
+
+    static void audioSession() throws Exception {
+        byte[] sampleAudio = ProtocolAndReassemblerTest.fromHex(ImaAdpcmDecoderTest.GOLDEN_AUDIO_FRAME_HEX);
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST); DatagramSocket hostUdp = new DatagramSocket()) {
+            Events events = new Events();
+            BlockingQueue<byte[]> udpAudio = new LinkedBlockingQueue<>();
+            ControlClient control = new ControlClient(null);
+            UdpVideoReceiver receiver = new UdpVideoReceiver(null);
+            int udpPort = receiver.bind();
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, udpPort, 1280, 800, 60, 2500, false, true, true, new Events() {
+                @Override public void onStateChanged(int state, String detail) { events.onStateChanged(state, detail); }
+                @Override public void onAuthenticated(Protocol.AuthOk ok, InetAddress host) {
+                    events.onAuthenticated(ok, host);
+                    try {
+                        receiver.start(ok.sessionId, host, events, (data, off, len) ->
+                                udpAudio.add(Arrays.copyOfRange(data, off, off + len)));
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                @Override public void onAudioStatus(int audioState) { events.onAudioStatus(audioState); }
+                @Override public void onTcpAudioFrame(byte[] data, int offset, int length) { events.onTcpAudioFrame(data, offset, length); }
+            });
+            try (HostSide host = new HostSide(server.accept())) {
+                byte[] hello = host.handshake(Protocol.TRANSPORT_UDP, Protocol.INPUT_ACTIVE, Protocol.AUDIO_OFF);
+                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT | Protocol.CAP_AUDIO, "HELLO declares CAP_AUDIO");
+                events.await("auth");
+                assertEq(events.session.audioState, Protocol.AUDIO_OFF, "AUTH_OK audioState");
+
+                control.sendSetAudio(true);
+                byte[] setOn = host.expect(Protocol.MSG_SET_AUDIO);
+                check(Arrays.equals(setOn, new byte[] {1}), "SET_AUDIO(1)");
+                host.send(Protocol.MSG_AUDIO_STATUS, new byte[] {Protocol.AUDIO_ACTIVE});
+                events.await("audio " + Protocol.AUDIO_ACTIVE);
+
+                byte[] datagram = new byte[Protocol.UDP_AUDIO_HEADER_SIZE + sampleAudio.length];
+                datagram[0] = Protocol.UDP_AUDIO_MAGIC_0;
+                datagram[1] = Protocol.UDP_AUDIO_MAGIC_1;
+                datagram[2] = Protocol.VERSION;
+                Protocol.putU64(datagram, 4, SID);
+                System.arraycopy(sampleAudio, 0, datagram, Protocol.UDP_AUDIO_HEADER_SIZE, sampleAudio.length);
+                hostUdp.send(new DatagramPacket(datagram, datagram.length, LOCALHOST, udpPort));
+                byte[] gotUdp = udpAudio.poll(3, TimeUnit.SECONDS);
+                check(gotUdp != null && Arrays.equals(gotUdp, sampleAudio), "UDP TA audio packet demuxed cleanly");
+
+                host.send(Protocol.MSG_TCP_AUDIO_FRAME, sampleAudio);
+                byte[] gotTcp = events.audioFrames.poll(3, TimeUnit.SECONDS);
+                check(gotTcp != null && Arrays.equals(gotTcp, sampleAudio), "TCP audio frame delivered cleanly");
+
+                control.sendSetAudio(false);
+                byte[] setOff = host.expect(Protocol.MSG_SET_AUDIO);
+                check(Arrays.equals(setOff, new byte[] {0}), "SET_AUDIO(0)");
+            } finally {
+                control.disconnect();
+                receiver.close();
             }
         }
     }

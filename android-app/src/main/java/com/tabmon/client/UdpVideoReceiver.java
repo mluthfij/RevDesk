@@ -28,6 +28,11 @@ public final class UdpVideoReceiver {
         void onKeyframeNeeded(long lastGoodSeq);
     }
 
+    public interface AudioCallback {
+        /** One self-contained AudioFrame payload; valid only during the call (must not block). */
+        void onAudioPacket(byte[] data, int offset, int length);
+    }
+
     public static final int RECEIVE_BUFFER_BYTES = 256 * 1_024;
     static final int TICK_MS = 25;
     static final long IDR_RETRY_NS = 300_000_000L;
@@ -43,6 +48,7 @@ public final class UdpVideoReceiver {
     private volatile long sessionId;
     private volatile InetAddress expectedHost;
     private volatile FrameCallback callback;
+    private volatile AudioCallback audioCallback;
 
     // Written by the receiver thread only, read by the UI for the HUD.
     private volatile long framesReceived;
@@ -82,9 +88,15 @@ public final class UdpVideoReceiver {
 
     /** Starts receiving for a session; datagrams from other sessions or addresses are dropped. */
     public synchronized void start(long sessionId, InetAddress host, FrameCallback callback) throws SocketException {
+        start(sessionId, host, callback, null);
+    }
+
+    public synchronized void start(long sessionId, InetAddress host, FrameCallback callback, AudioCallback audioCallback)
+            throws SocketException {
         bind();
         setSession(sessionId, host);
         this.callback = callback;
+        this.audioCallback = audioCallback;
         if (running) return;
         running = true;
         final DatagramSocket s = socket;
@@ -108,6 +120,7 @@ public final class UdpVideoReceiver {
     public synchronized void stop() {
         running = false;
         callback = null;
+        audioCallback = null;
         Thread t = thread;
         thread = null;
         if (t != null) {
@@ -146,8 +159,21 @@ public final class UdpVideoReceiver {
                 s.receive(packet);
                 now = System.nanoTime();
                 if (isFromHost(packet.getAddress())) {
-                    bytesReceived += packet.getLength();
-                    result = r.feed(buffer, packet.getLength(), session, now);
+                    int length = packet.getLength();
+                    if (Protocol.isUdpAudioPacket(buffer, length)) {
+                        long audioSession = Protocol.parseUdpAudioSessionId(buffer, length);
+                        if (audioSession == session) {
+                            AudioCallback acb = audioCallback;
+                            if (acb != null && length > Protocol.UDP_AUDIO_HEADER_SIZE) {
+                                acb.onAudioPacket(buffer, Protocol.UDP_AUDIO_HEADER_SIZE, length - Protocol.UDP_AUDIO_HEADER_SIZE);
+                            }
+                        } else {
+                            foreignCount++;
+                        }
+                        continue;
+                    }
+                    bytesReceived += length;
+                    result = r.feed(buffer, length, session, now);
                 } else {
                     foreignCount++;
                 }

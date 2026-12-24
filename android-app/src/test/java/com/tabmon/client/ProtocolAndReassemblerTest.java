@@ -23,7 +23,9 @@ public final class ProtocolAndReassemblerTest {
     static final String HELLO_PAYLOAD_V1_HEX = "c350" + "0500" + "0320" + "3c" + "09c4" + "00";
     static final String AUTH_OK_PAYLOAD_V1_HEX = "112233445566778805000320" + "3c00";
     static final String HELLO_PAYLOAD_HEX = HELLO_PAYLOAD_V1_HEX + "01"; // capabilities: touch input
+    static final String HELLO_PAYLOAD_AUDIO_HEX = HELLO_PAYLOAD_V1_HEX + "03"; // touch + audio
     static final String AUTH_OK_PAYLOAD_HEX = AUTH_OK_PAYLOAD_V1_HEX + "02"; // input state: active
+    static final String AUTH_OK_PAYLOAD_AUDIO_HEX = AUTH_OK_PAYLOAD_V1_HEX + "02" + "01"; // input active, audio off
     static final String INPUT_POINTER_HEX = "01" + "00" + "8000" + "4000"; // down, left, (0x8000, 0x4000)
     static final String INPUT_SCROLL_HEX = "01" + "fed4" + "04b0" + "1234" + "abcd"; // began, dx -300, dy 1200
     static final String INPUT_STATUS_HEX = "01"; // needs permission
@@ -47,6 +49,7 @@ public final class ProtocolAndReassemblerTest {
         run("udp header matches shared vector", ProtocolAndReassemblerTest::udpHeaderVector);
         run("video config matches shared vector", ProtocolAndReassemblerTest::videoConfigVector);
         run("touch input payloads match shared vectors", ProtocolAndReassemblerTest::inputVectors);
+        run("audio capability and control payloads", ProtocolAndReassemblerTest::audioVectors);
         run("small payload encodings", ProtocolAndReassemblerTest::smallPayloads);
         run("hmac proof matches shared vectors", ProtocolAndReassemblerTest::hmacVectors);
         run("pin validation", ProtocolAndReassemblerTest::pinValidation);
@@ -173,6 +176,27 @@ public final class ProtocolAndReassemblerTest {
         assertEq(Protocol.toInputPosition(2000f, 1280f), 65535, "clamp high");
     }
 
+    static void audioVectors() throws Exception {
+        assertHex(Protocol.encodeHello(50000, 1280, 800, 60, 2500, Protocol.TRANSPORT_UDP,
+                Protocol.CAP_TOUCH_INPUT | Protocol.CAP_AUDIO), HELLO_PAYLOAD_AUDIO_HEX, "hello with audio");
+        byte[] ok16 = fromHex(AUTH_OK_PAYLOAD_AUDIO_HEX);
+        Protocol.AuthOk parsed = Protocol.decodeAuthOk(ok16, ok16.length);
+        assertEq(parsed.inputState, Protocol.INPUT_ACTIVE, "input active");
+        assertEq(parsed.audioState, Protocol.AUDIO_OFF, "audio off");
+        byte[] ok15 = fromHex(AUTH_OK_PAYLOAD_HEX);
+        assertEq(Protocol.decodeAuthOk(ok15, ok15.length).audioState, Protocol.AUDIO_UNAVAILABLE, "older host audioState");
+        byte[] okBadAudio = fromHex(AUTH_OK_PAYLOAD_V1_HEX + "0209");
+        assertEq(Protocol.decodeAuthOk(okBadAudio, okBadAudio.length).audioState, Protocol.AUDIO_UNAVAILABLE, "unknown audioState");
+        assertHex(Protocol.encodeSetAudio(true), "01", "set audio on");
+        assertHex(Protocol.encodeSetAudio(false), "00", "set audio off");
+        assertHex(Protocol.encodeControlFrame(Protocol.MSG_SET_AUDIO, Protocol.encodeSetAudio(true)),
+                "544d01150000000101", "set audio frame");
+        assertEq(Protocol.decodeAudioStatus(fromHex("02"), 1), Protocol.AUDIO_ACTIVE, "audio status active");
+        assertEq(Protocol.decodeAudioStatus(fromHex("01"), 1), Protocol.AUDIO_OFF, "audio status off");
+        assertEq(Protocol.decodeAudioStatus(fromHex("09"), 1), Protocol.AUDIO_UNAVAILABLE, "unknown audio status");
+        expectWireError(() -> Protocol.decodeAudioStatus(fromHex("01"), 0), "empty audio status");
+    }
+
     static void smallPayloads() throws Exception {
         assertHex(Protocol.encodeRequestIdr(42), "0000002a", "request idr");
         assertHex(Protocol.encodeRequestIdr(0xFFFFFFFFL), "ffffffff", "request idr max");
@@ -257,7 +281,7 @@ public final class ProtocolAndReassemblerTest {
         expectWireErrorKind(oversized, Protocol.WireFormatException.TOO_LARGE, "oversized control frame");
         expectWireErrorKind(fromHex("00"), Protocol.WireFormatException.INVALID_MAGIC, "bad first magic byte alone");
         expectWireErrorKind(fromHex("544d0209" + "00000000"), Protocol.WireFormatException.UNSUPPORTED_VERSION, "version 2");
-        expectWireErrorKind(fromHex("544d0115" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x15");
+        expectWireErrorKind(fromHex("544d0118" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x18");
         expectWireErrorKind(fromHex("544d0100" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x00");
         expectWireErrorKind(fromHex("544d0109" + "80000000"), Protocol.WireFormatException.TOO_LARGE, "negative as int");
     }

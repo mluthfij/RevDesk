@@ -43,6 +43,12 @@ public final class ControlClient {
         /** The host's touch input state changed mid-session (e.g. Accessibility was granted). */
         void onInputState(int inputState);
 
+        /** The host's audio streaming state changed. */
+        default void onAudioStatus(int audioState) {}
+
+        /** TCP fallback audio frame; {@code data} is valid only during the call. */
+        default void onTcpAudioFrame(byte[] data, int offset, int length) {}
+
         /** The host detected a focused text input after a tablet click. */
         default void onShowKeyboard() {}
 
@@ -82,10 +88,16 @@ public final class ControlClient {
      */
     public void connect(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
             int reqBitrateKbps, boolean preferTcp, boolean touchInput, Listener listener) {
+        connect(host, port, pin, udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps, preferTcp, touchInput, false, listener);
+    }
+
+    public void connect(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
+            int reqBitrateKbps, boolean preferTcp, boolean touchInput, boolean audioCap, Listener listener) {
         if (!Protocol.isValidPin(pin)) throw new IllegalArgumentException("PIN must be 6 digits");
         disconnect();
+        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT : 0) | (audioCap ? Protocol.CAP_AUDIO : 0);
         Connection connection = new Connection(host, port, pin, preferTcp ? 0 : udpPort, reqWidth, reqHeight, reqFps,
-                reqBitrateKbps, preferTcp, touchInput ? Protocol.CAP_TOUCH_INPUT : 0, listener);
+                reqBitrateKbps, preferTcp, caps, listener);
         current = connection;
         connection.start();
     }
@@ -137,6 +149,11 @@ public final class ControlClient {
     public void sendKey(int keyCode) {
         Connection connection = current;
         if (connection != null) connection.sendInput(Protocol.MSG_INPUT_KEY, Protocol.encodeInputKey(keyCode));
+    }
+
+    public void sendSetAudio(boolean enabled) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_SET_AUDIO, Protocol.encodeSetAudio(enabled));
     }
 
     public boolean isAuthenticated() {
@@ -378,6 +395,13 @@ public final class ControlClient {
                 case Protocol.MSG_INPUT_STATUS:
                     int inputState = Protocol.decodeInputStatus(payload, length);
                     if (!stopped) listener.onInputState(inputState);
+                    return true;
+                case Protocol.MSG_AUDIO_STATUS:
+                    int audioState = Protocol.decodeAudioStatus(payload, length);
+                    if (!stopped) listener.onAudioStatus(audioState);
+                    return true;
+                case Protocol.MSG_TCP_AUDIO_FRAME:
+                    if (!stopped) listener.onTcpAudioFrame(payload, 0, length);
                     return true;
                 case Protocol.MSG_SHOW_KEYBOARD:
                     if (!stopped) listener.onShowKeyboard();

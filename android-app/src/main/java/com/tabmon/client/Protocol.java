@@ -20,12 +20,15 @@ public final class Protocol {
     public static final byte TCP_MAGIC_1 = 0x4D; // 'M'
     public static final byte UDP_MAGIC_0 = 0x54; // 'T'
     public static final byte UDP_MAGIC_1 = 0x56; // 'V'
+    public static final byte UDP_AUDIO_MAGIC_0 = 0x54; // 'T'
+    public static final byte UDP_AUDIO_MAGIC_1 = 0x41; // 'A'
     public static final int VERSION = 1;
 
     public static final int TCP_HEADER_SIZE = 8;
     /** Upper bound for every control message except TCP_VIDEO_FRAME. */
     public static final int MAX_TCP_PAYLOAD = 65_536;
     public static final int UDP_HEADER_SIZE = 28;
+    public static final int UDP_AUDIO_HEADER_SIZE = 12;
     /** Whole datagram, below the Wi-Fi MTU so IP never fragments. */
     public static final int MAX_UDP_DATAGRAM = 1_200;
     public static final int MAX_UDP_PAYLOAD = MAX_UDP_DATAGRAM - UDP_HEADER_SIZE; // 1172
@@ -74,15 +77,27 @@ public final class Protocol {
     public static final int MSG_INPUT_KEY = 0x13;
     /** Host → tablet: a text input gained focus after a tablet click, open virtual keyboard bar. */
     public static final int MSG_SHOW_KEYBOARD = 0x14;
+    /** Audio streaming toggle, tablet → host (1 byte: 0 = off, 1 = on). */
+    public static final int MSG_SET_AUDIO = 0x15;
+    /** Self-contained IMA-ADPCM audio frame for TCP fallback, host → tablet. */
+    public static final int MSG_TCP_AUDIO_FRAME = 0x16;
+    /** Host → tablet: audio streaming state changed (1 byte: AudioState). */
+    public static final int MSG_AUDIO_STATUS = 0x17;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
+    public static final int CAP_AUDIO = 1 << 1;
 
     /** AUTH_OK's optional trailing byte and INPUT_STATUS. Older hosts send none: unavailable. */
     public static final int INPUT_UNAVAILABLE = 0;
     public static final int INPUT_NEEDS_PERMISSION = 1;
     public static final int INPUT_ACTIVE = 2;
     public static final int INPUT_DRY_RUN = 3;
+
+    /** AUTH_OK's optional byte 15 and AUDIO_STATUS. Older hosts send none: unavailable. */
+    public static final int AUDIO_UNAVAILABLE = 0;
+    public static final int AUDIO_OFF = 1;
+    public static final int AUDIO_ACTIVE = 2;
 
     public static final int POINTER_MOVE = 0;
     public static final int POINTER_DOWN = 1;
@@ -243,7 +258,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_SHOW_KEYBOARD) {
+                if (type < MSG_HELLO || type > MSG_AUDIO_STATUS) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -309,14 +324,17 @@ public final class Protocol {
         public final int transport;
         /** One of the INPUT_* states; INPUT_UNAVAILABLE from hosts that predate touch input. */
         public final int inputState;
+        /** One of the AUDIO_* states; AUDIO_UNAVAILABLE from hosts that predate audio streaming. */
+        public final int audioState;
 
-        public AuthOk(long sessionId, int width, int height, int fps, int transport, int inputState) {
+        public AuthOk(long sessionId, int width, int height, int fps, int transport, int inputState, int audioState) {
             this.sessionId = sessionId;
             this.width = width;
             this.height = height;
             this.fps = fps;
             this.transport = transport;
             this.inputState = inputState;
+            this.audioState = audioState;
         }
     }
 
@@ -327,7 +345,8 @@ public final class Protocol {
             throw new WireFormatException(WireFormatException.INVALID_VALUE, "transport " + transport);
         }
         int inputState = length >= 15 ? knownInputState(p[14] & 0xFF) : INPUT_UNAVAILABLE;
-        return new AuthOk(u64(p, 0), u16(p, 8), u16(p, 10), p[12] & 0xFF, transport, inputState);
+        int audioState = length >= 16 ? knownAudioState(p[15] & 0xFF) : AUDIO_UNAVAILABLE;
+        return new AuthOk(u64(p, 0), u16(p, 8), u16(p, 10), p[12] & 0xFF, transport, inputState, audioState);
     }
 
     public static int decodeInputStatus(byte[] p, int length) throws WireFormatException {
@@ -335,9 +354,33 @@ public final class Protocol {
         return knownInputState(p[0] & 0xFF);
     }
 
+    public static byte[] encodeSetAudio(boolean enabled) {
+        return new byte[] {(byte) (enabled ? 1 : 0)};
+    }
+
+    public static int decodeAudioStatus(byte[] p, int length) throws WireFormatException {
+        require(length >= 1, "AUDIO_STATUS");
+        return knownAudioState(p[0] & 0xFF);
+    }
+
     /** Unknown future states read as unavailable rather than failing the session. */
     private static int knownInputState(int state) {
         return state <= INPUT_DRY_RUN ? state : INPUT_UNAVAILABLE;
+    }
+
+    private static int knownAudioState(int state) {
+        return state <= AUDIO_ACTIVE ? state : AUDIO_UNAVAILABLE;
+    }
+
+    public static boolean isUdpAudioPacket(byte[] d, int length) {
+        return d != null && length >= UDP_AUDIO_HEADER_SIZE && length <= MAX_UDP_DATAGRAM && length <= d.length
+                && d[0] == UDP_AUDIO_MAGIC_0 && d[1] == UDP_AUDIO_MAGIC_1;
+    }
+
+    /** Returns the sessionId inside a valid UDP audio datagram, or 0 if malformed. */
+    public static long parseUdpAudioSessionId(byte[] d, int length) {
+        if (!isUdpAudioPacket(d, length) || (d[2] & 0xFF) != VERSION) return 0;
+        return u64(d, 4);
     }
 
     /** action: POINTER_*; button: BUTTON_*; x, y: 0..65535 across the video frame. */
