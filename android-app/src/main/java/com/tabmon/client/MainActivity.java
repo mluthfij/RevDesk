@@ -155,6 +155,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private EditText portInput;
     private TextView publicIpWarning;
     private TextView tunnelTransportNote;
+    private TextView usbTransportNote;
     private TextView pinLabel;
     private EditText pinInput;
     private CheckBox remoteCheck;
@@ -250,6 +251,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         portInput = (EditText) findViewById(R.id.portInput);
         publicIpWarning = (TextView) findViewById(R.id.publicIpWarning);
         tunnelTransportNote = (TextView) findViewById(R.id.tunnelTransportNote);
+        usbTransportNote = (TextView) findViewById(R.id.usbTransportNote);
         pinLabel = (TextView) findViewById(R.id.pinLabel);
         pinInput = (EditText) findViewById(R.id.pinInput);
         remoteCheck = (CheckBox) findViewById(R.id.remoteCheck);
@@ -311,6 +313,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onClick(View v) {
                 onConnectClicked();
+            }
+        });
+        findViewById(R.id.usbConnectButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hostInput.setText("127.0.0.1");
+                portInput.setText(String.valueOf(Protocol.DEFAULT_PORT));
+                remoteCheck.setChecked(false);
+                transportGroup.check(R.id.transportTcp);
+                fpsGroup.check(R.id.fps60);
+                syncEndpointMode(false);
+                pinInput.requestFocus();
+                showStatus(getString(R.string.usb_hint));
             }
         });
         findViewById(R.id.scanQrButton).setOnClickListener(new View.OnClickListener() {
@@ -467,6 +482,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             fpsGroup.check(R.id.fps30);
             bitrateGroup.check(R.id.bitrate1000);
             audioCheck.setChecked(false);
+        } else if (QrPayload.MODE_USB.equals(payload.mode)) {
+            hostInput.setText(payload.host);
+            portInput.setText(String.valueOf(payload.port));
+            remoteCheck.setChecked(false);
+            transportGroup.check(R.id.transportTcp);
+            fpsGroup.check(R.id.fps60);
         } else {
             hostInput.setText(payload.host);
             portInput.setText(String.valueOf(payload.port));
@@ -641,6 +662,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String raw = hostInput.getText().toString().trim();
         Protocol.Endpoint ep = Protocol.parseEndpoint(raw, 443);
         boolean isWs = ep != null && ep.useWebSocket;
+        boolean isLoopback = !isWs && Protocol.isLoopbackHost(raw);
 
         if (isWs) {
             remoteCheck.setChecked(true);
@@ -648,6 +670,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             transportGroup.check(R.id.transportTcp);
             transportUdp.setEnabled(false);
             tunnelTransportNote.setVisibility(View.VISIBLE);
+            usbTransportNote.setVisibility(View.GONE);
             portInput.setText(String.valueOf(ep.port));
             portInput.setEnabled(false);
             if (applyDefaultsOnTransition && !wasWsEndpoint) {
@@ -655,10 +678,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 bitrateGroup.check(R.id.bitrate1000);
                 audioCheck.setChecked(false);
             }
+        } else if (isLoopback) {
+            remoteCheck.setEnabled(true);
+            transportGroup.check(R.id.transportTcp);
+            transportUdp.setEnabled(false);
+            tunnelTransportNote.setVisibility(View.GONE);
+            usbTransportNote.setVisibility(View.VISIBLE);
+            portInput.setEnabled(true);
+            if (applyDefaultsOnTransition && wasWsEndpoint) {
+                portInput.setText(String.valueOf(Protocol.DEFAULT_PORT));
+            }
         } else {
             remoteCheck.setEnabled(true);
             transportUdp.setEnabled(true);
             tunnelTransportNote.setVisibility(View.GONE);
+            usbTransportNote.setVisibility(View.GONE);
             portInput.setEnabled(true);
             if (applyDefaultsOnTransition && wasWsEndpoint) {
                 portInput.setText(String.valueOf(Protocol.DEFAULT_PORT));

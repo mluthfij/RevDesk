@@ -8,12 +8,13 @@ import java.util.Map;
 
 /**
  * Pure Java parser for TabMon QR pairing URIs (byte-for-byte parity with mac-host QrPayload.swift).
- * Format: {@code tabmon://connect?mode=<lan|remote|wss>&host=<host-or-wss-url>&port=<port>&secret=<secret>}.
+ * Format: {@code tabmon://connect?mode=<lan|remote|wss|usb>&host=<host-or-wss-url>&port=<port>&secret=<secret>}.
  */
 public final class QrPayload {
     public static final String MODE_LAN = "lan";
     public static final String MODE_REMOTE = "remote";
     public static final String MODE_WSS = "wss";
+    public static final String MODE_USB = "usb";
 
     public final String mode;
     public final String host;
@@ -54,7 +55,7 @@ public final class QrPayload {
         String secret = params.get("secret");
         if (mode == null || rawHost == null || secret == null) return null;
         mode = mode.toLowerCase(Locale.US);
-        if (!MODE_LAN.equals(mode) && !MODE_REMOTE.equals(mode) && !MODE_WSS.equals(mode)) {
+        if (!MODE_LAN.equals(mode) && !MODE_REMOTE.equals(mode) && !MODE_WSS.equals(mode) && !MODE_USB.equals(mode)) {
             return null;
         }
 
@@ -75,6 +76,17 @@ public final class QrPayload {
             Protocol.Endpoint ep = Protocol.parseEndpoint(rawHost, port);
             if (ep == null || !ep.useWebSocket) return null;
             return new QrPayload(MODE_WSS, ep.displayHost(), ep.port, secret, true, ep);
+        }
+
+        if (MODE_USB.equals(mode)) {
+            if (!Protocol.isValidSecret(secret) || rawHost.indexOf('\r') >= 0 || rawHost.indexOf('\n') >= 0) {
+                return null;
+            }
+            String host = Protocol.normalizeHost(rawHost);
+            if (!Protocol.isLoopbackHost(host)) return null;
+            Protocol.Endpoint ep = Protocol.parseEndpoint(host, port);
+            if (ep == null || ep.useWebSocket) return null;
+            return new QrPayload(MODE_USB, ep.host, ep.port, secret, false, ep);
         }
 
         if (!Protocol.isValidSecret(secret) || rawHost.indexOf('\r') >= 0 || rawHost.indexOf('\n') >= 0) {

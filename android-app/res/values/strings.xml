@@ -20,6 +20,7 @@
     <string name="pin_hint_remote">PIN 6 digit atau passphrase ≥12 karakter</string>
     <string name="pin_hint_tunnel">Minimal 12 karakter dari TabMon Mac</string>
     <string name="tunnel_transport_note">Mode WSS :443 otomatis memakai TCP + TLS (tanpa UDP/VPN).</string>
+    <string name="usb_transport_note">Kabel USB: TCP langsung lewat adb reverse (~1 ms, tanpa Wi-Fi).</string>
     <string name="transport">Transport</string>
     <string name="udp">UDP · latensi terendah</string>
     <string name="tcp">TCP · cadangan</string>
@@ -37,6 +38,8 @@
     <string name="decoder_auto">Otomatis (hardware dulu)</string>
     <string name="connect">Hubungkan</string>
     <string name="scan_qr">Scan QR</string>
+    <string name="usb_connect">Kabel USB</string>
+    <string name="usb_hint">Mode Kabel USB terisi (127.0.0.1). Masukkan PIN dari Mac atau scan QR tab USB.</string>
     <string name="qr_scan_hint">Arahkan kamera ke kode QR di popover TabMon Mac</string>
     <string name="qr_cancel">Tutup</string>
     <string name="qr_camera_denied">Izin kamera ditolak. Aktifkan izin Kamera untuk TabMon di Pengaturan.</string>

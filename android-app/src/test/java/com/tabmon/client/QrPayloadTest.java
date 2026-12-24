@@ -9,8 +9,8 @@ public final class QrPayloadTest {
     private static final List<String> failures = new ArrayList<>();
 
     public static void main(String[] args) {
-        run("decodes LAN, VPN remote, and WSS URIs including reserved passphrase chars", QrPayloadTest::decodeAllModes);
-        run("rejects invalid schemes, missing fields, weak WSS secrets, and non-loopback ws", QrPayloadTest::rejectInvalid);
+        run("decodes LAN, VPN remote, WSS, and USB URIs including reserved passphrase chars", QrPayloadTest::decodeAllModes);
+        run("rejects invalid schemes, missing fields, weak WSS secrets, non-loopback ws/usb", QrPayloadTest::rejectInvalid);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -47,10 +47,19 @@ public final class QrPayloadTest {
         assertEq(wss.port, 443, "wss port");
         assertEq(wss.secret, "CB4eMirwhKU2Kpmx", "wss secret");
         check(wss.remoteMode && wss.endpoint.useWebSocket, "wss flags");
+
+        QrPayload usb = QrPayload.decodeURI("tabmon://connect?mode=usb&host=127.0.0.1&port=47910&secret=123456");
+        check(usb != null, "usb parsed");
+        assertEq(usb.mode, QrPayload.MODE_USB, "usb mode");
+        assertEq(usb.host, "127.0.0.1", "usb host");
+        assertEq(usb.port, 47910, "usb port");
+        assertEq(usb.secret, "123456", "usb secret");
+        check(!usb.remoteMode && !usb.endpoint.useWebSocket, "usb flags");
     }
 
     static void rejectInvalid() {
         check(QrPayload.decodeURI("https://example.com?mode=lan&host=1.2.3.4&port=47910&secret=123456") == null, "bad scheme");
+        check(QrPayload.decodeURI("tabmon://connect?mode=usb&host=192.168.1.7&port=47910&secret=123456") == null, "usb non-loopback");
         check(QrPayload.decodeURI("tabmon://connect?mode=wss&host=wss%3A%2F%2Ffoo.trycloudflare.com&port=443&secret=123456") == null, "weak wss pin");
         check(QrPayload.decodeURI("tabmon://connect?mode=wss&host=ws%3A%2F%2Fexample.com&port=80&secret=CB4eMirwhKU2Kpmx") == null, "plain ws");
         check(QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.1.7&port=47910") == null, "missing secret");

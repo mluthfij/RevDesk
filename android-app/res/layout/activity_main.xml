@@ -298,15 +298,32 @@
                         android:textColor="#FFFFFFFF"
                         android:textSize="18sp" />
 
-                    <Button
-                        android:id="@+id/scanQrButton"
-                        style="@android:style/Widget.Material.Button.Borderless"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="@string/scan_qr"
-                        android:textColor="#FF4FC3F7"
-                        android:textSize="16sp" />
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/usbConnectButton"
+                            style="@android:style/Widget.Material.Button.Borderless"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/usb_connect"
+                            android:textColor="#FF80CBC4"
+                            android:textSize="15sp" />
+
+                        <Button
+                            android:id="@+id/scanQrButton"
+                            style="@android:style/Widget.Material.Button.Borderless"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/scan_qr"
+                            android:textColor="#FF4FC3F7"
+                            android:textSize="15sp" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- Right column: stream options. -->
@@ -354,6 +371,16 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="@string/tunnel_transport_note"
+                        android:textColor="#FF80CBC4"
+                        android:textSize="13sp"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/usbTransportNote"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/usb_transport_note"
                         android:textColor="#FF80CBC4"
                         android:textSize="13sp"
                         android:visibility="gone" />
