@@ -79,6 +79,14 @@ public final class InputInjector: @unchecked Sendable {
         queue.async { self.moveRelative(moveRel) }
     }
 
+    func handle(_ text: InputTextPayload) {
+        queue.async { self.typeText(text) }
+    }
+
+    func handle(_ key: InputKeyPayload) {
+        queue.async { self.pressSpecialKey(key.key) }
+    }
+
     /// The tablet left: never leave a mouse button held or a scroll gesture open.
     func reset() {
         queue.async { self.finishOpenGestures() }
@@ -278,6 +286,55 @@ public final class InputInjector: @unchecked Sendable {
         deliver(arrowDown, log: nil)
         deliver(arrowUp, log: nil)
         deliver(ctrlUp, log: nil)
+    }
+
+    // MARK: - Keyboard (virtual keyboard bar)
+
+    private func typeText(_ payload: InputTextPayload) {
+        guard mode != .off else { return }
+        if mode == .dryRun {
+            // Privacy: never log typed text contents, only length.
+            Log.info("Sentuhan (uji, tidak dikirim ke macOS): ketik \(payload.text.utf8.count) byte\(payload.submitEnter ? " + Return" : "")")
+            return
+        }
+        let segments = InputMapping.splitTextSegments(payload.text)
+        for segment in segments {
+            switch segment {
+            case .text(let chunk):
+                let utf16 = Array(chunk.utf16)
+                guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+                else { continue }
+                utf16.withUnsafeBufferPointer { buffer in
+                    guard let base = buffer.baseAddress else { return }
+                    down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+                    up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+                }
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+            case .returnKey:
+                postKey(code: SpecialKey.returnKey.macKeyCode)
+            }
+            usleep(2_000)
+        }
+        if payload.submitEnter { postKey(code: SpecialKey.returnKey.macKeyCode) }
+    }
+
+    private func pressSpecialKey(_ key: SpecialKey) {
+        guard mode != .off else { return }
+        if mode == .dryRun {
+            Log.info("Sentuhan (uji, tidak dikirim ke macOS): tombol \(key.label)")
+            return
+        }
+        postKey(code: key.macKeyCode)
+    }
+
+    private func postKey(code: UInt16) {
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false)
+        else { return }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
     }
 
     // MARK: - Helpers

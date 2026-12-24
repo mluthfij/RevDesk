@@ -29,6 +29,8 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveScroll scroll: InputScrollPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveSwipe swipe: InputSwipePayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMoveRel moveRel: InputMoveRelPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveText text: InputTextPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
 }
 
@@ -63,7 +65,7 @@ final class ControlServer {
 
     private static let fromClient: Set<ControlMessageType> = [
         .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
-        .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel,
+        .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String]) {
@@ -287,6 +289,18 @@ final class ControlServer {
             let moveRel = try InputMoveRelPayload.decode(frame.payload)
             if client.capabilities.contains(.touchInput) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveMoveRel: moveRel)
+            }
+
+        case (.authenticated(let sessionId), .inputText):
+            let text = try InputTextPayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveText: text)
+            }
+
+        case (.authenticated(let sessionId), .inputKey):
+            let key = try InputKeyPayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveKey: key)
             }
 
         case (.authenticated, .ping):

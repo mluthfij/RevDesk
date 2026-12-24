@@ -62,6 +62,10 @@ public enum ControlMessageType: UInt8, Sendable {
     case inputSwipe = 0x10
     /// Relative cursor motion (trackpad mode), tablet → host.
     case inputMoveRel = 0x11
+    /// Staged UTF-8 text typed on the tablet's virtual keyboard bar, tablet → host.
+    case inputText = 0x12
+    /// Special key press (Return / Backspace / Tab / Escape), tablet → host.
+    case inputKey = 0x13
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -603,6 +607,89 @@ public struct InputMoveRelPayload: Equatable, Sendable {
     }
 }
 
+/// Staged UTF-8 text sent from the tablet's virtual keyboard bar.
+public struct InputTextPayload: Equatable, Sendable {
+    public static let maxBytes = 4_096
+    public static let flagSubmitEnter: UInt8 = 1
+
+    public var text: String
+    public var submitEnter: Bool
+
+    public init(text: String, submitEnter: Bool = false) {
+        self.text = text
+        self.submitEnter = submitEnter
+    }
+
+    public func encode() -> Data {
+        let utf8 = Data(text.utf8.prefix(Self.maxBytes))
+        var w = ByteWriter(capacity: 3 + utf8.count)
+        w.u8(submitEnter ? Self.flagSubmitEnter : 0)
+        w.u16(UInt16(utf8.count))
+        w.bytes(utf8)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> InputTextPayload {
+        var r = ByteReader(data)
+        let flags = try r.u8()
+        let length = Int(try r.u16())
+        guard length <= maxBytes else { throw ProtocolError.payloadTooLarge(length) }
+        let raw = try r.bytes(length)
+        guard let text = String(data: raw, encoding: .utf8) else {
+            throw ProtocolError.invalidValue("invalid utf8 text")
+        }
+        return InputTextPayload(text: text, submitEnter: (flags & flagSubmitEnter) != 0)
+    }
+}
+
+public enum SpecialKey: UInt8, Sendable {
+    case returnKey = 1
+    case backspace = 2
+    case tab = 3
+    case escape = 4
+
+    public var macKeyCode: UInt16 {
+        switch self {
+        case .returnKey: return 36
+        case .backspace: return 51
+        case .tab: return 48
+        case .escape: return 53
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .returnKey: return "Return"
+        case .backspace: return "Backspace"
+        case .tab: return "Tab"
+        case .escape: return "Escape"
+        }
+    }
+}
+
+public struct InputKeyPayload: Equatable, Sendable {
+    public static let size = 1
+    public var key: SpecialKey
+
+    public init(key: SpecialKey) { self.key = key }
+
+    public func encode() -> Data { Data([key.rawValue]) }
+
+    public static func decode(_ data: Data) throws -> InputKeyPayload {
+        var r = ByteReader(data)
+        let raw = try r.u8()
+        guard let key = SpecialKey(rawValue: raw) else {
+            throw ProtocolError.invalidValue("special key=\(raw)")
+        }
+        return InputKeyPayload(key: key)
+    }
+}
+
+public enum TextSegment: Equatable, Sendable {
+    case text(String)
+    case returnKey
+}
+
 /// Pure geometry for touch input (unit-tested; the CGEvent side lives in the host).
 public enum InputMapping {
     public static let fullScale = 65_535.0
@@ -656,6 +743,32 @@ public enum InputMapping {
         case .left: return (124, "Space kanan (Ctrl+→)")
         case .right: return (123, "Space kiri (Ctrl+←)")
         }
+    }
+
+    /// Splits arbitrary text into Return keys and Unicode chunks of at most `maxUtf16Units`
+    /// without breaking UTF-16 surrogate pairs (e.g. emoji), matching CGEvent's safe limit.
+    public static func splitTextSegments(_ input: String, maxUtf16Units: Int = 16) -> [TextSegment] {
+        let normalized = input.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+        var result = [TextSegment]()
+        for (lineIndex, line) in lines.enumerated() {
+            if lineIndex > 0 { result.append(.returnKey) }
+            if line.isEmpty { continue }
+            var current = ""
+            var units = 0
+            for ch in line {
+                let chUnits = ch.utf16.count
+                if units > 0 && units + chUnits > maxUtf16Units {
+                    result.append(.text(current))
+                    current = ""
+                    units = 0
+                }
+                current.append(ch)
+                units += chUnits
+            }
+            if !current.isEmpty { result.append(.text(current)) }
+        }
+        return result
     }
 }
 

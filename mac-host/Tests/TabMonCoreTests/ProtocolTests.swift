@@ -15,6 +15,8 @@ enum Vectors {
     static let inputStatusHex = "01"  // needs permission
     static let inputSwipeHex = "03" + "01" + "8000" + "4000"  // 3 fingers, up, (0x8000, 0x4000)
     static let inputMoveRelHex = "fed4" + "04b0"  // dx -300, dy 1200
+    static let inputTextHex = "01" + "0004" + "68616c6f"  // submitEnter=true, "halo"
+    static let inputKeyHex = "01"  // Return
     static let udpHeaderHex = "54560103" + "1122334455667788" + "0a0b0c0d" + "0001" + "0002" + "0000000000bc614e"
     static let proofPin123456Hex = "ff8c15304ce699eeaf1c5c3b775441befa89eb67e7f8b84a5f86b69b2d38f92a"
     static let nonce0to31 = Data((0..<32).map { UInt8($0) })
@@ -158,7 +160,7 @@ final class PayloadTests: XCTestCase {
     }
 
     func testInputMessagesAreKnownControlFrames() throws {
-        for type in [ControlMessageType.inputPointer, .inputScroll, .inputStatus, .inputSwipe, .inputMoveRel] {
+        for type in [ControlMessageType.inputPointer, .inputScroll, .inputStatus, .inputSwipe, .inputMoveRel, .inputText, .inputKey] {
             let frame = ControlFrame(type: type, payload: Data([1, 2]))
             XCTAssertEqual(try XCTUnwrap(ControlFrame.decode(from: frame.encode())).frame, frame)
         }
@@ -423,6 +425,24 @@ final class InputMappingTests: XCTestCase {
         let clamped = InputMapping.relativePoint(
             from: CGPoint(x: 2700, y: 500), dx: 30_000, dy: 0, in: tablet.size, displayBounds: [main, tablet])
         XCTAssertEqual(clamped.x, 2791, accuracy: 0.01)
+    }
+
+    func testTextAndKeyPayloadsAndChunking() throws {
+        let text = InputTextPayload(text: "halo", submitEnter: true)
+        XCTAssertEqual(text.encode().hex, Vectors.inputTextHex)
+        XCTAssertEqual(try InputTextPayload.decode(text.encode()), text)
+        XCTAssertEqual(ControlFrame(type: .inputText, payload: text.encode()).encode().hex, "544d011200000007" + Vectors.inputTextHex)
+        XCTAssertThrowsError(try InputTextPayload.decode(Data([0, 0x10, 0x01])))  // oversized length header
+        XCTAssertThrowsError(try InputTextPayload.decode(Data([0, 0x00, 0x02, 0xFF, 0xFF])))  // invalid utf8
+
+        let key = InputKeyPayload(key: .returnKey)
+        XCTAssertEqual(key.encode().hex, Vectors.inputKeyHex)
+        XCTAssertEqual(try InputKeyPayload.decode(key.encode()), key)
+        XCTAssertThrowsError(try InputKeyPayload.decode(Data([9])))
+
+        // Long string with emoji and CRLF newline splits without breaking surrogate pairs.
+        let segments = InputMapping.splitTextSegments("123456789012345😀\r\nok")
+        XCTAssertEqual(segments, [.text("123456789012345"), .text("😀"), .returnKey, .text("ok")])
     }
 }
 

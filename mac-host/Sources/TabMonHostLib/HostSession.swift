@@ -700,6 +700,14 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         injector.handle(moveRel)
     }
 
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveText text: InputTextPayload) {
+        injector.handle(text)
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload) {
+        injector.handle(key)
+    }
+
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {
         DispatchQueue.main.async { self.endClientSession(sessionId: sessionId) }
     }
