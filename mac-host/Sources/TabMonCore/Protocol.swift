@@ -74,6 +74,12 @@ public enum ControlMessageType: UInt8, Sendable {
     case tcpAudioFrame = 0x16
     /// Host → tablet: audio streaming state changed (1 byte: AudioState).
     case audioStatus = 0x17
+    /// Lock or unlock the Mac's own keyboard and trackpad, tablet → host (1 byte: 0 = unlock, 1 = lock).
+    /// Only sent after the host reported a lock state other than `.unavailable`.
+    case setInputLock = 0x18
+    /// Host → tablet: local input lock state changed (InputLockStatusPayload). Only to tablets that
+    /// declared CAP_INPUT_LOCK: older ones reject unknown message types.
+    case inputLockStatus = 0x19
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -85,6 +91,43 @@ public struct ClientCapabilities: OptionSet, Equatable, Sendable {
 
     public static let touchInput = ClientCapabilities(rawValue: 1 << 0)
     public static let audio = ClientCapabilities(rawValue: 1 << 1)
+    // 1 << 2 is remembered pairing (DevicePairing.swift).
+    public static let inputLock = ClientCapabilities(rawValue: 1 << 3)
+}
+
+/// Whether the Mac's own keyboard, trackpad and mouse are locked while the tablet drives it.
+public enum InputLockState: UInt8, Sendable {
+    /// No lock possible: the tablet's touches do not reach macOS, so locking would leave nobody in control.
+    case unavailable = 0
+    case unlocked = 1
+    case locked = 2
+    /// Locked, but macOS Secure Input (a password field, Terminal's Secure Keyboard Entry) lets
+    /// the Mac's keyboard through and hides Ctrl+C from the lock; trackpad and mouse stay locked.
+    case lockedKeyboardOpen = 3
+
+    public init(wire: UInt8) { self = InputLockState(rawValue: wire) ?? .unavailable }
+
+    public var isLocked: Bool { self == .locked || self == .lockedKeyboardOpen }
+}
+
+/// Why the lock state last changed, so the tablet can say who unlocked the Mac.
+public enum InputLockReason: UInt8, Sendable {
+    case none = 0
+    case tablet = 1
+    /// Ctrl+C on the Mac's own keyboard.
+    case macShortcut = 2
+    /// Five quick clicks on the Mac's trackpad or mouse (works under Secure Input too).
+    case macClicks = 3
+    /// Unlocked from the TabMon menu bar popover.
+    case menuBar = 4
+    /// macOS disabled the event tap and it could not be re-enabled, or Accessibility was revoked.
+    case tapFailed = 5
+    /// Touch input stopped reaching macOS (permission, setting, host stopping).
+    case inputUnavailable = 6
+    /// `tabmon-host --lock-test` reached its time limit.
+    case timeLimit = 7
+
+    public init(wire: UInt8) { self = InputLockReason(rawValue: wire) ?? .none }
 }
 
 /// Whether the host can capture and send system audio. Optional trailing AUTH_OK byte (byte 15),
@@ -382,6 +425,43 @@ public struct AudioStatusPayload: Equatable, Sendable {
     public static func decode(_ data: Data) throws -> AudioStatusPayload {
         var r = ByteReader(data)
         return AudioStatusPayload(state: AudioState(wire: try r.u8()))
+    }
+}
+
+public struct SetInputLockPayload: Equatable, Sendable {
+    public static let size = 1
+    public var locked: Bool
+
+    public init(locked: Bool) { self.locked = locked }
+
+    public func encode() -> Data { Data([locked ? 1 : 0]) }
+
+    public static func decode(_ data: Data) throws -> SetInputLockPayload {
+        var r = ByteReader(data)
+        let raw = try r.u8()
+        guard raw == 0 || raw == 1 else { throw ProtocolError.invalidValue("setInputLock=\(raw)") }
+        return SetInputLockPayload(locked: raw == 1)
+    }
+}
+
+/// [state:1][reason:1]. A payload without the reason byte decodes as `.none`.
+public struct InputLockStatusPayload: Equatable, Sendable {
+    public static let size = 2
+    public var state: InputLockState
+    public var reason: InputLockReason
+
+    public init(state: InputLockState, reason: InputLockReason = .none) {
+        self.state = state
+        self.reason = reason
+    }
+
+    public func encode() -> Data { Data([state.rawValue, reason.rawValue]) }
+
+    public static func decode(_ data: Data) throws -> InputLockStatusPayload {
+        var r = ByteReader(data)
+        let state = InputLockState(wire: try r.u8())
+        let reason = InputLockReason(wire: r.remaining > 0 ? try r.u8() : 0)
+        return InputLockStatusPayload(state: state, reason: reason)
     }
 }
 

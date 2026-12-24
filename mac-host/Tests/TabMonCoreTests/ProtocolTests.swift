@@ -14,6 +14,9 @@ enum Vectors {
     static let authOkPayloadAudioHex = authOkPayloadV1Hex + "02" + "01"  // input active, audio off
     static let setAudioOnHex = "01"
     static let audioStatusActiveHex = "02"
+    static let helloPayloadLockHex = helloPayloadV1Hex + "0b"  // touch input + audio + input lock
+    static let setInputLockOnHex = "01"
+    static let inputLockStatusHex = "01" + "02"  // unlocked, by Ctrl+C on the Mac
     static let inputPointerHex = "01" + "00" + "8000" + "4000"  // down, left, (0x8000, 0x4000)
     static let inputScrollHex = "01" + "fed4" + "04b0" + "1234" + "abcd"  // began, dx -300, dy 1200
     static let inputStatusHex = "01"  // needs permission
@@ -200,6 +203,36 @@ final class PayloadTests: XCTestCase {
         XCTAssertThrowsError(try InputPointerPayload.decode(Data(hex: "0100" + "0000")))  // truncated
         XCTAssertThrowsError(try InputScrollPayload.decode(Data(hex: "09" + "0000" + "0000" + "0000" + "0000")))  // phase 9
         XCTAssertThrowsError(try InputScrollPayload.decode(Data(hex: "02" + "0000")))  // truncated
+    }
+
+    func testInputLockPayloads() throws {
+        XCTAssertEqual(SetInputLockPayload(locked: true).encode().hex, Vectors.setInputLockOnHex)
+        XCTAssertFalse(try SetInputLockPayload.decode(Data(hex: "00")).locked)
+        XCTAssertThrowsError(try SetInputLockPayload.decode(Data(hex: "02")))
+        XCTAssertThrowsError(try SetInputLockPayload.decode(Data()))
+
+        let status = InputLockStatusPayload(state: .unlocked, reason: .macShortcut)
+        XCTAssertEqual(status.encode().hex, Vectors.inputLockStatusHex)
+        XCTAssertEqual(try InputLockStatusPayload.decode(status.encode()), status)
+        // No reason byte, unknown future values: read as none / unavailable, never fail the session.
+        XCTAssertEqual(try InputLockStatusPayload.decode(Data(hex: "02")), InputLockStatusPayload(state: .locked))
+        XCTAssertEqual(try InputLockStatusPayload.decode(Data(hex: "09ff")), InputLockStatusPayload(state: .unavailable))
+        XCTAssertThrowsError(try InputLockStatusPayload.decode(Data()))
+        XCTAssertTrue(InputLockState.lockedKeyboardOpen.isLocked)
+        XCTAssertFalse(InputLockState.unlocked.isLocked)
+    }
+
+    func testInputLockMessagesAndCapability() throws {
+        for type in [ControlMessageType.setInputLock, .inputLockStatus] {
+            let frame = ControlFrame(type: type, payload: Data([1, 2]))
+            XCTAssertEqual(try XCTUnwrap(ControlFrame.decode(from: frame.encode())).frame, frame)
+        }
+        XCTAssertEqual(ControlMessageType.setInputLock.rawValue, 0x18)
+        XCTAssertEqual(ControlMessageType.inputLockStatus.rawValue, 0x19)
+        let hello = try HelloPayload.decode(Data(hex: Vectors.helloPayloadLockHex))
+        XCTAssertTrue(hello.capabilities.contains(.inputLock))
+        XCTAssertTrue(hello.capabilities.contains(.touchInput))
+        XCTAssertTrue(hello.capabilities.contains(.audio))
     }
 
     func testInputMessagesAreKnownControlFrames() throws {
