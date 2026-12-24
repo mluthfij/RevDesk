@@ -430,6 +430,8 @@ public enum PointerAction: UInt8, Sendable {
     /// Press / release at the Mac's current cursor position (trackpad mode; x/y ignored).
     case downHere = 3
     case upHere = 4
+    /// Starts a trackpad tap-and-drag at the current cursor with clickState 1 (avoids double-click side effects).
+    case downDragHere = 5
 }
 
 public enum PointerButton: UInt8, Sendable {
@@ -676,6 +678,13 @@ public struct ClickCounter {
         lastPoint = point
         lastButton = button
         return count
+    }
+
+    public mutating func reset() {
+        count = 0
+        lastDownAt = -Double.infinity
+        lastPoint = .zero
+        lastButton = nil
     }
 }
 

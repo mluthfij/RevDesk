@@ -401,6 +401,8 @@ final class InputMappingTests: XCTestCase {
         XCTAssertEqual(try InputPointerPayload.decode(downHere.encode()).action, .downHere)
         let upHere = InputPointerPayload(action: .upHere, button: .right, x: 0, y: 0)
         XCTAssertEqual(try InputPointerPayload.decode(upHere.encode()).action, .upHere)
+        let downDragHere = InputPointerPayload(action: .downDragHere, button: .left, x: 0, y: 0)
+        XCTAssertEqual(try InputPointerPayload.decode(downDragHere.encode()).action, .downDragHere)
         let scrollHere = InputScrollPayload(phase: .beganAtCursor, dx: 0, dy: 0, x: 0, y: 0)
         XCTAssertEqual(try InputScrollPayload.decode(scrollHere.encode()).phase, .beganAtCursor)
     }
@@ -439,5 +441,7 @@ final class ClickCounterTests: XCTestCase {
         XCTAssertEqual(clicks.press(.left, at: CGPoint(x: 100, y: 100), now: 1.6, interval: 0.5), 1)  // too slow
         XCTAssertEqual(clicks.press(.left, at: CGPoint(x: 140, y: 100), now: 1.8, interval: 0.5), 1)  // too far
         XCTAssertEqual(clicks.press(.right, at: CGPoint(x: 140, y: 100), now: 1.9, interval: 0.5), 1)  // other button
+        clicks.reset()
+        XCTAssertEqual(clicks.press(.right, at: CGPoint(x: 140, y: 100), now: 2.0, interval: 0.5), 1)
     }
 }

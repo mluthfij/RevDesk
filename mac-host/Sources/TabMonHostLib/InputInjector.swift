@@ -34,6 +34,8 @@ public final class InputInjector: @unchecked Sendable {
     private var pressed: PointerButton?
     private var pressedClicks = 1
     private var lastPoint = CGPoint.zero
+    private var hasLastPoint = false
+    private var lastMoveRelAt: Double = -Double.infinity
     private var clicks = ClickCounter()
     private var scrollRemainder = (dx: 0.0, dy: 0.0)
     private var scrollTotal = (dx: 0.0, dy: 0.0)
@@ -86,26 +88,45 @@ public final class InputInjector: @unchecked Sendable {
 
     private func pointer(_ p: InputPointerPayload) {
         guard mode != .off, let bounds = targetBounds() else { return }
-        let atCursor = p.action == .downHere || p.action == .upHere
-        let point = atCursor ? currentCursor(fallbackBounds: bounds) : InputMapping.point(x: p.x, y: p.y, in: bounds)
+        let atCursor = p.action == .downHere || p.action == .upHere || p.action == .downDragHere
+        let point: CGPoint
+        if p.action == .upHere, pressed != nil, hasLastPoint {
+            // Drop at the exact point our drag ended so WindowServer lag never snaps items back.
+            point = lastPoint
+        } else if atCursor {
+            point = currentCursor(fallbackBounds: bounds, preferLast: p.action == .downDragHere)
+        } else {
+            point = InputMapping.point(x: p.x, y: p.y, in: bounds)
+        }
+        let previous = hasLastPoint ? lastPoint : point
         lastPoint = point
+        hasLastPoint = true
         switch p.action {
         case .move:
+            let dx = point.x - previous.x
+            let dy = point.y - previous.y
             if let held = pressed {
                 movesWhilePressed += 1
-                mouse(held == .left ? .leftMouseDragged : .rightMouseDragged, at: point, button: held, clicks: pressedClicks)
+                mouse(held == .left ? .leftMouseDragged : .rightMouseDragged, at: point, dx: dx, dy: dy,
+                      button: held, clicks: pressedClicks)
             } else {
-                mouse(.mouseMoved, at: point, button: .left)
+                mouse(.mouseMoved, at: point, dx: dx, dy: dy, button: .left)
             }
-        case .down, .downHere:
+        case .down, .downHere, .downDragHere:
             finishOpenGestures()
             if !atCursor { mouse(.mouseMoved, at: point, button: .left) }  // arrive first for absolute touch
-            pressedClicks = clicks.press(
-                p.button, at: point, now: ProcessInfo.processInfo.systemUptime, interval: NSEvent.doubleClickInterval)
+            if p.action == .downDragHere {
+                // Keep clickState at 1 so Finder/title bars start a clean drag instead of opening/zooming.
+                clicks.reset()
+                pressedClicks = 1
+            } else {
+                pressedClicks = clicks.press(
+                    p.button, at: point, now: ProcessInfo.processInfo.systemUptime, interval: NSEvent.doubleClickInterval)
+            }
             pressed = p.button
             movesWhilePressed = 0
             mouse(p.button == .left ? .leftMouseDown : .rightMouseDown, at: point, button: p.button, clicks: pressedClicks,
-                  log: "tekan \(name(p.button))\(pressedClicks > 1 ? " (klik ke-\(pressedClicks))" : "") di \(describe(point))")
+                  log: "tekan \(name(p.button))\(p.action == .downDragHere ? " (drag)" : pressedClicks > 1 ? " (klik ke-\(pressedClicks))" : "") di \(describe(point))")
         case .up, .upHere:
             guard let held = pressed else { return }
             pressed = nil
@@ -116,23 +137,39 @@ public final class InputInjector: @unchecked Sendable {
 
     private func moveRelative(_ m: InputMoveRelPayload) {
         guard mode != .off, let bounds = targetBounds() else { return }
-        let current = currentCursor(fallbackBounds: bounds)
+        let now = ProcessInfo.processInfo.systemUptime
+        // Advance monotonically from lastPoint during drags and rapid bursts; only re-read
+        // WindowServer after an idle pause so queued async posts never overwrite each other.
+        let preferLast = pressed != nil || (now - lastMoveRelAt < 0.15)
+        let current = currentCursor(fallbackBounds: bounds, preferLast: preferLast)
         let allowed = mode == .dryRun ? [bounds] : Self.onlineDisplayBounds(fallback: bounds)
         let next = InputMapping.relativePoint(from: current, dx: m.dx, dy: m.dy, in: bounds.size, displayBounds: allowed)
+        let dx = next.x - current.x
+        let dy = next.y - current.y
         lastPoint = next
+        hasLastPoint = true
+        lastMoveRelAt = now
         if let held = pressed {
             movesWhilePressed += 1
-            mouse(held == .left ? .leftMouseDragged : .rightMouseDragged, at: next, button: held, clicks: pressedClicks)
+            mouse(held == .left ? .leftMouseDragged : .rightMouseDragged, at: next, dx: dx, dy: dy,
+                  button: held, clicks: pressedClicks)
         } else {
-            mouse(.mouseMoved, at: next, button: .left)
+            mouse(.mouseMoved, at: next, dx: dx, dy: dy, button: .left)
         }
     }
 
-    private func mouse(_ type: CGEventType, at point: CGPoint, button: PointerButton, clicks: Int = 0, log: String? = nil) {
+    private func mouse(
+        _ type: CGEventType, at point: CGPoint, dx: Double = 0, dy: Double = 0,
+        button: PointerButton, clicks: Int = 0, log: String? = nil
+    ) {
         guard let event = CGEvent(
             mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
             mouseButton: button == .left ? .left : .right)
         else { return }
+        if dx != 0 || dy != 0 {
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx.rounded()))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy.rounded()))
+        }
         if clicks > 0 { event.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
         deliver(event, log: log)
     }
@@ -153,7 +190,8 @@ public final class InputInjector: @unchecked Sendable {
             inGesture = true
         case .beganAtCursor:
             finishOpenGestures()
-            lastPoint = currentCursor(fallbackBounds: bounds)
+            lastPoint = currentCursor(fallbackBounds: bounds, preferLast: false)
+            hasLastPoint = true
             scrollRemainder = (0, 0)
             scrollTotal = (0, 0)
             inGesture = true
@@ -278,9 +316,10 @@ public final class InputInjector: @unchecked Sendable {
         return bounds.isEmpty ? nil : bounds
     }
 
-    private func currentCursor(fallbackBounds: CGRect) -> CGPoint {
+    private func currentCursor(fallbackBounds: CGRect, preferLast: Bool) -> CGPoint {
+        if preferLast && hasLastPoint { return lastPoint }
         if mode == .post, let location = CGEvent(source: nil)?.location { return location }
-        if lastPoint == .zero && !fallbackBounds.isEmpty {
+        if !hasLastPoint && !fallbackBounds.isEmpty {
             return CGPoint(x: fallbackBounds.midX, y: fallbackBounds.midY)
         }
         return lastPoint
