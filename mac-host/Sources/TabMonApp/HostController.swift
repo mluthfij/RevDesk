@@ -1,0 +1,258 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import TabMonCore
+import TabMonHostLib
+
+/// Owns the embedded `HostSession`, user preferences (never the PIN), permission checks,
+/// and a bounded in-memory log buffer for the menu bar UI. Runs strictly on the main thread.
+final class HostController {
+    struct Snapshot: Equatable {
+        var host: HostStatus
+        var pin: String
+        var port: UInt16
+        var addresses: [NetworkInfo.Interface]
+        var hasScreenRecording: Bool
+        var hasAccessibility: Bool
+        var awdlActive: Bool
+        var inputEnabled: Bool
+        var hiDPI: Bool
+        var autoStart: Bool
+        var lastError: String?
+    }
+
+    private enum DefaultsKey {
+        static let port = "tabmon.port"
+        static let inputEnabled = "tabmon.inputEnabled"
+        static let hiDPI = "tabmon.hiDPI"
+        static let autoStart = "tabmon.autoStart"
+    }
+
+    private static let maxLogLines = 250
+
+    var onChange: ((Snapshot) -> Void)?
+    var onLogLine: ((String) -> Void)?
+
+    private let defaults = UserDefaults.standard
+    private var session: HostSession?
+    private var hostStatus = HostStatus()
+    private var currentPin: String = PairingCrypto.generatePin6()
+    /// Optional in-memory override set via "PIN kustom…"; never persisted to disk.
+    private var customPin: String?
+    private var lastError: String?
+    private(set) var logLines: [String] = []
+    private var pollTimer: Timer?
+
+    var port: UInt16 {
+        let saved = defaults.integer(forKey: DefaultsKey.port)
+        return (1_024...65_535).contains(saved) ? UInt16(saved) : ProtocolConstants.defaultPort
+    }
+
+    var inputEnabled: Bool {
+        get { defaults.object(forKey: DefaultsKey.inputEnabled) as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.inputEnabled)
+            emit()
+        }
+    }
+
+    var hiDPI: Bool {
+        get { defaults.bool(forKey: DefaultsKey.hiDPI) }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.hiDPI)
+            emit()
+        }
+    }
+
+    var autoStart: Bool {
+        get { defaults.bool(forKey: DefaultsKey.autoStart) }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.autoStart)
+            emit()
+        }
+    }
+
+    var isRunning: Bool { session != nil }
+
+    init() {
+        Log.handler = { [weak self] line in
+            DispatchQueue.main.async { self?.appendLog(line) }
+        }
+        if autoStart && CGPreflightScreenCaptureAccess() {
+            start()
+        }
+    }
+
+    func snapshot() -> Snapshot {
+        Snapshot(
+            host: hostStatus,
+            pin: currentPin,
+            port: port,
+            addresses: NetworkInfo.lanAddresses(),
+            hasScreenRecording: CGPreflightScreenCaptureAccess(),
+            hasAccessibility: InputInjector.isPermitted,
+            awdlActive: NetworkInfo.isAwdlActive,
+            inputEnabled: inputEnabled,
+            hiDPI: hiDPI,
+            autoStart: autoStart,
+            lastError: lastError
+        )
+    }
+
+    func setPolling(_ active: Bool) {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        guard active else { return }
+        // Refresh permission checkmarks and AWDL status while the popover is visible.
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.emit()
+        }
+    }
+
+    func toggle() {
+        if isRunning { stop() } else { start() }
+    }
+
+    func start() {
+        guard session == nil else { return }
+        lastError = nil
+        guard CGPreflightScreenCaptureAccess() else {
+            _ = CGRequestScreenCaptureAccess()
+            lastError = "Izin Screen Recording belum aktif untuk TabMon. Aktifkan di System Settings lalu coba lagi."
+            openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            emit()
+            return
+        }
+
+        let pin = customPin ?? PairingCrypto.generatePin6()
+        currentPin = pin
+        let serviceName = "TabMon @ \(Host.current().localizedName ?? "Mac")"
+        let config = HostConfiguration(
+            port: port,
+            width: ProtocolConstants.defaultWidth,
+            height: ProtocolConstants.defaultHeight,
+            defaultFps: ProtocolConstants.defaultFps,
+            defaultBitrateKbps: ProtocolConstants.defaultBitrateKbps,
+            graceSeconds: -1,
+            pin: pin,
+            hiDPI: hiDPI,
+            serviceName: serviceName,
+            testPattern: false,
+            inputEnabled: inputEnabled
+        )
+
+        let newSession = HostSession(config: config)
+        newSession.onStatus = { [weak self] status in
+            self?.hostStatus = status
+            self?.emit()
+        }
+        newSession.onFatalError = { [weak self] message in
+            guard let self else { return }
+            self.lastError = message
+            self.stop()
+        }
+
+        do {
+            try newSession.start()
+            session = newSession
+            Log.info("TabMon menu bar host aktif di port \(port) (sentuh: \(inputEnabled ? "aktif" : "mati")).")
+            emit()
+        } catch {
+            lastError = "Gagal memulai host: \(error.localizedDescription)"
+            Log.error(lastError ?? "")
+            emit()
+        }
+    }
+
+    func stop(completion: (() -> Void)? = nil) {
+        guard let active = session else {
+            hostStatus = HostStatus()
+            emit()
+            completion?()
+            return
+        }
+        session = nil
+        hostStatus = HostStatus()
+        emit()
+        active.shutdown { [weak self] in
+            Log.info("Host berhenti dan layar virtual dilepas.")
+            self?.emit()
+            completion?()
+        }
+    }
+
+    func regeneratePin() {
+        customPin = nil
+        let next = PairingCrypto.generatePin6()
+        currentPin = next
+        if isRunning {
+            stop { [weak self] in
+                guard let self else { return }
+                self.customPin = next
+                self.start()
+                self.customPin = nil
+            }
+        } else {
+            emit()
+        }
+    }
+
+    func setCustomPin(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard PairingCrypto.isValidPin(trimmed) else { return false }
+        customPin = trimmed
+        currentPin = trimmed
+        if isRunning {
+            stop { [weak self] in self?.start() }
+        } else {
+            emit()
+        }
+        return true
+    }
+
+    func clearCustomPin() {
+        customPin = nil
+        regeneratePin()
+    }
+
+    func requestScreenRecording() {
+        _ = CGRequestScreenCaptureAccess()
+        openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        emit()
+    }
+
+    func requestAccessibility() {
+        InputInjector.requestPermission()
+        openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        emit()
+    }
+
+    func openLocalNetworkSettings() {
+        openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+    }
+
+    func openDisplaysSettings() {
+        openSettings("x-apple.systempreferences:com.apple.Displays-Settings.extension")
+    }
+
+    func clearLogs() {
+        logLines.removeAll()
+    }
+
+    private func openSettings(_ urlString: String) {
+        guard let url = URL(string: urlString) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func appendLog(_ line: String) {
+        logLines.append(line)
+        if logLines.count > Self.maxLogLines {
+            logLines.removeFirst(logLines.count - Self.maxLogLines)
+        }
+        onLogLine?(line)
+    }
+
+    private func emit() {
+        onChange?(snapshot())
+    }
+}

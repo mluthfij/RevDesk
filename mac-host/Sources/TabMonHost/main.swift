@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import TabMonCore
+import TabMonHostLib
 
 struct CLIOptions {
     var port = ProtocolConstants.defaultPort
@@ -14,6 +15,7 @@ struct CLIOptions {
     var verbose = false
     var name: String?
     var testPattern = false
+    var inputEnabled = true
     var probeDisplay = false
     var probeSeconds = 60.0
     var selftestOutput: String?
@@ -31,6 +33,7 @@ struct CLIOptions {
           --grace-seconds N    lepas layar virtual N detik setelah tablet putus (default: tetap ada selama host jalan)
           --pin NNNNNN         PIN tetap 6 digit (default: acak setiap start)
           --name TEKS          nama Bonjour (default: "TabMon @ <nama Mac>")
+          --no-input           tablet hanya menampilkan layar; sentuhan tidak mengontrol Mac
           --verbose            log debug
           --test-pattern       kirim pola bergerak sintetis (tanpa layar virtual, tanpa rekam layar):
                                uji Wi-Fi, decoder dan latensi tablet
@@ -71,6 +74,7 @@ struct CLIOptions {
             case "--hidpi": options.hiDPI = true
             case "--verbose": options.verbose = true
             case "--test-pattern": options.testPattern = true
+            case "--no-input": options.inputEnabled = false
             case "--probe-display": options.probeDisplay = true
             case "--probe-seconds": options.probeSeconds = Double(try integer(argument, 1...600))
             case "--selftest-encode": options.selftestOutput = try value(argument)
@@ -153,7 +157,18 @@ let serviceName = options.name ?? "TabMon @ \(Host.current().localizedName ?? "M
 let session = HostSession(config: HostConfiguration(
     port: options.port, width: options.width, height: options.height, defaultFps: options.fps,
     defaultBitrateKbps: options.bitrateKbps, graceSeconds: options.graceSeconds, pin: pin,
-    hiDPI: options.hiDPI, serviceName: serviceName, testPattern: options.testPattern))
+    hiDPI: options.hiDPI, serviceName: serviceName, testPattern: options.testPattern, inputEnabled: options.inputEnabled))
+
+let touchLine: String
+if !options.inputEnabled {
+    touchLine = "mati (--no-input): tablet hanya menampilkan layar"
+} else if options.testPattern {
+    touchLine = "mode uji: gerakan tablet hanya dicatat di log"
+} else if InputInjector.isPermitted {
+    touchLine = "siap: ketuk = klik, tahan = klik kanan, dua jari = scroll"
+} else {
+    touchLine = "perlu izin Accessibility untuk aplikasi terminal ini (diminta saat tablet tersambung)"
+}
 
 let addresses = NetworkInfo.lanAddresses()
 print("""
@@ -163,8 +178,9 @@ print("""
     │  Port       : \(options.port)   Bonjour: "\(serviceName)"
     │  PIN        : \(pin)
     │  Layar      : \(options.testPattern ? "TEST PATTERN " : "")\(options.width)x\(options.height)\(options.hiDPI ? " HiDPI" : "") @ 60 Hz, default \(options.fps) fps / \(options.bitrateKbps) kbps
-    │  Keamanan   : video UDP tidak dienkripsi — pakai hanya di Wi-Fi pribadi yang tepercaya.
-    │  Izin macOS : Screen Recording + Local Network (Jaringan Lokal) untuk aplikasi terminal ini.
+    │  Sentuhan   : \(touchLine)
+    │  Keamanan   : video\(options.inputEnabled ? " dan sentuhan" : "") tidak dienkripsi — pakai hanya di Wi-Fi pribadi yang tepercaya.
+    │  Izin macOS : Screen Recording + Local Network\(options.inputEnabled ? " + Accessibility" : "") untuk aplikasi terminal ini.
     └─ Ctrl+C untuk berhenti.
 
     """)

@@ -1,0 +1,126 @@
+import AppKit
+import Foundation
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private let controller = HostController()
+    private let popover = NSPopover()
+    private var statusItem: NSStatusItem!
+    private var popoverVC: PopoverViewController!
+    private var logWindow: LogWindowController?
+    private var terminating = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(togglePopover)
+            button.toolTip = "TabMon — Second Monitor SM-T285"
+            button.setAccessibilityLabel("TabMon")
+        }
+
+        popoverVC = PopoverViewController(
+            controller: controller,
+            onShowLogs: { [weak self] in self?.showLogs() },
+            onQuit: { NSApp.terminate(nil) }
+        )
+        popover.contentViewController = popoverVC
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+
+        controller.onChange = { [weak self] snapshot in
+            self?.updateStatusIcon(snapshot)
+            if self?.popover.isShown == true {
+                self?.popoverVC.apply(snapshot)
+            }
+        }
+        controller.onLogLine = { [weak self] line in
+            self?.logWindow?.appendLine(line)
+        }
+        updateStatusIcon(controller.snapshot())
+        // Open once at launch so the user immediately sees where TabMon lives in the menu bar.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, let button = self.statusItem.button, !self.popover.isShown else { return }
+            self.popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminating, controller.isRunning else { return .terminateNow }
+        terminating = true
+        controller.stop {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        // Never hang shutdown if ScreenCaptureKit or Display teardown stalls.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        popoverVC.apply(controller.snapshot())
+        controller.setPolling(true)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        controller.setPolling(false)
+    }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    private func showLogs() {
+        if logWindow == nil {
+            logWindow = LogWindowController(initialLines: controller.logLines) { [weak self] in
+                self?.controller.clearLogs()
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        logWindow?.showWindow(nil)
+        logWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func updateStatusIcon(_ snapshot: HostController.Snapshot) {
+        guard let button = statusItem.button else { return }
+        let symbolName: String
+        let tooltip: String
+        if !snapshot.host.running {
+            symbolName = "display.2"
+            tooltip = "TabMon — Berhenti"
+        } else if snapshot.host.clientIP != nil {
+            symbolName = "display.2"
+            let mode = snapshot.host.transport == .tcp ? "TCP" : "UDP"
+            tooltip = "TabMon — Tersambung (\(mode))"
+        } else {
+            symbolName = "display.2"
+            tooltip = "TabMon — Menunggu tablet (PIN \(snapshot.pin))"
+        }
+        let cfg = NSImage.SymbolConfiguration(pointSize: 15, weight: snapshot.host.clientIP != nil ? .semibold : .regular)
+        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "TabMon")?.withSymbolConfiguration(cfg)
+        if snapshot.host.clientIP != nil {
+            image?.isTemplate = false
+            button.image = image?.withSymbolConfiguration(cfg.applying(.init(paletteColors: [.systemGreen, .labelColor])))
+                ?? image
+        } else {
+            image?.isTemplate = true
+            button.image = image
+            button.appearsDisabled = !snapshot.host.running
+        }
+        button.toolTip = tooltip
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()

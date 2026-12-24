@@ -59,6 +59,65 @@ public final class Protocol {
     public static final int MSG_PONG = 0x0A;
     public static final int MSG_TCP_VIDEO_FRAME = 0x0B;
     public static final int MSG_DISCONNECT = 0x0C;
+    /** Touch input, tablet → host; only after AUTH_OK reported touch as usable. */
+    public static final int MSG_INPUT_POINTER = 0x0D;
+    public static final int MSG_INPUT_SCROLL = 0x0E;
+    /** Host → tablet: the touch input state changed. */
+    public static final int MSG_INPUT_STATUS = 0x0F;
+    /** Three-finger swipe gesture, tablet → host (Mission Control / App Exposé / Spaces). */
+    public static final int MSG_INPUT_SWIPE = 0x10;
+    /** Relative cursor motion (trackpad mode), tablet → host. */
+    public static final int MSG_INPUT_MOVE_REL = 0x11;
+    /** Staged UTF-8 text typed on the tablet's virtual keyboard bar, tablet → host. */
+    public static final int MSG_INPUT_TEXT = 0x12;
+    /** Special key press (Return / Backspace / Tab / Escape), tablet → host. */
+    public static final int MSG_INPUT_KEY = 0x13;
+    /** Host → tablet: a text input gained focus after a tablet click, open virtual keyboard bar. */
+    public static final int MSG_SHOW_KEYBOARD = 0x14;
+
+    /** HELLO's optional trailing byte. Older hosts ignore it. */
+    public static final int CAP_TOUCH_INPUT = 1;
+
+    /** AUTH_OK's optional trailing byte and INPUT_STATUS. Older hosts send none: unavailable. */
+    public static final int INPUT_UNAVAILABLE = 0;
+    public static final int INPUT_NEEDS_PERMISSION = 1;
+    public static final int INPUT_ACTIVE = 2;
+    public static final int INPUT_DRY_RUN = 3;
+
+    public static final int POINTER_MOVE = 0;
+    public static final int POINTER_DOWN = 1;
+    public static final int POINTER_UP = 2;
+    /** Press / release at the Mac's current cursor position (trackpad mode). */
+    public static final int POINTER_DOWN_HERE = 3;
+    public static final int POINTER_UP_HERE = 4;
+    /** Starts a trackpad tap-and-drag at the current cursor with clickState 1 (no double-click side effects). */
+    public static final int POINTER_DOWN_DRAG_HERE = 5;
+    public static final int BUTTON_LEFT = 0;
+    public static final int BUTTON_RIGHT = 1;
+
+    public static final int SCROLL_BEGAN = 1;
+    public static final int SCROLL_CHANGED = 2;
+    public static final int SCROLL_ENDED = 3;
+    public static final int SCROLL_MOMENTUM_BEGAN = 4;
+    public static final int SCROLL_MOMENTUM = 5;
+    public static final int SCROLL_MOMENTUM_ENDED = 6;
+    /** Same as SCROLL_BEGAN, but scrolls at the Mac's current cursor position (trackpad mode). */
+    public static final int SCROLL_BEGAN_AT_CURSOR = 7;
+
+    public static final int SWIPE_UP = 1;
+    public static final int SWIPE_DOWN = 2;
+    public static final int SWIPE_LEFT = 3;
+    public static final int SWIPE_RIGHT = 4;
+
+    /** Positions and distances on the wire are fractions of the video frame, 0..65535. */
+    public static final int INPUT_FULL_SCALE = 65_535;
+
+    public static final int MAX_INPUT_TEXT_BYTES = 4_096;
+    public static final int TEXT_FLAG_SUBMIT_ENTER = 1;
+    public static final int KEY_RETURN = 1;
+    public static final int KEY_BACKSPACE = 2;
+    public static final int KEY_TAB = 3;
+    public static final int KEY_ESCAPE = 4;
 
     public static final int TRANSPORT_UDP = 0;
     public static final int TRANSPORT_TCP = 1;
@@ -184,7 +243,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_DISCONNECT) {
+                if (type < MSG_HELLO || type > MSG_SHOW_KEYBOARD) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -227,14 +286,17 @@ public final class Protocol {
 
     // ---- Control payloads ----
 
-    public static byte[] encodeHello(int udpPort, int width, int height, int fps, int bitrateKbps, int transport) {
-        byte[] p = new byte[10];
+    /** capabilities: {@link #CAP_TOUCH_INPUT} or 0, sent as an 11th byte older hosts ignore. */
+    public static byte[] encodeHello(int udpPort, int width, int height, int fps, int bitrateKbps, int transport,
+            int capabilities) {
+        byte[] p = new byte[11];
         putU16(p, 0, udpPort);
         putU16(p, 2, width);
         putU16(p, 4, height);
         p[6] = (byte) fps;
         putU16(p, 7, bitrateKbps);
         p[9] = (byte) transport;
+        p[10] = (byte) capabilities;
         return p;
     }
 
@@ -245,13 +307,16 @@ public final class Protocol {
         public final int height;
         public final int fps;
         public final int transport;
+        /** One of the INPUT_* states; INPUT_UNAVAILABLE from hosts that predate touch input. */
+        public final int inputState;
 
-        public AuthOk(long sessionId, int width, int height, int fps, int transport) {
+        public AuthOk(long sessionId, int width, int height, int fps, int transport, int inputState) {
             this.sessionId = sessionId;
             this.width = width;
             this.height = height;
             this.fps = fps;
             this.transport = transport;
+            this.inputState = inputState;
         }
     }
 
@@ -261,7 +326,88 @@ public final class Protocol {
         if (transport != TRANSPORT_UDP && transport != TRANSPORT_TCP) {
             throw new WireFormatException(WireFormatException.INVALID_VALUE, "transport " + transport);
         }
-        return new AuthOk(u64(p, 0), u16(p, 8), u16(p, 10), p[12] & 0xFF, transport);
+        int inputState = length >= 15 ? knownInputState(p[14] & 0xFF) : INPUT_UNAVAILABLE;
+        return new AuthOk(u64(p, 0), u16(p, 8), u16(p, 10), p[12] & 0xFF, transport, inputState);
+    }
+
+    public static int decodeInputStatus(byte[] p, int length) throws WireFormatException {
+        require(length >= 1, "INPUT_STATUS");
+        return knownInputState(p[0] & 0xFF);
+    }
+
+    /** Unknown future states read as unavailable rather than failing the session. */
+    private static int knownInputState(int state) {
+        return state <= INPUT_DRY_RUN ? state : INPUT_UNAVAILABLE;
+    }
+
+    /** action: POINTER_*; button: BUTTON_*; x, y: 0..65535 across the video frame. */
+    public static byte[] encodeInputPointer(int action, int button, int x, int y) {
+        byte[] p = new byte[6];
+        p[0] = (byte) action;
+        p[1] = (byte) button;
+        putU16(p, 2, x);
+        putU16(p, 4, y);
+        return p;
+    }
+
+    /**
+     * phase: SCROLL_*; dx, dy: finger movement in 1/65535 of the video width / height (positive =
+     * right / down, int16); x, y: where the fingers are.
+     */
+    public static byte[] encodeInputScroll(int phase, int dx, int dy, int x, int y) {
+        byte[] p = new byte[9];
+        p[0] = (byte) phase;
+        putU16(p, 1, dx & 0xFFFF);
+        putU16(p, 3, dy & 0xFFFF);
+        putU16(p, 5, x);
+        putU16(p, 7, y);
+        return p;
+    }
+
+    /** fingers: 3; direction: SWIPE_*; x, y: gesture location in 0..65535 across the video frame. */
+    public static byte[] encodeInputSwipe(int fingers, int direction, int x, int y) {
+        byte[] p = new byte[6];
+        p[0] = (byte) fingers;
+        p[1] = (byte) direction;
+        putU16(p, 2, x);
+        putU16(p, 4, y);
+        return p;
+    }
+
+    /** dx, dy: relative finger movement in 1/65535 of the video width / height (signed int16). */
+    public static byte[] encodeInputMoveRel(int dx, int dy) {
+        byte[] p = new byte[4];
+        putU16(p, 0, dx & 0xFFFF);
+        putU16(p, 2, dy & 0xFFFF);
+        return p;
+    }
+
+    /** Encodes UTF-8 text capped safely at {@link #MAX_INPUT_TEXT_BYTES} without splitting multi-byte chars. */
+    public static byte[] encodeInputText(String text, boolean submitEnter) {
+        byte[] utf8 = (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
+        int len = Math.min(utf8.length, MAX_INPUT_TEXT_BYTES);
+        // Back up off any UTF-8 continuation byte (10xxxxxx) if truncated mid-character.
+        if (len < utf8.length) {
+            while (len > 0 && (utf8[len] & 0xC0) == 0x80) len--;
+        }
+        byte[] p = new byte[3 + len];
+        p[0] = (byte) (submitEnter ? TEXT_FLAG_SUBMIT_ENTER : 0);
+        putU16(p, 1, len);
+        System.arraycopy(utf8, 0, p, 3, len);
+        return p;
+    }
+
+    public static byte[] encodeInputKey(int keyCode) {
+        return new byte[] {(byte) keyCode};
+    }
+
+    /** A view coordinate as a wire position: 0..65535 across {@code size}, clamped. */
+    public static int toInputPosition(float position, float size) {
+        if (size <= 0) return 0;
+        float fraction = position / size;
+        if (fraction <= 0) return 0;
+        if (fraction >= 1) return INPUT_FULL_SCALE;
+        return Math.round(fraction * INPUT_FULL_SCALE);
     }
 
     public static int decodeAuthFail(byte[] p, int length) throws WireFormatException {

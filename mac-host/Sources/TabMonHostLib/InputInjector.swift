@@ -1,0 +1,446 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+import TabMonCore
+
+/// Posts the tablet's touch commands as macOS mouse and scroll events on the virtual display.
+///
+/// macOS only lets an app post events when it holds the "post events" right, which System
+/// Settings lists under Privacy & Security → Accessibility for the app that launched tabmon-host
+/// (Terminal, iTerm, …). Commands run in arrival order on a private serial queue; every entry
+/// point is thread-safe.
+public final class InputInjector: @unchecked Sendable {
+    enum Mode {
+        /// Drop everything (no tablet, no permission, or --no-input).
+        case off
+        /// Post to macOS.
+        case post
+        /// --test-pattern: there is no display to touch, so gestures are only logged.
+        case dryRun
+    }
+
+    public static var isPermitted: Bool { CGPreflightPostEventAccess() }
+
+    /// Called on `queue` when a tablet left-click focuses an editable text field on macOS.
+    var onTextInputFocused: (() -> Void)?
+
+    /// Shows macOS' own prompt pointing at Privacy & Security → Accessibility (once per app).
+    public static func requestPermission() { _ = CGRequestPostEventAccess() }
+
+    private let queue = DispatchQueue(label: "tabmon.input", qos: .userInteractive)
+    private let source: CGEventSource?
+    private let videoSize: CGSize
+
+    // Queue state.
+    private var mode = Mode.off
+    private var displayID: CGDirectDisplayID?
+    private var pressed: PointerButton?
+    private var pressedClicks = 1
+    private var lastPoint = CGPoint.zero
+    private var hasLastPoint = false
+    private var lastMoveRelAt: Double = -Double.infinity
+    private var clicks = ClickCounter()
+    private var scrollRemainder = (dx: 0.0, dy: 0.0)
+    private var scrollTotal = (dx: 0.0, dy: 0.0)
+    private var inGesture = false
+    private var inMomentum = false
+    private var movesWhilePressed = 0
+
+    init(videoSize: CGSize) {
+        self.videoSize = videoSize
+        source = CGEventSource(stateID: .hidSystemState)
+        // By default macOS ignores the Mac's own mouse and trackpad for 0.25 s after every posted
+        // event; with a finger dragging that would lock the trackpad out entirely.
+        source?.localEventsSuppressionInterval = 0
+    }
+
+    func setMode(_ newMode: Mode) {
+        queue.async {
+            guard newMode != self.mode else { return }
+            self.finishOpenGestures()
+            self.mode = newMode
+        }
+    }
+
+    func setDisplay(_ id: CGDirectDisplayID?) {
+        queue.async { self.displayID = id }
+    }
+
+    func handle(_ pointer: InputPointerPayload) {
+        queue.async { self.pointer(pointer) }
+    }
+
+    func handle(_ scroll: InputScrollPayload) {
+        queue.async { self.scroll(scroll) }
+    }
+
+    func handle(_ swipe: InputSwipePayload) {
+        queue.async { self.swipe(swipe) }
+    }
+
+    func handle(_ moveRel: InputMoveRelPayload) {
+        queue.async { self.moveRelative(moveRel) }
+    }
+
+    func handle(_ text: InputTextPayload) {
+        queue.async { self.typeText(text) }
+    }
+
+    func handle(_ key: InputKeyPayload) {
+        queue.async { self.pressSpecialKey(key.key) }
+    }
+
+    /// The tablet left: never leave a mouse button held or a scroll gesture open.
+    func reset() {
+        queue.async { self.finishOpenGestures() }
+    }
+
+    // MARK: - Pointer
+
+    private func pointer(_ p: InputPointerPayload) {
+        guard mode != .off, let bounds = targetBounds() else { return }
+        let atCursor = p.action == .downHere || p.action == .upHere || p.action == .downDragHere
+        let point: CGPoint
+        if p.action == .upHere, pressed != nil, hasLastPoint {
+            // Drop at the exact point our drag ended so WindowServer lag never snaps items back.
+            point = lastPoint
+        } else if atCursor {
+            point = currentCursor(fallbackBounds: bounds, preferLast: p.action == .downDragHere)
+        } else {
+            point = InputMapping.point(x: p.x, y: p.y, in: bounds)
+        }
+        let previous = hasLastPoint ? lastPoint : point
+        lastPoint = point
+        hasLastPoint = true
+        switch p.action {
+        case .move:
+            let dx = point.x - previous.x
+            let dy = point.y - previous.y
+            if let held = pressed {
+                movesWhilePressed += 1
+                mouse(held == .left ? .leftMouseDragged : .rightMouseDragged, at: point, dx: dx, dy: dy,
+                      button: held, clicks: pressedClicks)
+            } else {
+                mouse(.mouseMoved, at: point, dx: dx, dy: dy, button: .left)
+            }
+        case .down, .downHere, .downDragHere:
+            finishOpenGestures()
+            if !atCursor { mouse(.mouseMoved, at: point, button: .left) }  // arrive first for absolute touch
+            if p.action == .downDragHere {
+                // Keep clickState at 1 so Finder/title bars start a clean drag instead of opening/zooming.
+                clicks.reset()
+                pressedClicks = 1
+            } else {
+                pressedClicks = clicks.press(
+                    p.button, at: point, now: ProcessInfo.processInfo.systemUptime, interval: NSEvent.doubleClickInterval)
+            }
+            pressed = p.button
+            movesWhilePressed = 0
+            mouse(p.button == .left ? .leftMouseDown : .rightMouseDown, at: point, button: p.button, clicks: pressedClicks,
+                  log: "tekan \(name(p.button))\(p.action == .downDragHere ? " (drag)" : pressedClicks > 1 ? " (klik ke-\(pressedClicks))" : "") di \(describe(point))")
+        case .up, .upHere:
+            guard let held = pressed else { return }
+            let wasClick = held == .left && movesWhilePressed == 0
+            pressed = nil
+            mouse(held == .left ? .leftMouseUp : .rightMouseUp, at: point, button: held, clicks: pressedClicks,
+                  log: "lepas \(name(held)) di \(describe(point))\(movesWhilePressed > 0 ? " setelah \(movesWhilePressed) gerakan (drag)" : "")")
+            if wasClick, mode == .post {
+                scheduleTextFocusCheck()
+            }
+        }
+    }
+
+    private func moveRelative(_ m: InputMoveRelPayload) {
+        guard mode != .off, let bounds = targetBounds() else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // Advance monotonically from lastPoint during drags and rapid bursts; only re-read
+        // WindowServer after an idle pause so queued async posts never overwrite each other.
+        let preferLast = pressed != nil || (now - lastMoveRelAt < 0.15)
+        let current = currentCursor(fallbackBounds: bounds, preferLast: preferLast)
+        let allowed = mode == .dryRun ? [bounds] : Self.onlineDisplayBounds(fallback: bounds)
+        let next = InputMapping.relativePoint(from: current, dx: m.dx, dy: m.dy, in: bounds.size, displayBounds: allowed)
+        let dx = next.x - current.x
+        let dy = next.y - current.y
+        lastPoint = next
+        hasLastPoint = true
+        lastMoveRelAt = now
+        if let held = pressed {
+            movesWhilePressed += 1
+            mouse(held == .left ? .leftMouseDragged : .rightMouseDragged, at: next, dx: dx, dy: dy,
+                  button: held, clicks: pressedClicks)
+        } else {
+            mouse(.mouseMoved, at: next, dx: dx, dy: dy, button: .left)
+        }
+    }
+
+    private func mouse(
+        _ type: CGEventType, at point: CGPoint, dx: Double = 0, dy: Double = 0,
+        button: PointerButton, clicks: Int = 0, log: String? = nil
+    ) {
+        guard let event = CGEvent(
+            mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
+            mouseButton: button == .left ? .left : .right)
+        else { return }
+        if dx != 0 || dy != 0 {
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx.rounded()))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy.rounded()))
+        }
+        if clicks > 0 { event.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
+        deliver(event, log: log)
+    }
+
+    // MARK: - Scroll
+
+    private func scroll(_ s: InputScrollPayload) {
+        guard mode != .off, let bounds = targetBounds() else { return }
+        switch s.phase {
+        case .began:
+            finishOpenGestures()
+            // The window under the fingers is the one that scrolls.
+            let point = InputMapping.point(x: s.x, y: s.y, in: bounds)
+            lastPoint = point
+            mouse(.mouseMoved, at: point, button: .left)
+            scrollRemainder = (0, 0)
+            scrollTotal = (0, 0)
+            inGesture = true
+        case .beganAtCursor:
+            finishOpenGestures()
+            let recentMove = ProcessInfo.processInfo.systemUptime - lastMoveRelAt < 0.15
+            lastPoint = currentCursor(fallbackBounds: bounds, preferLast: recentMove)
+            hasLastPoint = true
+            scrollRemainder = (0, 0)
+            scrollTotal = (0, 0)
+            inGesture = true
+        case .momentumBegan:
+            if inGesture { postScroll(dx: 0, dy: 0, phase: .ended) }
+            inGesture = false
+            inMomentum = true
+        case .changed, .ended:
+            guard inGesture else { return }  // a stray update without its start
+        case .momentum, .momentumEnded:
+            guard inMomentum else { return }
+        }
+
+        let distance = InputMapping.distance(dx: s.dx, dy: s.dy, in: bounds.size)
+        let x = distance.dx + scrollRemainder.dx
+        let y = distance.dy + scrollRemainder.dy
+        let wheelX = Int32(x.rounded(.towardZero))
+        let wheelY = Int32(y.rounded(.towardZero))
+        scrollRemainder = (x - Double(wheelX), y - Double(wheelY))
+        scrollTotal = (scrollTotal.dx + distance.dx, scrollTotal.dy + distance.dy)
+        postScroll(dx: wheelX, dy: wheelY, phase: s.phase)
+
+        if s.phase == .ended { inGesture = false }
+        if s.phase == .momentumEnded { inMomentum = false }
+    }
+
+    /// Positive values move the content right / down, with the fingers: what a touchscreen does
+    /// whatever the Mac's "natural scrolling" setting (that setting only flips real devices).
+    private func postScroll(dx: Int32, dy: Int32, phase: ScrollPhase) {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)
+        else { return }
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        var scrollPhase: CGScrollPhase?
+        var momentumPhase = CGMomentumScrollPhase.none
+        switch phase {
+        case .began, .beganAtCursor: scrollPhase = .began
+        case .changed: scrollPhase = .changed
+        case .ended: scrollPhase = .ended
+        case .momentumBegan: momentumPhase = .begin
+        case .momentum: momentumPhase = .continuous
+        case .momentumEnded: momentumPhase = .end
+        }
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(scrollPhase?.rawValue ?? 0))
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentumPhase.rawValue))
+        var log: String?
+        switch phase {
+        case .began, .beganAtCursor: log = "scroll dua jari mulai di \(describe(lastPoint))"
+        case .ended: log = String(format: "scroll selesai: geser %.0f, %.0f pt", scrollTotal.dx, scrollTotal.dy)
+        case .momentumEnded: log = String(format: "momentum selesai: total %.0f, %.0f pt", scrollTotal.dx, scrollTotal.dy)
+        default: break
+        }
+        deliver(event, log: log)
+    }
+
+    // MARK: - Swipe (Mission Control / App Exposé / Spaces)
+
+    private static let controlKeyCode: CGKeyCode = 59
+
+    private func swipe(_ s: InputSwipePayload) {
+        guard mode != .off, s.fingers == 3, let bounds = targetBounds() else { return }
+        finishOpenGestures()
+        let point = InputMapping.point(x: s.x, y: s.y, in: bounds)
+        lastPoint = point
+        let shortcut = InputMapping.swipeShortcut(for: s.direction)
+        // Focus the display under the fingers so Mission Control / Spaces acts on it.
+        if mode == .post { mouse(.mouseMoved, at: point, button: .left) }
+        postControlArrow(keyCode: CGKeyCode(shortcut.keyCode), label: "swipe 3 jari → \(shortcut.label) di \(describe(point))")
+    }
+
+    /// WindowServer honors Ctrl+Arrow from a HID source when Control is pressed as its own event.
+    private func postControlArrow(keyCode: CGKeyCode, label: String) {
+        let arrowFlags: CGEventFlags = [.maskControl, .maskNumericPad, .maskSecondaryFn]
+        guard let ctrlDown = CGEvent(keyboardEventSource: source, virtualKey: Self.controlKeyCode, keyDown: true),
+              let arrowDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let arrowUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false),
+              let ctrlUp = CGEvent(keyboardEventSource: source, virtualKey: Self.controlKeyCode, keyDown: false)
+        else { return }
+        ctrlDown.flags = .maskControl
+        arrowDown.flags = arrowFlags
+        arrowUp.flags = arrowFlags
+        ctrlUp.flags = []
+        deliver(ctrlDown, log: label)
+        deliver(arrowDown, log: nil)
+        deliver(arrowUp, log: nil)
+        deliver(ctrlUp, log: nil)
+    }
+
+    // MARK: - Keyboard (virtual keyboard bar)
+
+    private func typeText(_ payload: InputTextPayload) {
+        guard mode != .off else { return }
+        if mode == .dryRun {
+            // Privacy: never log typed text contents, only length.
+            Log.info("Sentuhan (uji, tidak dikirim ke macOS): ketik \(payload.text.utf8.count) byte\(payload.submitEnter ? " + Return" : "")")
+            return
+        }
+        let segments = InputMapping.splitTextSegments(payload.text)
+        for segment in segments {
+            switch segment {
+            case .text(let chunk):
+                let utf16 = Array(chunk.utf16)
+                guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+                else { continue }
+                utf16.withUnsafeBufferPointer { buffer in
+                    guard let base = buffer.baseAddress else { return }
+                    down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+                    up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+                }
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+            case .returnKey:
+                postKey(code: SpecialKey.returnKey.macKeyCode)
+            }
+            usleep(2_000)
+        }
+        if payload.submitEnter { postKey(code: SpecialKey.returnKey.macKeyCode) }
+    }
+
+    private func pressSpecialKey(_ key: SpecialKey) {
+        guard mode != .off else { return }
+        if mode == .dryRun {
+            Log.info("Sentuhan (uji, tidak dikirim ke macOS): tombol \(key.label)")
+            return
+        }
+        postKey(code: key.macKeyCode)
+    }
+
+    private func postKey(code: UInt16) {
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false)
+        else { return }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+    }
+
+    /// Wait briefly after a click so Safari/Chrome/Finder update focus before inspecting AX role.
+    /// Reads metadata only (role/subrole/enabled/editable ancestor); never reads field values.
+    private func scheduleTextFocusCheck() {
+        queue.asyncAfter(deadline: .now() + .milliseconds(90)) { [weak self] in
+            guard let self, self.mode == .post, Self.isFocusedElementEditable() else { return }
+            self.onTextInputFocused?()
+        }
+    }
+
+    private static func isFocusedElementEditable() -> Bool {
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let ref = focusedRef
+        else { return false }
+        let element = ref as! AXUIElement
+
+        var roleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef)
+        let role = roleRef as? String
+
+        var subroleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef)
+        let subrole = subroleRef as? String
+
+        var enabledRef: CFTypeRef?
+        var enabled = true
+        if AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabledRef) == .success,
+           let flag = enabledRef as? Bool {
+            enabled = flag
+        }
+
+        var ancestorRef: CFTypeRef?
+        let hasEditableAncestor = AXUIElementCopyAttributeValue(element, "AXEditableAncestor" as CFString, &ancestorRef) == .success
+            && ancestorRef != nil
+
+        return InputMapping.isEditableAccessibilityElement(
+            role: role, subrole: subrole, enabled: enabled, hasEditableAncestor: hasEditableAncestor)
+    }
+
+    // MARK: - Helpers
+
+    private func finishOpenGestures() {
+        if let held = pressed {
+            pressed = nil
+            mouse(held == .left ? .leftMouseUp : .rightMouseUp, at: lastPoint, button: held, clicks: pressedClicks)
+        }
+        if inGesture {
+            inGesture = false
+            postScroll(dx: 0, dy: 0, phase: .ended)
+        }
+        if inMomentum {
+            inMomentum = false
+            postScroll(dx: 0, dy: 0, phase: .momentumEnded)
+        }
+    }
+
+    private func deliver(_ event: CGEvent, log: String?) {
+        switch mode {
+        case .post: event.post(tap: .cghidEventTap)
+        case .dryRun: if let log { Log.info("Sentuhan (uji, tidak dikirim ke macOS): \(log)") }
+        case .off: break
+        }
+    }
+
+    /// The virtual display's area in global points; when macOS mirrors onto it, the mirrored
+    /// display's. In dry-run mode, the video frame itself.
+    private func targetBounds() -> CGRect? {
+        if mode == .dryRun { return CGRect(origin: .zero, size: videoSize) }
+        guard var id = displayID else { return nil }
+        let mirrored = CGDisplayMirrorsDisplay(id)
+        if mirrored != kCGNullDirectDisplay { id = mirrored }
+        let bounds = CGDisplayBounds(id)
+        return bounds.isEmpty ? nil : bounds
+    }
+
+    private func currentCursor(fallbackBounds: CGRect, preferLast: Bool) -> CGPoint {
+        if preferLast && hasLastPoint { return lastPoint }
+        if mode == .post, let location = CGEvent(source: nil)?.location { return location }
+        if !hasLastPoint && !fallbackBounds.isEmpty {
+            return CGPoint(x: fallbackBounds.midX, y: fallbackBounds.midY)
+        }
+        return lastPoint
+    }
+
+    private static func onlineDisplayBounds(fallback: CGRect) -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [fallback] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [fallback] }
+        let rects = ids.prefix(Int(count)).map { CGDisplayBounds($0) }.filter { !$0.isEmpty }
+        return rects.isEmpty ? [fallback] : rects
+    }
+
+    private func name(_ button: PointerButton) -> String { button == .left ? "kiri" : "kanan" }
+
+    private func describe(_ point: CGPoint) -> String { String(format: "(%.0f, %.0f)", point.x, point.y) }
+}

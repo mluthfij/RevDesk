@@ -65,7 +65,7 @@ public final class DesktopSmokeClient {
         int udpPort = tcp ? 0 : receiver.bind();
         startNs = System.nanoTime();
         log("connecting to " + host + ":" + port + " via " + (tcp ? "TCP" : "UDP (local port " + udpPort + ")"));
-        control.connect(host, port, pin, udpPort, 1280, 800, 60, 2500, tcp, new ControlClient.Listener() {
+        control.connect(host, port, pin, udpPort, 1280, 800, 60, 2500, tcp, false, new ControlClient.Listener() {
             @Override
             public void onStateChanged(int state, String detail) {
                 log("state " + stateName(state) + ": " + detail);
@@ -88,6 +88,11 @@ public final class DesktopSmokeClient {
             @Override
             public void onVideoConfig(Protocol.VideoConfig config) {
                 log("VIDEO_CONFIG: SPS " + config.sps.length + " B, PPS " + config.pps.length + " B");
+            }
+
+            @Override
+            public void onInputState(int inputState) {
+                log("INPUT_STATUS: " + inputState);
             }
 
             @Override

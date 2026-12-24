@@ -5,21 +5,60 @@ import IOKit.pwr_mgt
 import Network
 import TabMonCore
 
-struct HostConfiguration {
-    var port: UInt16
-    var width: Int
-    var height: Int
-    var defaultFps: Int
-    var defaultBitrateKbps: Int
+public struct HostConfiguration {
+    public var port: UInt16
+    public var width: Int
+    public var height: Int
+    public var defaultFps: Int
+    public var defaultBitrateKbps: Int
     /// < 0 keeps the virtual display for the whole run; >= 0 releases it that many seconds after
     /// the tablet disconnects (macOS 27 may then ask "Extend or Mirror?" again on the next connect).
-    var graceSeconds: Int
-    var pin: String
-    var hiDPI: Bool
-    var serviceName: String
+    public var graceSeconds: Int
+    public var pin: String
+    public var hiDPI: Bool
+    public var serviceName: String
     /// Stream a synthetic moving pattern instead of a virtual display: checks Wi-Fi, decoder and
     /// latency on the tablet without capturing any screen (and without macOS' Extend prompt).
-    var testPattern = false
+    public var testPattern = false
+    /// Let touches on the tablet click, drag and scroll on the Mac (needs Accessibility).
+    public var inputEnabled = true
+
+    public init(
+        port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
+        graceSeconds: Int, pin: String, hiDPI: Bool, serviceName: String,
+        testPattern: Bool = false, inputEnabled: Bool = true
+    ) {
+        self.port = port
+        self.width = width
+        self.height = height
+        self.defaultFps = defaultFps
+        self.defaultBitrateKbps = defaultBitrateKbps
+        self.graceSeconds = graceSeconds
+        self.pin = pin
+        self.hiDPI = hiDPI
+        self.serviceName = serviceName
+        self.testPattern = testPattern
+        self.inputEnabled = inputEnabled
+    }
+}
+
+/// Snapshot pushed to the menu bar app on the main queue whenever state or stream metrics change.
+public struct HostStatus: Equatable, Sendable {
+    public var running: Bool = false
+    public var displayOnline: Bool = false
+    public var displayDescription: String = ""
+    public var clientIP: String?
+    public var transport: TransportMode?
+    public var targetFps: Int = 0
+    public var bitrateKbps: Int = 0
+    public var actualFps: Int = 0
+    public var actualKbps: Int = 0
+    public var encodeMs: Double = 0
+    public var abortedFrames: Int = 0
+    public var inputState: InputState = .unavailable
+    public var localNetworkBlocked: Bool = false
+
+    public init() {}
 }
 
 /// Orchestrates virtual display ↔ capture ↔ encoder ↔ network.
@@ -27,7 +66,12 @@ struct HostConfiguration {
 /// Threading: session state lives on the main queue (display APIs need it); frames are captured and
 /// encoded on `videoQueue`; the control server runs on its own queue; encoder output arrives on a
 /// VideoToolbox thread and only touches the lock-protected `target`.
-final class HostSession: ControlServerDelegate, @unchecked Sendable {
+public final class HostSession: ControlServerDelegate, @unchecked Sendable {
+    /// Optional observers for the menu bar app (always invoked on the main queue).
+    public var onStatus: ((HostStatus) -> Void)?
+    /// When set, fatal errors are reported here instead of calling `exit(1)`.
+    public var onFatalError: ((String) -> Void)?
+
     private struct ActiveClient {
         let sessionId: UInt64
         let request: ClientRequest
@@ -44,6 +88,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let server: ControlServer
     private let udpSender = UdpVideoSender()
     private let videoQueue = DispatchQueue(label: "tabmon.video", qos: .userInteractive)
+    private let injector: InputInjector
 
     // Main-queue state.
     private var displayOnline = false
@@ -52,6 +97,9 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var generation = 0
     private var graceWorkItem: DispatchWorkItem?
     private var powerAssertion: IOPMAssertionID = 0
+    private var permissionTimer: DispatchSourceTimer?
+    private var permissionRequested = false
+    private var status = HostStatus()
     private var patternActive = false
 
     // videoQueue state.
@@ -95,30 +143,41 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private static let tickInterval: DispatchTimeInterval = .milliseconds(50)
     private static let statsEveryTicks = 100  // 5 s
 
-    init(config: HostConfiguration) {
+    public init(config: HostConfiguration) {
         self.config = config
+        status.targetFps = config.defaultFps
+        status.bitrateKbps = config.defaultBitrateKbps
+        injector = InputInjector(videoSize: CGSize(width: config.width, height: config.height))
         display = VirtualDisplayManager(
             name: "TabMon SM-T285", width: config.width, height: config.height, refreshRate: 60, hiDPI: config.hiDPI)
         server = ControlServer(
             port: config.port, pin: config.pin, serviceName: config.serviceName,
             txtRecord: ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"])
+        injector.onTextInputFocused = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, let sessionId = self.client?.sessionId else { return }
+                self.server.sendShowKeyboard(sessionId: sessionId)
+            }
+        }
     }
 
     // MARK: - Lifecycle (main queue)
 
-    func start() throws {
+    public func start() throws {
         dispatchPrecondition(condition: .onQueue(.main))
         server.delegate = self
-        server.onFatalError = { message in
-            DispatchQueue.main.async {
-                Log.error(message)
-                exit(1)
-            }
+        server.onFatalError = { [weak self] message in
+            DispatchQueue.main.async { self?.reportFatalError(message) }
         }
         // The control server starts first so the tablet can connect while macOS asks about the display.
         try server.start()
+        status.running = true
+        status.displayDescription = config.testPattern ? "Mode uji (tanpa layar virtual)" : "Menunggu layar virtual…"
+        emitStatus()
         if config.testPattern {
             displayOnline = true
+            status.displayOnline = true
+            emitStatus()
             Log.info("Mode test pattern: tanpa layar virtual dan tanpa merekam layar; tablet menerima pola bergerak sintetis.")
         } else {
             display.onTerminated = { [weak self] in self?.displayTerminated() }
@@ -132,9 +191,17 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         ticker = timer
     }
 
-    func shutdown(completion: @escaping () -> Void) {
+    public func shutdown(completion: @escaping () -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
+        status.running = false
+        status.clientIP = nil
+        status.displayOnline = false
+        status.inputState = .unavailable
+        emitStatus()
         server.stop()
+        stopPermissionPolling()
+        injector.reset()  // a finger still down must not leave the Mac's button held
+        injector.setMode(.off)
         let capture = self.capture
         stopStreaming()
         udpSender.close()
@@ -154,10 +221,13 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
             let displayID = try display.start()
             Log.info("Layar virtual 'TabMon SM-T285' dibuat (displayID \(displayID)).")
         } catch {
-            Log.error(error.localizedDescription)
-            exit(1)
+            reportFatalError(error.localizedDescription)
+            return
         }
         if !display.isOnline {
+            status.displayOnline = false
+            status.displayDescription = "Pilih Extend untuk 'TabMon SM-T285' di macOS"
+            emitStatus()
             Log.info("macOS akan menanyakan cara memakai layar baru ini: pilih Extend / Perluas (cukup sekali; macOS mengingatnya).")
         }
         display.waitUntilOnline(onReminder: {
@@ -166,13 +236,22 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
             guard let self, online else { return }
             if self.display.ensureExtended() { Log.info("Mode mirror dibatalkan: layar tablet dijadikan extended display.") }
             self.displayOnline = true
-            Log.info("Layar virtual online: \(self.display.describeCurrentMode())")
+            self.injector.setDisplay(self.display.displayID)
+            let desc = self.display.describeCurrentMode()
+            Log.info("Layar virtual online: \(desc)")
+            self.status.displayOnline = true
+            self.status.displayDescription = desc
+            self.emitStatus()
             self.startStreamingIfReady()
         }
     }
 
     private func displayTerminated() {
         displayOnline = false
+        status.displayOnline = false
+        status.displayDescription = "Layar virtual dihentikan macOS; membuat ulang…"
+        emitStatus()
+        injector.setDisplay(nil)
         stopStreaming()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.ensureDisplay() }
     }
@@ -182,6 +261,13 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         graceWorkItem?.cancel()
         graceWorkItem = nil
         client = ActiveClient(sessionId: sessionId, request: request, stream: stream)
+        status.clientIP = request.ip
+        status.transport = stream.transport
+        status.targetFps = stream.fps
+        status.bitrateKbps = stream.bitrateKbps
+        status.inputState = stream.inputState
+        status.localNetworkBlocked = false
+        emitStatus()
         if stream.transport == .udp {
             do {
                 try udpSender.open(host: request.host, port: request.hello.udpPort)
@@ -190,6 +276,7 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
             }
         }
         setTarget(StreamTarget(sessionId: sessionId, transport: stream.transport))
+        applyInputState(stream.inputState, sessionId: sessionId)
         ensureDisplay()
         startStreamingIfReady()
     }
@@ -197,7 +284,17 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func endClientSession(sessionId: UInt64) {
         guard client?.sessionId == sessionId else { return }
         client = nil
+        status.clientIP = nil
+        status.transport = nil
+        status.actualFps = 0
+        status.actualKbps = 0
+        status.encodeMs = 0
+        status.inputState = .unavailable
+        emitStatus()
         setTarget(nil)
+        stopPermissionPolling()
+        injector.reset()
+        injector.setMode(.off)
         stopStreaming()
         udpSender.close()
         guard config.graceSeconds >= 0, !config.testPattern else { return }
@@ -285,6 +382,60 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         skipUntilKeyframe = false
         warnedLocalNetwork = false
         targetLock.unlock()
+    }
+
+    // MARK: - Touch input (main queue)
+
+    /// What a tablet's touches can do this session. Called on the control queue during the handshake.
+    private func inputState(for hello: HelloPayload) -> InputState {
+        guard config.inputEnabled, hello.capabilities.contains(.touchInput) else { return .unavailable }
+        if config.testPattern { return .dryRun }
+        return InputInjector.isPermitted ? .active : .needsPermission
+    }
+
+    private func applyInputState(_ state: InputState, sessionId: UInt64) {
+        stopPermissionPolling()
+        status.inputState = state
+        emitStatus()
+        switch state {
+        case .active:
+            injector.setMode(.post)
+            Log.info("Sentuhan aktif: ketuk = klik, tahan = klik kanan, dua jari = scroll, geser tiga jari = Mission Control/Exposé/Spaces, ketuk tiga jari = info tablet.")
+        case .dryRun:
+            injector.setMode(.dryRun)
+            Log.info("Sentuhan mode uji: gerakan di tablet hanya dicatat di log ini, tidak dikirim ke macOS.")
+        case .needsPermission:
+            injector.setMode(.off)
+            Log.warn("Sentuhan tablet belum bisa mengontrol Mac: buka System Settings → Privacy & Security → Accessibility "
+                + "dan aktifkan Terminal (aplikasi yang menjalankan tabmon-host). Sentuhan aktif otomatis begitu diizinkan.")
+            if !permissionRequested {
+                permissionRequested = true
+                InputInjector.requestPermission()
+            }
+            startPermissionPolling(sessionId: sessionId)
+        case .unavailable:
+            injector.setMode(.off)
+        }
+    }
+
+    /// macOS grants Accessibility while the host runs; pick it up without a reconnect.
+    private func startPermissionPolling(sessionId: UInt64) {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in
+            guard let self, var client = self.client, client.sessionId == sessionId, InputInjector.isPermitted else { return }
+            client.stream.inputState = .active
+            self.client = client
+            self.server.sendInputStatus(.active, sessionId: sessionId)
+            self.applyInputState(.active, sessionId: sessionId)
+        }
+        timer.resume()
+        permissionTimer = timer
+    }
+
+    private func stopPermissionPolling() {
+        permissionTimer?.cancel()
+        permissionTimer = nil
     }
 
     // MARK: - Power
@@ -424,10 +575,21 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
             let u = udpSender.takeStats()
             guard e.frames > 0 || u.abortedFrames > 0 else { return }
             let seconds = Double(Self.statsEveryTicks) * 0.05
+            let fps = Int((Double(e.frames) / seconds).rounded())
+            let kbps = Int((Double(e.bytes) * 8 / seconds / 1_000).rounded())
+            let encodeMs = e.frames > 0 ? Double(e.encodeLatencyUsTotal) / Double(e.frames) / 1_000 : 0
             Log.info(String(
                 format: "Stream: %.0f fps, %.0f kbps, %d keyframe, encode %.1f ms, frame gagal kirim %d",
                 Double(e.frames) / seconds, Double(e.bytes) * 8 / seconds / 1_000, e.keyframes,
-                e.frames > 0 ? Double(e.encodeLatencyUsTotal) / Double(e.frames) / 1_000 : 0, u.abortedFrames))
+                encodeMs, u.abortedFrames))
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.client != nil else { return }
+                self.status.actualFps = fps
+                self.status.actualKbps = kbps
+                self.status.encodeMs = encodeMs
+                self.status.abortedFrames = u.abortedFrames
+                self.emitStatus()
+            }
         }
     }
 
@@ -462,10 +624,30 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
             if warn {
                 Log.warn("macOS memblokir video UDP ke tablet (\"No route to host\"): aplikasi yang menjalankan tabmon-host "
                     + "belum punya izin Jaringan Lokal. Buka System Settings → Privacy & Security → Local Network, aktifkan "
-                    + "untuk Terminal (atau aplikasi yang Anda pakai), lalu jalankan ulang. Sementara itu tablet otomatis pindah ke TCP.")
+                    + "untuk TabMon atau Terminal, lalu jalankan ulang. Sementara itu tablet otomatis pindah ke TCP.")
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.status.localNetworkBlocked = true
+                    self.emitStatus()
+                }
             }
             videoQueue.async { self.keyframePending = true }
         }
+    }
+
+    private func reportFatalError(_ message: String) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        Log.error(message)
+        if let onFatalError {
+            onFatalError(message)
+        } else {
+            exit(1)
+        }
+    }
+
+    private func emitStatus() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        onStatus?(status)
     }
 
     private static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
@@ -477,7 +659,9 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
         let fps = ProtocolConstants.validFps.contains(Int(hello.fps)) ? Int(hello.fps) : config.defaultFps
         let bitrate = ProtocolConstants.bitrateRangeKbps.contains(Int(hello.bitrateKbps)) ? Int(hello.bitrateKbps) : config.defaultBitrateKbps
         let transport: TransportMode = hello.transport == .udp && hello.udpPort != 0 ? .udp : .tcp
-        return NegotiatedStream(width: config.width, height: config.height, fps: fps, bitrateKbps: bitrate, transport: transport)
+        return NegotiatedStream(
+            width: config.width, height: config.height, fps: fps, bitrateKbps: bitrate, transport: transport,
+            inputState: inputState(for: hello))
     }
 
     func controlServer(_ server: ControlServer, didAuthenticate request: ClientRequest, sessionId: UInt64, stream: NegotiatedStream) {
@@ -504,6 +688,30 @@ final class HostSession: ControlServerDelegate, @unchecked Sendable {
                 Task { try? await capture.updateFps(fps) }
             }
         }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceivePointer pointer: InputPointerPayload) {
+        injector.handle(pointer)
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveScroll scroll: InputScrollPayload) {
+        injector.handle(scroll)
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveSwipe swipe: InputSwipePayload) {
+        injector.handle(swipe)
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMoveRel moveRel: InputMoveRelPayload) {
+        injector.handle(moveRel)
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveText text: InputTextPayload) {
+        injector.handle(text)
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload) {
+        injector.handle(key)
     }
 
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {

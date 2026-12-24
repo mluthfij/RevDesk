@@ -6,6 +6,7 @@
 # Swift / mac-host
 mac-host/.build/
 mac-host/.swiftpm/
+mac-host/build/
 *.dSYM/
 
 # Android / android-app

@@ -6,7 +6,9 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "TabMonCore", targets: ["TabMonCore"]),
+        .library(name: "TabMonHostLib", targets: ["TabMonHostLib"]),
         .executable(name: "tabmon-host", targets: ["TabMonHost"]),
+        .executable(name: "TabMonApp", targets: ["TabMonApp"]),
     ],
     targets: [
         // Pure, unit-testable protocol / crypto / bitstream logic (no capture, no sockets).
@@ -20,10 +22,21 @@ let package = Package(
             path: "Sources/TabMonVirtualDisplay",
             linkerSettings: [.linkedFramework("CoreGraphics")]
         ),
+        // Shared host runtime (virtual display, capture, encoder, network, touch injector).
+        .target(
+            name: "TabMonHostLib",
+            dependencies: ["TabMonCore", "TabMonVirtualDisplay"],
+            path: "Sources/TabMonHostLib"
+        ),
         .executableTarget(
             name: "TabMonHost",
-            dependencies: ["TabMonCore", "TabMonVirtualDisplay"],
+            dependencies: ["TabMonCore", "TabMonHostLib"],
             path: "Sources/TabMonHost"
+        ),
+        .executableTarget(
+            name: "TabMonApp",
+            dependencies: ["TabMonCore", "TabMonHostLib"],
+            path: "Sources/TabMonApp"
         ),
         .testTarget(
             name: "TabMonCoreTests",

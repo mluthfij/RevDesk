@@ -8,10 +8,11 @@ Proyek ini terdiri dari dua bagian:
 
 | Bagian | Isi |
 |---|---|
-| `mac-host/` | CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
-| `android-app/` | APK Java ringan (60 KB, tanpa library pihak ketiga): discovery, kontrol TCP, penerima UDP, decoder MediaCodec ke SurfaceView |
+| `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
+| `android-app/` | APK Java ringan (~70 KB, tanpa library pihak ketiga): discovery, kontrol TCP, penerima UDP, decoder MediaCodec ke SurfaceView, pengenal gerakan sentuh |
 
-Untuk saat ini aplikasinya **hanya menampilkan layar**: belum ada input sentuh.
+Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
+klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
 
 ## Cara kerja
 
@@ -28,6 +29,7 @@ CGVirtualDisplay "TabMon SM-T285" 1280x800@60               NsdManager (Bonjour)
 - Kontrolnya lewat TCP: pairing PIN, konfigurasi, permintaan keyframe, PING/RTT, dan putus bersih. Videonya lewat UDP. Bila UDP tidak sampai ke tablet, tablet otomatis pindah ke TCP setelah 3 detik.
 - Paket yang hilang tidak ditunggu. Frame rusak dibuang, tablet meminta keyframe, lalu gambar pulih di keyframe berikutnya.
 - Decoder SM-T285 baru mengeluarkan sebuah frame setelah frame berikutnya datang. Karena itu, begitu layar Mac berhenti berubah, host langsung mengirim ulang frame terakhir, sehingga ketikan atau posisi kursor terakhir tidak tertahan di tablet. Bukti ukurnya ada di bagian [Diagnostik](#diagnostik).
+- Sentuhan dikenali di tablet, lalu dikirim lewat koneksi TCP yang sama sebagai perintah mouse dan scroll (posisi relatif terhadap layar). Host mengubahnya menjadi event mouse macOS di layar "TabMon SM-T285".
 
 ### Latensi: target dan hasil ukur
 
@@ -57,6 +59,21 @@ sisi Anda adalah kebersihan Wi-Fi: lihat [Tuning Wi-Fi](#tuning-wi-fi).
 
 ## 1. Jalankan host di Mac
 
+### Cara utama: aplikasi menu bar `TabMon.app` (tanpa Terminal)
+
+```bash
+bash mac-host/build-app.sh
+cp -R mac-host/build/TabMon.app /Applications/   # opsional
+open mac-host/build/TabMon.app                   # atau buka TabMon dari Applications/Spotlight
+```
+
+- Ikon **TabMon** muncul di menu bar kanan atas (tanpa ikon Dock dan tanpa jendela Terminal).
+- Klik ikon → nyalakan switch **TabMon** untuk mengaktifkan host, lihat/salin **PIN 6 digit** dan alamat Mac, atur kontrol sentuh / HiDPI / mulai otomatis, atau buka jendela **Log** bila perlu.
+- Gunakan **PIN kustom…** jika ingin PIN tetap sementara (hanya disimpan di memori, tidak ditulis ke disk).
+- Skrip `build-app.sh` otomatis memakai sertifikat **Apple Development** lokal jika tersedia (agar macOS mengingat izin Screen Recording, Local Network, dan Accessibility saat build ulang).
+
+### Alternatif: CLI `tabmon-host` di Terminal
+
 ```bash
 cd mac-host
 swift build -c release
@@ -78,6 +95,11 @@ tekan Ctrl+C: layar virtual dilepas dan jendela kembali ke layar MacBook. Opsi l
    - Bila macOS menampilkan pilihan untuk layar baru itu, pilih Perluas/Extend.
    - Bila tidak muncul, buka System Settings → Displays, pilih "TabMon SM-T285", lalu jadikan layar yang diperluas.
    - macOS mengingat pilihan ini untuk berikutnya.
+4. **Accessibility**, untuk kontrol sentuh, juga untuk aplikasi terminal yang sama: System Settings → Privacy & Security → Accessibility.
+   - Saat tablet yang meminta kontrol sentuh pertama kali tersambung, macOS menampilkan permintaan izin ini sendiri.
+   - Host memeriksa izin setiap detik, jadi sentuhan biasanya langsung aktif setelah diizinkan, tanpa sambung ulang. Bila belum aktif, jalankan ulang host.
+   - Tanpa izin ini, tablet tetap menampilkan layar, dan HUD menunjukkan `sentuh: menunggu izin Accessibility di Mac`.
+   - Tidak perlu kontrol sentuh? Jalankan host dengan `--no-input`, maka izin ini tidak diminta.
 
 ## 2. Pasang APK di tablet
 
@@ -97,9 +119,11 @@ belum ada). Setelah terpasang, kabel USB boleh dicabut.
    - transport **UDP** (default, latensi terendah) atau **TCP** (cadangan);
    - **60 fps** (disarankan; lihat [Tuning Wi-Fi](#tuning-wi-fi)) atau 30 fps;
    - bitrate 1,5 / 2,5 / 4 Mbps;
-   - decoder (Otomatis = hardware dulu).
+   - decoder (Otomatis = hardware dulu);
+   - **Sentuh layar mengontrol Mac** (default aktif).
 4. Saat streaming:
-   - ketuk dua kali untuk HUD dan tombol **Putuskan**; tombol Kembali juga memutus sambungan;
+   - HUD dan tombol **Putuskan** muncul dengan **ketuk tiga jari** bila sentuh aktif, atau **ketuk dua kali** bila sentuh mati;
+   - tombol Kembali juga memutus sambungan;
    - aplikasi ke latar belakang menghentikan stream, dan kembali ke aplikasi menyambung ulang otomatis.
 
 Pengaturan disimpan di tablet, tetapi **PIN tidak pernah disimpan**: PIN hanya ada di memori selama
@@ -117,6 +141,28 @@ aplikasi terbuka.
 | `hilang` | Celah paket UDP. Ini Wi-Fi, bukan aplikasi |
 | `lewati` | Frame usang yang dilewati demi frame terbaru |
 | `input penuh` | Decoder tidak sempat menerima frame. Bila terjadi 3 kali dalam 5 detik, aplikasi otomatis turun ke 30 fps dan memberi tahu |
+| `sentuh` | `aktif`; `menunggu izin Accessibility di Mac`; `mode uji` (host `--test-pattern`: sentuhan hanya dicatat di log host); `tidak didukung host` (host versi lama atau `--no-input`); `mati` (dimatikan di tablet) |
+
+## Kontrol sentuh
+
+| Gerakan di tablet | Mode Trackpad (default) | Mode Sentuh |
+|---|---|---|
+| Geser 1 jari | Gerakkan kursor secara **relatif** dari mana saja (kursor tidak lompat ke titik sentuh; bisa lintas ke layar MacBook juga) | Drag tombol kiri langsung di titik sentuh |
+| Ketuk 1 jari | Klik kiri di posisi kursor saat ini | Klik kiri di titik sentuh |
+| Ketuk dua kali | Klik ganda di posisi kursor saat ini | Klik ganda di titik sentuh |
+| Ketuk lalu segera geser (tap-drag) | Drag tombol kiri dari posisi kursor saat ini | — (gunakan geser 1 jari langsung) |
+| Tahan diam (~0,5 dtk) / ketuk 2 jari | Klik kanan di posisi kursor saat ini | Klik kanan di titik sentuh / tengah jari |
+| Geser 2 jari | Scroll di posisi kursor saat ini (tanpa memindahkan kursor) | Scroll di bawah kedua jari |
+| Geser 3 jari atas / bawah | **Mission Control** (`Ctrl+↑`) / **App Exposé** (`Ctrl+↓`) | Sama |
+| Geser 3 jari kiri / kanan | Pindah Space kanan (`Ctrl+→`) / kiri (`Ctrl+←`) | Sama |
+| Ketuk 3 jari | Tampilkan/sembunyikan HUD & tombol ganti **Mode: Trackpad / Sentuh** | Sama |
+
+- Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
+- Posisi sentuhan dipetakan ke layar "TabMon SM-T285". Dalam mode Mirror, posisi dipetakan ke layar yang dicerminkan.
+- Sampel sentuhan dikirim begitu datang dari panel sentuh, tanpa menunggu frame layar berikutnya.
+- Belum didukung: pinch-zoom dan klik tengah.
+- **Keyboard virtual (khusus layar tablet):** aktifkan/matikan lewat tombol **Keyboard: Aktif / Mati** di HUD (ketuk 3 jari) atau centang di panel sambung. Saat aktif, **mengklik kolom input teks di Mac** (melalui deteksi *Accessibility* tanpa membaca isi teks) **otomatis memunculkan** *compose bar* + keyboard di tablet — tersedia juga tombol **`⌨`** di pojok kanan bawah untuk membukanya manual. Ketik di kotak pratinjau di atas keyboard (layar Mac di atasnya tetap terlihat utuh) → ketuk **Kirim** untuk mengetik teks ke kolom aktif di Mac (tersedia juga tombol `⌫` dan `↵`). Teks langsung dikosongkan setelah dikirim atau saat ditutup.
+- Mematikan kontrol sentuh: hapus centang **Sentuh layar mengontrol Mac** di tablet, atau jalankan host dengan `--no-input`.
 
 ## Diagnostik
 
@@ -131,9 +177,12 @@ aplikasi terbuka.
 - **`bash android-app/tools/decoder-probe.sh`**: mengukur berapa frame yang ditahan decoder tablet.
   - Memakai stream sintetis dari `tabmon-host --selftest-encode`.
   - Hasil di SM-T285: frame N baru keluar setelah frame N+1 masuk, apa pun isi SPS-nya (level, `max_dec_frame_buffering`, POC type 2 sudah dicoba).
+- **Uji sentuh tanpa menyentuh macOS:** jalankan `tabmon-host --test-pattern`, lalu sambungkan tablet.
+  - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
+  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (43 test);
-  - `bash android-app/test.sh` (23 test protokol/reassembler dan 5 test loopback klien).
+  - `cd mac-host && swift test` (58 test);
+  - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 37 test pengenal gerakan sentuh.
 
 ## Tuning Wi-Fi
 
@@ -169,6 +218,13 @@ SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitte
   - restart `tabmon-host` dengan `--pin` yang sama, tablet menyambung lagi;
   - Home lalu buka TabMon lagi, stream lanjut.
 - [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
+- [ ] **Sentuh** (setelah izin Accessibility):
+  - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;
+  - geser jendela lewat judulnya; pilih teks dengan sentuh-geser;
+  - tahan dan ketuk dua jari: menu klik kanan muncul;
+  - scroll dua jari di Safari: halaman bergerak searah jari, dan usapan cepat meluncur;
+  - geser tiga jari atas/bawah/kiri/kanan: Mission Control, App Exposé, dan pindah Space kanan/kiri;
+  - cabut izin Accessibility: HUD menunjukkan `menunggu izin`, dan layar tetap tampil.
 
 ## Keamanan
 
@@ -176,22 +232,28 @@ SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitte
 - Percobaan PIN dibatasi: 5 kali gagal per IP dalam 60 detik membuat IP itu diblokir 30 detik.
 - Datagram video dicocokkan dengan `sessionId` 64-bit dan IP tablet. Paket lain dibuang.
 - **Video tidak dienkripsi** (supaya CPU tablet tidak terbebani). Pakai hanya di Wi-Fi pribadi yang tepercaya.
+- **Kontrol sentuh berarti tablet bisa mengklik dan scroll di Mac**, seperti mouse.
+  - Host hanya menerimanya setelah autentikasi PIN, hanya dari tablet yang memintanya saat tersambung, dan hanya bila aplikasi terminal punya izin Accessibility.
+  - Perintah sentuh juga tidak dienkripsi.
+  - Orang yang menyadap handshake di Wi-Fi yang sama bisa menebak PIN 6 digit secara offline, lalu menyamar sebagai tablet.
+  - Di Wi-Fi bersama atau publik, jalankan host dengan `--no-input`, atau jangan dipakai sama sekali.
 - Hanya satu tablet aktif. Tablet lain ditolak BUSY selama tablet aktif masih berkomunikasi dalam 4 detik terakhir; tablet dengan IP yang sama boleh langsung mengambil alih.
 - Log tidak memuat PIN maupun isi layar. Aplikasi tidak menyimpan PIN.
 
 ## Batasan yang diketahui
 
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
-- Pilihan Extend dan izin Screen Recording serta Local Network harus diberikan manusia, sekali saja.
-- Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps.
-- Belum ada input sentuh.
+- Pilihan Extend dan izin Screen Recording, Local Network serta Accessibility harus diberikan manusia, sekali saja.
+- Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
+- Kontrol sentuh belum mendukung pinch-zoom dan klik tengah.
 
 ## Struktur repo
 
 ```text
-mac-host/      Swift package: TabMonCore (protokol, Annex-B, rewrite SPS), TabMonHost (CLI),
-               TabMonVirtualDisplay (shim Obj-C CGVirtualDisplay), Tests/
+mac-host/      Swift package: TabMonCore (protokol, Annex-B, rewrite SPS), TabMonHostLib (runtime host bersama),
+               TabMonApp (menu bar app tanpa Terminal), TabMonHost (CLI),
+               TabMonVirtualDisplay (shim Obj-C CGVirtualDisplay), build-app.sh, tools/, Tests/
 android-app/   AndroidManifest.xml, res/, src/main (aplikasi), src/test (unit test, smoke client),
-               tools/ (probe decoder, generator ikon), build.sh, test.sh, smoke.sh
+               tools/ (probe decoder, probe sentuh, generator ikon), build.sh, test.sh, smoke.sh
 docs/          Spesifikasi desain dan rencana implementasi
 ```

@@ -1,28 +1,38 @@
 package com.tabmon.client;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Choreographer;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -39,10 +49,11 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Connect panel, fullscreen video and HUD.
+ * Connect panel, fullscreen video, touch control and HUD.
  *
  * <p>Threads: the UI lives on the main thread; ControlClient and UdpVideoReceiver call back on
  * their own threads and hand frames straight to the decoder there (never through the main thread).
+ * Touches are recognized on the main thread and leave through ControlClient's writer thread.
  * The PIN only ever lives in memory.
  */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback, ControlClient.Listener,
@@ -51,6 +62,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final String PREFS = "tabmon";
     private static final int[] BITRATES = {1_500, 2_500, 4_000};
     private static final long UDP_SILENCE_FALLBACK_NS = 3_000_000_000L;
+    private static final int MAX_TOUCH_POINTERS = 10;
 
     /** Network threads get display-level priority; the frame path gets the highest an app may ask for. */
     private static final ThreadConfigurator PRIORITIES = new ThreadConfigurator() {
@@ -73,18 +85,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final int fps;
         final int bitrateKbps;
         final String decoder;
+        /** The tablet's touches should control the Mac. */
+        final boolean touch;
 
-        Request(String host, int port, boolean tcp, int fps, int bitrateKbps, String decoder) {
+        Request(String host, int port, boolean tcp, int fps, int bitrateKbps, String decoder, boolean touch) {
             this.host = host;
             this.port = port;
             this.tcp = tcp;
             this.fps = fps;
             this.bitrateKbps = bitrateKbps;
             this.decoder = decoder;
+            this.touch = touch;
         }
 
         Request withTcp() {
-            return new Request(host, port, true, fps, bitrateKbps, decoder);
+            return new Request(host, port, true, fps, bitrateKbps, decoder, touch);
+        }
+
+        Request withParams(int newFps, int newBitrateKbps) {
+            return new Request(host, port, tcp, newFps, newBitrateKbps, decoder, touch);
         }
     }
 
@@ -97,8 +116,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView overlay;
     private View hud;
     private TextView hudText;
+    private Button hudMode;
+    private Button hudKeyboard;
     private Button hudFps;
     private Button hudBitrate;
+    private Button kbdFab;
+    private Dialog kbdDialog;
+    private EditText kbdInput;
     private View panel;
     private TextView status;
     private LinearLayout hostList;
@@ -110,6 +134,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private RadioGroup fpsGroup;
     private RadioGroup bitrateGroup;
     private Spinner decoderSpinner;
+    private CheckBox touchCheck;
+    private CheckBox keyboardCheck;
     private final List<String> decoderNames = new ArrayList<>();
 
     private ControlClient control;
@@ -117,11 +143,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private H264DecoderRenderer decoder;
     private DiscoveryClient discovery;
     private WifiManager.WifiLock wifiLock;
+    private TouchGestures gestures;
+    private final int[] touchIds = new int[MAX_TOUCH_POINTERS];
+    private final float[] touchXs = new float[MAX_TOUCH_POINTERS];
+    private final float[] touchYs = new float[MAX_TOUCH_POINTERS];
 
     // Main-thread state.
     private boolean streaming;
     private boolean resumeOnReturn;
     private boolean firstFrameShown;
+    private boolean trackpadMode = true;
+    private boolean keyboardEnabled = true;
+    private boolean kbdOpen;
     private String sessionPin;
     private Request request;
     private int currentFps;
@@ -130,6 +163,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private long hudLastRendered;
     private long hudLastBytes;
     private int hudTicks;
+    /** The host's Protocol.INPUT_* state for this session. */
+    private int inputState = Protocol.INPUT_UNAVAILABLE;
+    /** Last input state explained in a toast since the user pressed Connect. */
+    private int announcedInputState = -1;
+    private boolean gestureFrameScheduled;
 
     // Written by network threads.
     private volatile int videoWidth = Protocol.DEFAULT_WIDTH;
@@ -151,8 +189,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         overlay = (TextView) findViewById(R.id.overlay);
         hud = findViewById(R.id.hud);
         hudText = (TextView) findViewById(R.id.hudText);
+        hudMode = (Button) findViewById(R.id.hudMode);
+        hudKeyboard = (Button) findViewById(R.id.hudKeyboard);
         hudFps = (Button) findViewById(R.id.hudFps);
         hudBitrate = (Button) findViewById(R.id.hudBitrate);
+        kbdFab = (Button) findViewById(R.id.kbdFab);
         panel = findViewById(R.id.panel);
         status = (TextView) findViewById(R.id.status);
         hostList = (LinearLayout) findViewById(R.id.hostList);
@@ -164,6 +205,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         fpsGroup = (RadioGroup) findViewById(R.id.fpsGroup);
         bitrateGroup = (RadioGroup) findViewById(R.id.bitrateGroup);
         decoderSpinner = (Spinner) findViewById(R.id.decoderSpinner);
+        touchCheck = (CheckBox) findViewById(R.id.touchCheck);
+        keyboardCheck = (CheckBox) findViewById(R.id.keyboardCheck);
 
         video.getHolder().addCallback(this);
         control = new ControlClient(PRIORITIES);
@@ -171,9 +214,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         decoder = new H264DecoderRenderer(this);
         discovery = new DiscoveryClient(this);
         wifiLock = createWifiLock();
+        gestures = new TouchGestures(touchSink, ViewConfiguration.get(this).getScaledTouchSlop(),
+                ViewConfiguration.getLongPressTimeout(), getResources().getDisplayMetrics().density);
 
         setUpDecoderChoices();
         restoreSettings();
+        gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
 
         findViewById(R.id.connectButton).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -199,6 +245,32 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 stopStreaming(null, true);
             }
         });
+        hudMode.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                trackpadMode = !trackpadMode;
+                gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
+                prefs.edit().putBoolean("trackpad_mode", trackpadMode).apply();
+                Toast.makeText(MainActivity.this,
+                        trackpadMode ? "Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja."
+                                : "Mode Sentuh: klik & geser langsung di posisi jari.",
+                        Toast.LENGTH_SHORT).show();
+                updateHud();
+            }
+        });
+        hudKeyboard.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setKeyboardEnabled(!keyboardEnabled);
+                updateHud();
+            }
+        });
+        kbdFab.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openKeyboardBar();
+            }
+        });
         hudFps.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -216,7 +288,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         });
 
-        final GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+        final GestureDetector hudGestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDown(MotionEvent e) {
                 return true;
@@ -224,14 +296,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (streaming) hud.setVisibility(hud.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                toggleHud();
                 return true;
             }
         });
+        // Reached only by touches the video leaves alone: with touch control off or unavailable.
         root.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                return gestures.onTouchEvent(event);
+                return hudGestures.onTouchEvent(event);
+            }
+        });
+        video.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                return onVideoTouch(v, event);
             }
         });
         root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
@@ -275,7 +354,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (streaming) {
+        if (kbdOpen) {
+            closeKeyboardBar();
+        } else if (streaming) {
             stopStreaming(null, true);
         } else {
             super.onBackPressed();
@@ -316,11 +397,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         boolean tcp = transportGroup.getCheckedRadioButtonId() == R.id.transportTcp;
         int decoderIndex = decoderSpinner.getSelectedItemPosition();
         String decoderName = decoderIndex > 0 && decoderIndex <= decoderNames.size() ? decoderNames.get(decoderIndex - 1) : "";
+        boolean touch = touchCheck.isChecked();
+        boolean kbd = keyboardCheck.isChecked();
+        keyboardEnabled = kbd;
 
         prefs.edit().putString("host", host).putInt("port", port).putBoolean("tcp", tcp).putInt("fps", fps)
-                .putInt("bitrate", bitrate).putString("decoder", decoderName).apply(); // never the PIN
+                .putInt("bitrate", bitrate).putString("decoder", decoderName).putBoolean("touch", touch)
+                .putBoolean("keyboard_enabled", kbd)
+                .apply(); // never the PIN
         sessionPin = pin;
-        startStreaming(new Request(host, port, tcp, fps, bitrate, decoderName));
+        announcedInputState = -1;
+        startStreaming(new Request(host, port, tcp, fps, bitrate, decoderName, touch));
     }
 
     private static int bitrateFromChoice(int id) {
@@ -338,6 +425,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         bitrateGroup.check(bitrate == 1_500 ? R.id.bitrate1500 : bitrate == 4_000 ? R.id.bitrate4000 : R.id.bitrate2500);
         int index = decoderNames.indexOf(prefs.getString("decoder", ""));
         decoderSpinner.setSelection(index < 0 ? 0 : index + 1);
+        touchCheck.setChecked(prefs.getBoolean("touch", true));
+        keyboardEnabled = prefs.getBoolean("keyboard_enabled", true);
+        keyboardCheck.setChecked(keyboardEnabled);
+        trackpadMode = prefs.getBoolean("trackpad_mode", true);
     }
 
     private void setUpDecoderChoices() {
@@ -357,9 +448,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void showPanel(String error) {
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
         panel.setVisibility(View.VISIBLE);
         overlay.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
+        kbdFab.setVisibility(View.GONE);
         if (error == null) {
             status.setVisibility(View.GONE);
         } else {
@@ -416,7 +510,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         pinInput.requestFocus();
     }
 
-    // ---- Streaming lifecycle ----
+    // The compose bar lives in its own bottom-gravity ADJUST_RESIZE Dialog so the fullscreen
+    // SurfaceView here never pans, resizes, or flickers when the soft keyboard opens.
+    private void setStreamingSoftInputMode() {
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+    }
 
     private void startStreaming(Request r) {
         hideKeyboard();
@@ -428,12 +527,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         rttMs = -1;
         videoConfigAtNs = 0;
         tcpBytes = 0;
+        inputState = Protocol.INPUT_UNAVAILABLE;
         discovery.stop();
         panel.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
         showOverlay("Menghubungkan ke " + r.host + "…");
+        setStreamingSoftInputMode();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         enterImmersive();
+        updateKeyboardControlsVisibility();
         if (wifiLock != null) wifiLock.acquire();
         decoder.setPreferredCodec(r.decoder);
 
@@ -448,7 +550,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         DisplayMetrics metrics = displayMetrics();
         control.connect(r.host, r.port, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
-                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, this);
+                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, this);
         hudLastNs = System.nanoTime();
         hudLastRendered = 0;
         hudLastBytes = 0;
@@ -458,7 +560,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void stopStreaming(String error, boolean showPanel) {
         boolean wasStreaming = streaming;
+        closeKeyboardBar();
+        stopTouch(); // releases anything held on the Mac before DISCONNECT goes out
         streaming = false;
+        inputState = Protocol.INPUT_UNAVAILABLE;
+        kbdFab.setVisibility(View.GONE);
         ui.removeCallbacks(hudTicker);
         control.disconnect();
         receiver.stop();
@@ -477,9 +583,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         currentBitrate = bitrate;
         control.updateParams(fps, bitrate);
         prefs.edit().putInt("fps", fps).putInt("bitrate", bitrate).apply();
-        if (request != null) {
-            request = new Request(request.host, request.port, request.tcp, fps, bitrate, request.decoder);
-        }
+        if (request != null) request = request.withParams(fps, bitrate);
         updateHud();
     }
 
@@ -525,14 +629,166 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         long decodeUs = decoder.takeAverageDecodeLatencyUs();
         String codec = decoder.codecName();
         hudText.setText(String.format(Locale.US,
-                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d",
+                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s",
                 transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP", currentFps, mbps,
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
-                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops()));
+                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel()));
         if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon
+        hudMode.setText(trackpadMode ? R.string.hud_mode_trackpad : R.string.hud_mode_touch);
+        hudMode.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
+        hudKeyboard.setText(keyboardEnabled ? R.string.hud_kbd_on : R.string.hud_kbd_off);
+        hudKeyboard.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
+        updateKeyboardControlsVisibility();
         hudFps.setText(currentFps + " fps");
         hudBitrate.setText(String.format(Locale.US, "%.1f Mbps", currentBitrate / 1000.0));
+    }
+
+    private void toggleHud() {
+        if (streaming) hud.setVisibility(hud.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+    }
+
+    // ---- Touch control (main thread) ----
+
+    /** Touches on the video steer the Mac while the host accepts them (in test mode it only logs them). */
+    private boolean touchControlsMac() {
+        return streaming && request != null && request.touch
+                && (inputState == Protocol.INPUT_ACTIVE || inputState == Protocol.INPUT_DRY_RUN);
+    }
+
+    private boolean onVideoTouch(View v, MotionEvent event) {
+        if (!touchControlsMac()) return false; // falls through to the root: double tap shows the HUD
+        // Deliver every touch sample as it arrives: by default Android batches them to the next
+        // display frame (up to 16 ms later) and extrapolates their positions.
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) v.requestUnbufferedDispatch(event);
+        int count = Math.min(event.getPointerCount(), MAX_TOUCH_POINTERS);
+        for (int i = 0; i < count; i++) {
+            touchIds[i] = event.getPointerId(i);
+            touchXs[i] = event.getX(i);
+            touchYs[i] = event.getY(i);
+        }
+        gestures.setViewSize(v.getWidth(), v.getHeight());
+        gestures.onTouch(event.getActionMasked(), event.getActionIndex(), count, touchIds, touchXs, touchYs,
+                event.getEventTime());
+        scheduleGestureWork();
+        return true;
+    }
+
+    /** Arms the long-press timer and, while a flick glides, the per-frame callback. */
+    private void scheduleGestureWork() {
+        ui.removeCallbacks(gestureDeadline);
+        long deadline = gestures.nextDeadline();
+        if (deadline >= 0) ui.postAtTime(gestureDeadline, deadline); // MotionEvent times are uptimeMillis
+        if (gestures.isAnimating() && !gestureFrameScheduled) {
+            gestureFrameScheduled = true;
+            Choreographer.getInstance().postFrameCallback(gestureFrame);
+        }
+    }
+
+    private final Runnable gestureDeadline = new Runnable() {
+        @Override
+        public void run() {
+            gestures.onDeadline(SystemClock.uptimeMillis());
+            scheduleGestureWork();
+        }
+    };
+
+    private final Choreographer.FrameCallback gestureFrame = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            gestureFrameScheduled = false;
+            gestures.onFrame(SystemClock.uptimeMillis());
+            scheduleGestureWork();
+        }
+    };
+
+    /** Ends whatever gesture is open on the Mac and stops the timers. */
+    private void stopTouch() {
+        gestures.cancel();
+        ui.removeCallbacks(gestureDeadline);
+        if (gestureFrameScheduled) {
+            Choreographer.getInstance().removeFrameCallback(gestureFrame);
+            gestureFrameScheduled = false;
+        }
+    }
+
+    private final TouchGestures.Sink touchSink = new TouchGestures.Sink() {
+        @Override
+        public void pointer(int action, int button, int x, int y) {
+            control.sendPointer(action, button, x, y);
+        }
+
+        @Override
+        public void moveRel(int dx, int dy) {
+            control.sendMoveRel(dx, dy);
+        }
+
+        @Override
+        public void scroll(int phase, int dx, int dy, int x, int y) {
+            control.sendScroll(phase, dx, dy, x, y);
+        }
+
+        @Override
+        public void swipe(int fingers, int direction, int x, int y) {
+            control.sendSwipe(fingers, direction, x, y);
+        }
+
+        @Override
+        public void toggleHud() {
+            MainActivity.this.toggleHud();
+        }
+
+        @Override
+        public void longPressed() {
+            video.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        }
+
+        @Override
+        public void dragStarted() {
+            video.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        }
+    };
+
+    private void applyInputState(int state) {
+        if (!streaming) return;
+        int previous = inputState;
+        inputState = state;
+        if (!touchControlsMac()) {
+            stopTouch();
+            closeKeyboardBar();
+        }
+        updateKeyboardControlsVisibility();
+        if (request == null || !request.touch || state == announcedInputState) return;
+        announcedInputState = state;
+        String message;
+        switch (state) {
+            case Protocol.INPUT_ACTIVE:
+                message = (previous == Protocol.INPUT_NEEDS_PERMISSION ? "Izin diberikan. " : "")
+                        + "Sentuh aktif: ketuk = klik, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll, "
+                        + "geser tiga jari = Mission Control/Exposé/Spaces, ketuk tiga jari = info.";
+                break;
+            case Protocol.INPUT_DRY_RUN:
+                message = "Mode uji: sentuhan hanya dicatat di terminal Mac, tidak menggerakkan apa pun. Ketuk tiga jari = info.";
+                break;
+            case Protocol.INPUT_NEEDS_PERMISSION:
+                message = "Agar sentuh berfungsi, di Mac buka System Settings > Privacy & Security > Accessibility "
+                        + "dan izinkan aplikasi yang menjalankan tabmon-host (mis. Terminal).";
+                break;
+            default:
+                message = "Mac ini tidak menerima sentuhan (tabmon-host versi lama, atau dijalankan dengan --no-input).";
+                break;
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private String touchLabel() {
+        if (request == null || !request.touch) return "mati (pilihan di tablet)";
+        switch (inputState) {
+            case Protocol.INPUT_ACTIVE: return trackpadMode ? "aktif (Trackpad)" : "aktif (Sentuh)";
+            case Protocol.INPUT_DRY_RUN: return "mode uji (hanya dicatat)";
+            case Protocol.INPUT_NEEDS_PERMISSION: return "menunggu izin Accessibility di Mac";
+            default: return "tidak didukung host";
+        }
     }
 
     // ---- ControlClient.Listener (control thread) ----
@@ -600,6 +856,29 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void run() {
                 video.getHolder().setFixedSize(session.width, session.height);
                 layoutVideo();
+                applyInputState(session.inputState);
+            }
+        });
+    }
+
+    @Override
+    public void onInputState(final int state) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                applyInputState(state);
+            }
+        });
+    }
+
+    @Override
+    public void onShowKeyboard() {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (streaming && touchControlsMac() && keyboardEnabled && !kbdOpen) {
+                    openKeyboardBar();
+                }
             }
         });
     }
@@ -704,19 +983,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        stopTouch();
         decoder.setSurface(null); // must finish before the surface goes away
     }
 
     /** Fit the stream's aspect ratio inside the screen, centred (letterbox if they differ). */
     private void layoutVideo() {
-        int width = root.getWidth();
-        int height = root.getHeight();
+        DisplayMetrics metrics = displayMetrics();
+        int width = Math.max(metrics.widthPixels, metrics.heightPixels);
+        int height = Math.min(metrics.widthPixels, metrics.heightPixels);
         if (width == 0 || height == 0) return;
         float scale = Math.min(width / (float) videoWidth, height / (float) videoHeight);
         int w = Math.round(videoWidth * scale);
         int h = Math.round(videoHeight * scale);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) video.getLayoutParams();
-        if (params.width != w || params.height != h) {
+        if (params.width != w || params.height != h || params.gravity != Gravity.CENTER) {
             params.width = w;
             params.height = h;
             params.gravity = Gravity.CENTER;
@@ -755,6 +1036,128 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @SuppressWarnings("deprecation")
     private void exitImmersive() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    // ---- Virtual keyboard compose bar (tablet only, above soft keyboard) ----
+
+    private void setKeyboardEnabled(boolean enabled) {
+        keyboardEnabled = enabled;
+        prefs.edit().putBoolean("keyboard_enabled", enabled).apply();
+        if (!enabled) closeKeyboardBar();
+        updateKeyboardControlsVisibility();
+    }
+
+    private void updateKeyboardControlsVisibility() {
+        boolean canUse = touchControlsMac() && keyboardEnabled;
+        kbdFab.setVisibility(canUse && !kbdOpen ? View.VISIBLE : View.GONE);
+        if (!canUse && kbdOpen) closeKeyboardBar();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void openKeyboardBar() {
+        if (!touchControlsMac() || !keyboardEnabled) return;
+        if (kbdDialog == null) {
+            final Dialog dialog = new Dialog(this);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setContentView(R.layout.keyboard_bar);
+            dialog.setCanceledOnTouchOutside(false);
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                window.setGravity(Gravity.BOTTOM);
+                window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+            }
+            kbdInput = (EditText) dialog.findViewById(R.id.kbdInput);
+            dialog.findViewById(R.id.kbdSend).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sendComposedText();
+                }
+            });
+            dialog.findViewById(R.id.kbdEnter).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (touchControlsMac()) control.sendKey(Protocol.KEY_RETURN);
+                }
+            });
+            dialog.findViewById(R.id.kbdBackspace).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (touchControlsMac()) control.sendKey(Protocol.KEY_BACKSPACE);
+                }
+            });
+            dialog.findViewById(R.id.kbdClose).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    closeKeyboardBar();
+                }
+            });
+            kbdInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                @Override
+                public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                    if (actionId == EditorInfo.IME_ACTION_SEND) {
+                        sendComposedText();
+                        return true;
+                    }
+                    return false;
+                }
+            });
+            dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                @Override
+                public void onDismiss(DialogInterface d) {
+                    if (kbdOpen) closeKeyboardBar();
+                }
+            });
+            kbdDialog = dialog;
+        }
+        kbdOpen = true;
+        kbdFab.setVisibility(View.GONE);
+        kbdDialog.show();
+        kbdInput.requestFocus();
+        // Open the IME explicitly once the dialog window is attached; using STATE_HIDDEN on the
+        // window lets hideSoftInputFromWindow close it reliably when the user taps ×.
+        kbdInput.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!kbdOpen || kbdInput == null) return;
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(kbdInput, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
+
+    private void closeKeyboardBar() {
+        kbdOpen = false;
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (kbdInput != null) {
+            // Hide using the dialog EditText's own window token BEFORE dismissing the dialog,
+            // otherwise Android ignores the request and leaves the soft keyboard stuck open.
+            if (imm != null && kbdInput.getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(kbdInput.getWindowToken(), 0);
+            }
+            kbdInput.setText(""); // never keep typed text around after closing
+            kbdInput.clearFocus();
+        }
+        if (kbdDialog != null && kbdDialog.isShowing()) {
+            kbdDialog.dismiss();
+        }
+        if (imm != null && root.getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(root.getWindowToken(), 0);
+        }
+        if (streaming) enterImmersive();
+        updateKeyboardControlsVisibility();
+    }
+
+    private void sendComposedText() {
+        if (!touchControlsMac()) return;
+        String text = kbdInput.getText().toString();
+        if (text.isEmpty()) return;
+        control.sendText(text, false);
+        kbdInput.setText(""); // never retain sent text in the input bar
     }
 
     private void hideKeyboard() {

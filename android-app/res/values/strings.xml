@@ -22,8 +22,21 @@
     <string name="decoder">Decoder</string>
     <string name="decoder_auto">Otomatis (hardware dulu)</string>
     <string name="connect">Hubungkan</string>
-    <string name="usage_hint">Saat streaming: ketuk dua kali untuk info &amp; tombol putus. Tombol Kembali = putus.</string>
-    <string name="security_hint">Video dikirim tanpa enkripsi. Pakai hanya di Wi-Fi pribadi yang tepercaya.</string>
+    <string name="touch_label">Sentuh</string>
+    <string name="touch_check">Sentuh layar mengontrol Mac</string>
+    <string name="keyboard_check">Aktifkan tombol keyboard virtual</string>
+    <string name="usage_hint">Ketuk tiga jari membuka info, ganti mode (Trackpad / Sentuh), dan toggle keyboard virtual. Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja, ketuk = klik, ketuk-lalu-geser = drag. Mode Sentuh: sentuhan langsung di posisi layar.</string>
+    <string name="security_hint">Video, sentuhan, dan teks keyboard dikirim tanpa enkripsi. Pakai hanya di Wi-Fi pribadi yang tepercaya; hindari mengetik kata sandi di jaringan bersama.</string>
+    <string name="hud_mode_trackpad">Mode: Trackpad</string>
+    <string name="hud_mode_touch">Mode: Sentuh</string>
+    <string name="hud_kbd_on">Keyboard: Aktif</string>
+    <string name="hud_kbd_off">Keyboard: Mati</string>
+    <string name="kbd_fab">⌨</string>
+    <string name="kbd_hint">Ketik teks untuk dikirim ke Mac…</string>
+    <string name="kbd_send">Kirim</string>
+    <string name="kbd_enter">↵</string>
+    <string name="kbd_backspace">⌫</string>
+    <string name="kbd_close">×</string>
     <string name="hud_fps">FPS</string>
     <string name="hud_bitrate">Bitrate</string>
     <string name="hud_disconnect">Putuskan</string>

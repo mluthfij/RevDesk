@@ -16,6 +16,7 @@ struct NegotiatedStream: Equatable {
     var fps: Int
     var bitrateKbps: Int
     var transport: TransportMode
+    var inputState: InputState = .unavailable
 }
 
 /// All delegate calls arrive on the control server's queue.
@@ -24,11 +25,17 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, didAuthenticate request: ClientRequest, sessionId: UInt64, stream: NegotiatedStream)
     func controlServer(_ server: ControlServer, didRequestKeyframeFor sessionId: UInt64)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didRequestFps fps: Int, bitrateKbps: Int)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceivePointer pointer: InputPointerPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveScroll scroll: InputScrollPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveSwipe swipe: InputSwipePayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMoveRel moveRel: InputMoveRelPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveText text: InputTextPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
 }
 
 /// TCP control channel: Bonjour advertising, PIN challenge-response, one active tablet,
-/// heartbeats, IDR / parameter requests, and (fallback mode) whole video frames over TCP.
+/// heartbeats, IDR / parameter requests, touch input, and (fallback mode) whole video frames.
 final class ControlServer {
     static let staleAfterNs: UInt64 = 4_000_000_000
     static let handshakeTimeoutNs: UInt64 = 10_000_000_000
@@ -56,7 +63,10 @@ final class ControlServer {
     private let activeLock = NSLock()
     private var activeSnapshot: ClientConnection?
 
-    private static let fromClient: Set<ControlMessageType> = [.hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect]
+    private static let fromClient: Set<ControlMessageType> = [
+        .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
+        .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey,
+    ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String]) {
         self.port = port
@@ -112,6 +122,23 @@ final class ControlServer {
         queue.async { [self] in
             guard let active else { return }
             send(ControlFrame(type: .videoConfig, payload: VideoConfigPayload(sps: sps, pps: pps).encode()), to: active)
+        }
+    }
+
+    /// Tells the tablet whether its touches now reach macOS. Only tablets that asked for touch
+    /// input get it: older ones would not know the message.
+    func sendInputStatus(_ state: InputState, sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilities.contains(.touchInput) else { return }
+            send(ControlFrame(type: .inputStatus, payload: InputStatusPayload(state: state).encode()), to: active)
+        }
+    }
+
+    /// Prompts the tablet to open its virtual keyboard compose bar (if enabled on the tablet).
+    func sendShowKeyboard(sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilities.contains(.touchInput) else { return }
+            send(.showKeyboard, to: active)
         }
     }
 
@@ -228,11 +255,12 @@ final class ControlServer {
             let sessionId = PairingCrypto.generateSessionId()
             client.state = .authenticated(sessionId: sessionId)
             client.sessionId = sessionId
+            client.capabilities = request.hello.capabilities
             setActive(client)
             idrThrottle.reset()
             let ok = AuthOkPayload(
                 sessionId: sessionId, width: UInt16(stream.width), height: UInt16(stream.height),
-                fps: UInt8(stream.fps), transport: stream.transport)
+                fps: UInt8(stream.fps), transport: stream.transport, inputState: stream.inputState)
             send(ControlFrame(type: .authOk, payload: ok.encode()), to: client)
             Log.info("Tablet \(client.ip) terautentikasi: \(stream.width)x\(stream.height) @ \(stream.fps) fps, \(stream.bitrateKbps) kbps, \(stream.transport == .udp ? "UDP" : "TCP")")
             delegate.controlServer(self, didAuthenticate: request, sessionId: sessionId, stream: stream)
@@ -246,6 +274,42 @@ final class ControlServer {
         case (.authenticated(let sessionId), .updateParams):
             let params = try UpdateParamsPayload.decode(frame.payload).validated()
             delegate?.controlServer(self, sessionId: sessionId, didRequestFps: Int(params.fps), bitrateKbps: Int(params.bitrateKbps))
+
+        case (.authenticated(let sessionId), .inputPointer):
+            let pointer = try InputPointerPayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceivePointer: pointer)
+            }
+
+        case (.authenticated(let sessionId), .inputScroll):
+            let scroll = try InputScrollPayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveScroll: scroll)
+            }
+
+        case (.authenticated(let sessionId), .inputSwipe):
+            let swipe = try InputSwipePayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveSwipe: swipe)
+            }
+
+        case (.authenticated(let sessionId), .inputMoveRel):
+            let moveRel = try InputMoveRelPayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveMoveRel: moveRel)
+            }
+
+        case (.authenticated(let sessionId), .inputText):
+            let text = try InputTextPayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveText: text)
+            }
+
+        case (.authenticated(let sessionId), .inputKey):
+            let key = try InputKeyPayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveKey: key)
+            }
 
         case (.authenticated, .ping):
             send(ControlFrame(type: .pong, payload: frame.payload), to: client)
@@ -341,6 +405,7 @@ private final class ClientConnection {
     let createdNs = ControlServer.now()
     var state: State = .awaitingHello
     var sessionId: UInt64?
+    var capabilities: ClientCapabilities = []
     var buffer = Data()
     var lastInboundNs = ControlServer.now()
     var closed = false

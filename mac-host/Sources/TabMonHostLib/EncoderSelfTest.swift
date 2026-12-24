@@ -5,8 +5,8 @@ import TabMonCore
 /// `tabmon-host --selftest-encode <file.h264>`: encodes synthetic NV12 frames through the exact
 /// production encoder path and writes the Annex-B stream, so the encoder settings and the SPS
 /// rewrite can be checked with any decoder (e.g. `ffprobe`) without capture or a tablet.
-enum EncoderSelfTest {
-    static func run(outputPath: String, width: Int = 1_280, height: Int = 800, fps: Int = 60, frames: Int = 180) -> Int32 {
+public enum EncoderSelfTest {
+    public static func run(outputPath: String, width: Int = 1_280, height: Int = 800, fps: Int = 60, frames: Int = 180) -> Int32 {
         var stream = Data()
         var keyframes = 0
         var latencies = [UInt64]()

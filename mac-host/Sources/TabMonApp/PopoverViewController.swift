@@ -1,0 +1,625 @@
+import AppKit
+import Foundation
+import TabMonCore
+
+/// Native AppKit popover shown from the menu bar item. Uses system materials, SF Symbols,
+/// and semantic colors so it adapts automatically to macOS light and dark appearances.
+final class PopoverViewController: NSViewController {
+    private let controller: HostController
+    private let onShowLogs: () -> Void
+    private let onQuit: () -> Void
+
+    private let width: CGFloat = 324
+
+    // Header
+    private let statusDot = NSImageView()
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let powerSwitch = NSSwitch()
+
+    // Error banner
+    private let errorCard = NSBox()
+    private let errorLabel = NSTextField(wrappingLabelWithString: "")
+
+    // Active connection card
+    private let connectionCard = NSBox()
+    private let pinValueLabel = NSTextField(labelWithString: "")
+    private let copyPinButton = NSButton()
+    private let refreshPinButton = NSButton()
+    private let addressValueLabel = NSTextField(labelWithString: "")
+    private let copyAddrButton = NSButton()
+    private let displayValueLabel = NSTextField(labelWithString: "")
+    private let openDisplayButton = NSButton()
+    private let streamRow = NSStackView()
+    private let streamValueLabel = NSTextField(labelWithString: "")
+    private let touchStatusLabel = NSTextField(labelWithString: "")
+
+    // Permissions
+    private let permissionsCard = NSBox()
+    private let screenIcon = NSImageView()
+    private let screenButton = NSButton()
+    private let accessIcon = NSImageView()
+    private let accessButton = NSButton()
+    private let localNetRow = NSStackView()
+
+    // Settings
+    private let touchSwitch = NSSwitch()
+    private let hidpiSwitch = NSSwitch()
+    private let autoStartSwitch = NSSwitch()
+    private let awdlRow = NSBox()
+
+    // Footer
+    private var latestSnapshot: HostController.Snapshot?
+    private var pinCopyTimer: Timer?
+    private var addrCopyTimer: Timer?
+
+    init(controller: HostController, onShowLogs: @escaping () -> Void, onQuit: @escaping () -> Void) {
+        self.controller = controller
+        self.onShowLogs = onShowLogs
+        self.onQuit = onQuit
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func loadView() {
+        let effect = NSVisualEffectView()
+        effect.material = .popover
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.translatesAutoresizingMaskIntoConstraints = false
+        effect.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: effect.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+        ])
+
+        stack.addArrangedSubview(buildHeader())
+        stack.addArrangedSubview(buildErrorCard())
+        stack.addArrangedSubview(buildConnectionCard())
+        stack.addArrangedSubview(buildPermissionsCard())
+        stack.addArrangedSubview(buildSettingsSection())
+        stack.addArrangedSubview(buildAwdlTip())
+        stack.addArrangedSubview(makeSeparator())
+        stack.addArrangedSubview(buildFooter())
+
+        self.view = effect
+        apply(controller.snapshot())
+    }
+
+    func apply(_ snapshot: HostController.Snapshot) {
+        latestSnapshot = snapshot
+        let running = snapshot.host.running
+        let connected = snapshot.host.clientIP != nil
+
+        powerSwitch.state = running ? .on : .off
+
+        // Status line
+        let dotColor: NSColor
+        let statusText: String
+        if snapshot.lastError != nil && !running {
+            dotColor = .systemRed
+            statusText = "Perlu perhatian"
+        } else if !running {
+            dotColor = .tertiaryLabelColor
+            statusText = "Berhenti"
+        } else if connected {
+            let mode = snapshot.host.transport == .tcp ? "TCP" : "UDP"
+            dotColor = .systemGreen
+            statusText = "Tersambung · \(mode)"
+        } else if !snapshot.host.displayOnline {
+            dotColor = .systemOrange
+            statusText = "Menunggu Extend di macOS"
+        } else {
+            dotColor = .systemOrange
+            statusText = "Menunggu tablet"
+        }
+        statusDot.contentTintColor = dotColor
+        statusLabel.stringValue = statusText
+
+        // Error banner
+        if let err = snapshot.lastError, !err.isEmpty {
+            errorCard.isHidden = false
+            errorLabel.stringValue = err
+        } else {
+            errorCard.isHidden = true
+        }
+
+        // Active connection card
+        connectionCard.isHidden = !running
+        pinValueLabel.stringValue = formatPin(snapshot.pin)
+        if let first = snapshot.addresses.first {
+            addressValueLabel.stringValue = "\(first.address):\(snapshot.port)"
+        } else {
+            addressValueLabel.stringValue = "Tidak ada Wi-Fi aktif"
+        }
+        if snapshot.host.displayOnline {
+            displayValueLabel.stringValue = compactDisplay(snapshot.host.displayDescription)
+            openDisplayButton.isHidden = true
+        } else {
+            displayValueLabel.stringValue = "Pilih Extend di macOS"
+            openDisplayButton.isHidden = false
+        }
+
+        if connected, let ip = snapshot.host.clientIP {
+            streamRow.isHidden = false
+            if snapshot.host.actualFps > 0 {
+                streamValueLabel.stringValue = String(
+                    format: "%@ · %d fps · %.1f Mbps", ip, snapshot.host.actualFps, Double(snapshot.host.actualKbps) / 1_000.0
+                )
+            } else {
+                streamValueLabel.stringValue = "\(ip) · layar diam"
+            }
+        } else {
+            streamRow.isHidden = true
+        }
+
+        if !snapshot.inputEnabled {
+            touchStatusLabel.stringValue = "Mati (hanya tampilan)"
+            touchStatusLabel.textColor = .secondaryLabelColor
+        } else if !snapshot.hasAccessibility {
+            touchStatusLabel.stringValue = "Perlu izin Accessibility"
+            touchStatusLabel.textColor = .systemOrange
+        } else if connected {
+            touchStatusLabel.stringValue = "Aktif (klik, scroll, swipe 3 jari)"
+            touchStatusLabel.textColor = .systemGreen
+        } else {
+            touchStatusLabel.stringValue = "Siap"
+            touchStatusLabel.textColor = .secondaryLabelColor
+        }
+
+        // Permissions
+        let showPerms = !snapshot.hasScreenRecording || (snapshot.inputEnabled && !snapshot.hasAccessibility) || snapshot.host.localNetworkBlocked
+        permissionsCard.isHidden = !showPerms
+        updatePermissionRow(icon: screenIcon, button: screenButton, granted: snapshot.hasScreenRecording)
+        updatePermissionRow(icon: accessIcon, button: accessButton, granted: snapshot.hasAccessibility)
+        localNetRow.isHidden = !snapshot.host.localNetworkBlocked
+
+        // Settings
+        touchSwitch.state = snapshot.inputEnabled ? .on : .off
+        touchSwitch.isEnabled = !running
+        hidpiSwitch.state = snapshot.hiDPI ? .on : .off
+        hidpiSwitch.isEnabled = !running
+        autoStartSwitch.state = snapshot.autoStart ? .on : .off
+
+        // AWDL tip
+        awdlRow.isHidden = !(running && snapshot.awdlActive)
+
+        // Defer size refresh outside any active AppKit layout pass to avoid recursion warnings.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isViewLoaded else { return }
+            self.preferredContentSize = self.view.fittingSize
+        }
+    }
+
+    // MARK: - Sections
+
+    private func buildHeader() -> NSView {
+        let appIcon = NSImageView(image: symbol("display.2", size: 20, weight: .semibold))
+        appIcon.contentTintColor = .labelColor
+        appIcon.setContentHuggingPriority(.required, for: .horizontal)
+
+        let title = NSTextField(labelWithString: "TabMon")
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = .labelColor
+
+        statusDot.image = symbol("circle.fill", size: 7, weight: .regular)
+        statusDot.setContentHuggingPriority(.required, for: .horizontal)
+
+        statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        statusLabel.textColor = .secondaryLabelColor
+
+        let statusLine = NSStackView(views: [statusDot, statusLabel])
+        statusLine.orientation = .horizontal
+        statusLine.alignment = .centerY
+        statusLine.spacing = 5
+
+        let titles = NSStackView(views: [title, statusLine])
+        titles.orientation = .vertical
+        titles.alignment = .leading
+        titles.spacing = 1
+
+        powerSwitch.controlSize = .small
+        powerSwitch.target = self
+        powerSwitch.action = #selector(onTogglePower)
+        powerSwitch.setAccessibilityLabel("Aktifkan atau matikan TabMon")
+
+        let row = NSStackView(views: [appIcon, titles, NSView(), powerSwitch])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
+        return row
+    }
+
+    private func buildErrorCard() -> NSView {
+        configureCard(errorCard, fill: NSColor.systemRed.withAlphaComponent(0.10))
+        errorLabel.font = .systemFont(ofSize: 11)
+        errorLabel.textColor = .systemRed
+        errorLabel.maximumNumberOfLines = 4
+        errorLabel.translatesAutoresizingMaskIntoConstraints = false
+        guard let content = errorCard.contentView else { return errorCard }
+        content.addSubview(errorLabel)
+        NSLayoutConstraint.activate([
+            errorLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+            errorLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            errorLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            errorLabel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+        ])
+        return errorCard
+    }
+
+    private func buildConnectionCard() -> NSView {
+        configureCard(connectionCard, fill: NSColor.quaternaryLabelColor.withAlphaComponent(0.14))
+
+        let pinCaption = makeCaption("PIN PAIRING")
+        pinValueLabel.font = .monospacedDigitSystemFont(ofSize: 26, weight: .semibold)
+        pinValueLabel.textColor = .labelColor
+        pinValueLabel.isSelectable = true
+
+        configureIconButton(copyPinButton, icon: "doc.on.doc", label: "Salin PIN", action: #selector(onCopyPin))
+        configureIconButton(refreshPinButton, icon: "arrow.clockwise", label: "Buat PIN baru", action: #selector(onRefreshPin))
+
+        let pinValueRow = NSStackView(views: [pinValueLabel, NSView(), copyPinButton, refreshPinButton])
+        pinValueRow.orientation = .horizontal
+        pinValueRow.alignment = .centerY
+        pinValueRow.spacing = 6
+
+        configureIconButton(copyAddrButton, icon: "doc.on.doc", label: "Salin alamat Mac", action: #selector(onCopyAddress))
+        addressValueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        addressValueLabel.textColor = .labelColor
+        addressValueLabel.isSelectable = true
+
+        let addrRow = makeInfoRow(label: "Alamat", valueView: addressValueLabel, trailing: copyAddrButton)
+
+        displayValueLabel.font = .systemFont(ofSize: 11.5)
+        displayValueLabel.textColor = .secondaryLabelColor
+        displayValueLabel.lineBreakMode = .byTruncatingTail
+        openDisplayButton.title = "Displays…"
+        openDisplayButton.isBordered = false
+        openDisplayButton.font = .systemFont(ofSize: 11, weight: .medium)
+        openDisplayButton.contentTintColor = .controlAccentColor
+        openDisplayButton.target = self
+        openDisplayButton.action = #selector(onOpenDisplays)
+        let displayRow = makeInfoRow(label: "Layar", valueView: displayValueLabel, trailing: openDisplayButton)
+
+        streamValueLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        streamValueLabel.textColor = .labelColor
+        let sRow = makeInfoRow(label: "Tablet", valueView: streamValueLabel, trailing: nil)
+        streamRow.orientation = .horizontal
+        streamRow.addArrangedSubview(sRow)
+        sRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        touchStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        let touchRow = makeInfoRow(label: "Sentuh", valueView: touchStatusLabel, trailing: nil)
+
+        let body = NSStackView(views: [pinCaption, pinValueRow, makeSeparator(), addrRow, displayRow, streamRow, touchRow])
+        body.orientation = .vertical
+        body.alignment = .width
+        body.spacing = 6
+        body.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        body.translatesAutoresizingMaskIntoConstraints = false
+
+        guard let content = connectionCard.contentView else { return connectionCard }
+        content.addSubview(body)
+        NSLayoutConstraint.activate([
+            body.topAnchor.constraint(equalTo: content.topAnchor),
+            body.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            body.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        return connectionCard
+    }
+
+    private func buildPermissionsCard() -> NSView {
+        configureCard(permissionsCard, fill: NSColor.systemOrange.withAlphaComponent(0.10))
+
+        let heading = makeCaption("IZIN MACOS")
+        let screenRow = makePermissionRow(
+            icon: screenIcon, title: "Screen Recording", button: screenButton, action: #selector(onGrantScreen)
+        )
+        let accessRow = makePermissionRow(
+            icon: accessIcon, title: "Accessibility (sentuh)", button: accessButton, action: #selector(onGrantAccessibility)
+        )
+
+        let netIcon = NSImageView(image: symbol("wifi.exclamationmark", size: 13, weight: .semibold))
+        netIcon.contentTintColor = .systemOrange
+        netIcon.setContentHuggingPriority(.required, for: .horizontal)
+        let netTitle = NSTextField(labelWithString: "Local Network (UDP)")
+        netTitle.font = .systemFont(ofSize: 12)
+        let netButton = NSButton(title: "Buka…", target: self, action: #selector(onOpenLocalNetwork))
+        netButton.bezelStyle = .rounded
+        netButton.controlSize = .small
+        localNetRow.orientation = .horizontal
+        localNetRow.alignment = .centerY
+        localNetRow.spacing = 8
+        localNetRow.addArrangedSubview(netIcon)
+        localNetRow.addArrangedSubview(netTitle)
+        localNetRow.addArrangedSubview(NSView())
+        localNetRow.addArrangedSubview(netButton)
+
+        let body = NSStackView(views: [heading, screenRow, accessRow, localNetRow])
+        body.orientation = .vertical
+        body.alignment = .width
+        body.spacing = 6
+        body.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+        body.translatesAutoresizingMaskIntoConstraints = false
+
+        guard let content = permissionsCard.contentView else { return permissionsCard }
+        content.addSubview(body)
+        NSLayoutConstraint.activate([
+            body.topAnchor.constraint(equalTo: content.topAnchor),
+            body.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            body.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        return permissionsCard
+    }
+
+    private func buildSettingsSection() -> NSView {
+        touchSwitch.controlSize = .mini
+        touchSwitch.target = self
+        touchSwitch.action = #selector(onToggleTouch)
+        touchSwitch.setAccessibilityLabel("Kontrol sentuh")
+
+        hidpiSwitch.controlSize = .mini
+        hidpiSwitch.target = self
+        hidpiSwitch.action = #selector(onToggleHiDPI)
+        hidpiSwitch.setAccessibilityLabel("Mode Retina HiDPI")
+
+        autoStartSwitch.controlSize = .mini
+        autoStartSwitch.target = self
+        autoStartSwitch.action = #selector(onToggleAutoStart)
+        autoStartSwitch.setAccessibilityLabel("Mulai otomatis saat TabMon dibuka")
+
+        let stack = NSStackView(views: [
+            makeCaption("PENGATURAN"),
+            makeSettingRow(title: "Kontrol sentuh (klik, scroll, swipe)", toggle: touchSwitch),
+            makeSettingRow(title: "Mode Retina (HiDPI)", toggle: hidpiSwitch),
+            makeSettingRow(title: "Mulai otomatis saat dibuka", toggle: autoStartSwitch),
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 7
+        return stack
+    }
+
+    private func buildAwdlTip() -> NSView {
+        configureCard(awdlRow, fill: NSColor.quaternaryLabelColor.withAlphaComponent(0.10))
+        let tip = NSTextField(wrappingLabelWithString: "Tip: matikan AWDL (AirDrop) jika terasa lag periodik.")
+        tip.font = .systemFont(ofSize: 10.5)
+        tip.textColor = .secondaryLabelColor
+        let copyCmd = NSButton(title: "Salin cmd", target: self, action: #selector(onCopyAwdlCmd))
+        copyCmd.bezelStyle = .rounded
+        copyCmd.controlSize = .mini
+
+        let row = NSStackView(views: [tip, copyCmd])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        row.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 8)
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        guard let content = awdlRow.contentView else { return awdlRow }
+        content.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: content.topAnchor),
+            row.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            row.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        return awdlRow
+    }
+
+    private func buildFooter() -> NSView {
+        let logButton = NSButton(title: "Log", target: self, action: #selector(onLogs))
+        logButton.bezelStyle = .inline
+        logButton.controlSize = .small
+        logButton.image = symbol("doc.text", size: 11, weight: .regular)
+        logButton.imagePosition = .imageLeading
+
+        let customPinButton = NSButton(title: "PIN kustom…", target: self, action: #selector(onCustomPin))
+        customPinButton.bezelStyle = .inline
+        customPinButton.controlSize = .small
+
+        let quitButton = NSButton(title: "Keluar", target: self, action: #selector(onQuitClicked))
+        quitButton.bezelStyle = .inline
+        quitButton.controlSize = .small
+        quitButton.keyEquivalent = "q"
+        quitButton.keyEquivalentModifierMask = .command
+
+        let row = NSStackView(views: [logButton, customPinButton, NSView(), quitButton])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
+    // MARK: - Helpers
+
+    private func configureCard(_ box: NSBox, fill: NSColor) {
+        box.boxType = .custom
+        box.borderWidth = 0
+        box.cornerRadius = 9
+        box.fillColor = fill
+        box.contentViewMargins = .zero
+    }
+
+    private func makeCaption(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 10, weight: .semibold)
+        label.textColor = .tertiaryLabelColor
+        return label
+    }
+
+    private func makeSeparator() -> NSBox {
+        let box = NSBox()
+        box.boxType = .separator
+        return box
+    }
+
+    private func makeInfoRow(label: String, valueView: NSView, trailing: NSView?) -> NSStackView {
+        let key = NSTextField(labelWithString: label)
+        key.font = .systemFont(ofSize: 11.5)
+        key.textColor = .secondaryLabelColor
+        key.widthAnchor.constraint(equalToConstant: 48).isActive = true
+
+        var views: [NSView] = [key, valueView, NSView()]
+        if let trailing { views.append(trailing) }
+        let row = NSStackView(views: views)
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        return row
+    }
+
+    private func makePermissionRow(icon: NSImageView, title: String, button: NSButton, action: Selector) -> NSStackView {
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 12)
+        button.title = "Izinkan…"
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.target = self
+        button.action = action
+        let row = NSStackView(views: [icon, label, NSView(), button])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
+    private func updatePermissionRow(icon: NSImageView, button: NSButton, granted: Bool) {
+        icon.image = symbol(granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill", size: 13, weight: .semibold)
+        icon.contentTintColor = granted ? .systemGreen : .systemOrange
+        button.isHidden = granted
+    }
+
+    private func makeSettingRow(title: String, toggle: NSSwitch) -> NSStackView {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .labelColor
+        let row = NSStackView(views: [label, NSView(), toggle])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
+    private func configureIconButton(_ button: NSButton, icon: String, label: String, action: Selector) {
+        button.image = symbol(icon, size: 12, weight: .medium)
+        button.bezelStyle = .texturedRounded
+        button.isBordered = false
+        button.contentTintColor = .secondaryLabelColor
+        button.target = self
+        button.action = action
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+    }
+
+    private func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight) -> NSImage {
+        let cfg = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+        return img ?? NSImage()
+    }
+
+    private func formatPin(_ pin: String) -> String {
+        guard pin.count == 6 else { return pin }
+        let mid = pin.index(pin.startIndex, offsetBy: 3)
+        return "\(pin[..<mid]) \(pin[mid...])"
+    }
+
+    private func compactDisplay(_ description: String) -> String {
+        // Turn "1280x800 pt, 1280x800 px @ 60 Hz, posisi (...)" into "1280×800 @ 60 Hz"
+        if let range = description.range(of: " @ ") {
+            let left = description[..<range.lowerBound].components(separatedBy: ",").first ?? ""
+            let cleaned = left.replacingOccurrences(of: " pt", with: "").replacingOccurrences(of: "x", with: "×")
+            let right = description[range.upperBound...].components(separatedBy: ",").first ?? ""
+            return "\(cleaned) @ \(right)"
+        }
+        return description
+    }
+
+    private func flashCopy(_ button: NSButton, timer: inout Timer?) {
+        button.image = symbol("checkmark", size: 12, weight: .semibold)
+        button.contentTintColor = .systemGreen
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self, weak button] _ in
+            guard let self, let button else { return }
+            button.image = self.symbol("doc.on.doc", size: 12, weight: .medium)
+            button.contentTintColor = .secondaryLabelColor
+        }
+    }
+
+    // MARK: - Actions
+
+    @objc private func onTogglePower() { controller.toggle() }
+
+    @objc private func onCopyPin() {
+        guard let pin = latestSnapshot?.pin else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pin, forType: .string)
+        flashCopy(copyPinButton, timer: &pinCopyTimer)
+    }
+
+    @objc private func onRefreshPin() { controller.regeneratePin() }
+
+    @objc private func onCopyAddress() {
+        guard let snapshot = latestSnapshot, let first = snapshot.addresses.first else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("\(first.address):\(snapshot.port)", forType: .string)
+        flashCopy(copyAddrButton, timer: &addrCopyTimer)
+    }
+
+    @objc private func onOpenDisplays() { controller.openDisplaysSettings() }
+    @objc private func onGrantScreen() { controller.requestScreenRecording() }
+    @objc private func onGrantAccessibility() { controller.requestAccessibility() }
+    @objc private func onOpenLocalNetwork() { controller.openLocalNetworkSettings() }
+    @objc private func onToggleTouch() { controller.inputEnabled = touchSwitch.state == .on }
+    @objc private func onToggleHiDPI() { controller.hiDPI = hidpiSwitch.state == .on }
+    @objc private func onToggleAutoStart() { controller.autoStart = autoStartSwitch.state == .on }
+
+    @objc private func onCopyAwdlCmd() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("sudo ifconfig awdl0 down", forType: .string)
+    }
+
+    @objc private func onLogs() { onShowLogs() }
+    @objc private func onQuitClicked() { onQuit() }
+
+    @objc private func onCustomPin() {
+        let alert = NSAlert()
+        alert.messageText = "PIN Kustom (hanya di memori)"
+        alert.informativeText = "Masukkan 6 digit angka. PIN tidak disimpan ke disk; kosongkan untuk kembali ke PIN acak."
+        alert.addButton(withTitle: "Pakai PIN")
+        alert.addButton(withTitle: "PIN Acak")
+        alert.addButton(withTitle: "Batal")
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 160, height: 24))
+        field.placeholderString = "mis. 123456"
+        field.font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            if !controller.setCustomPin(field.stringValue) {
+                let err = NSAlert()
+                err.messageText = "PIN harus tepat 6 digit angka."
+                err.runModal()
+            }
+        } else if response == .alertSecondButtonReturn {
+            controller.clearCustomPin()
+        }
+    }
+}
