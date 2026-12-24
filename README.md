@@ -181,8 +181,8 @@ aplikasi terbuka.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (57 test);
-  - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 31 test pengenal gerakan sentuh.
+  - `cd mac-host && swift test` (58 test);
+  - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 37 test pengenal gerakan sentuh.
 
 ## Tuning Wi-Fi
 
