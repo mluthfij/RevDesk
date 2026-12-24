@@ -33,6 +33,7 @@ public final class ClientLoopbackTest {
         run("reconnects after the host disappears, then disconnect sends DISCONNECT", ClientLoopbackTest::reconnectAndDisconnect);
         run("touch input: negotiated in HELLO / AUTH_OK, status updates, pointer and scroll", ClientLoopbackTest::touchInput);
         run("audio: CAP_AUDIO, SET_AUDIO, AUDIO_STATUS, TCP and UDP TA frames", ClientLoopbackTest::audioSession);
+        run("remote mode: passphrase auth and WAN connect parameters", ClientLoopbackTest::remotePassphraseSession);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -91,12 +92,16 @@ public final class ClientLoopbackTest {
         }
 
         byte[] handshake(int transport, int inputState, int audioState) throws IOException {
+            return handshake(transport, inputState, audioState, PIN);
+        }
+
+        byte[] handshake(int transport, int inputState, int audioState, String expectedSecret) throws IOException {
             byte[] hello = expect(Protocol.MSG_HELLO);
             byte[] nonce = new byte[32];
             for (int i = 0; i < 32; i++) nonce[i] = (byte) (i * 3);
             send(Protocol.MSG_CHALLENGE, nonce);
             byte[] proof = expect(Protocol.MSG_AUTH_PROOF);
-            check(Arrays.equals(proof, Protocol.computeAuthProof(PIN, nonce)), "client proof is HMAC(pin, nonce)");
+            check(Arrays.equals(proof, Protocol.computeAuthProof(expectedSecret, nonce)), "client proof is HMAC(secret, nonce)");
             byte[] ok = new byte[audioState >= 0 ? 16 : (inputState < 0 ? 14 : 15)];
             if (inputState >= 0) ok[14] = (byte) inputState;
             if (audioState >= 0) ok[15] = (byte) audioState;
@@ -398,6 +403,24 @@ public final class ClientLoopbackTest {
             } finally {
                 control.disconnect();
                 receiver.close();
+            }
+        }
+    }
+
+    static void remotePassphraseSession() throws Exception {
+        String secret = "tabmon-lintas-negara-2026";
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
+            Events events = new Events();
+            ControlClient control = new ControlClient(null);
+            control.connect("127.0.0.1", server.getLocalPort(), secret, 0, 1280, 800, 15, 500, true, true, true, true, events);
+            try (HostSide host = new HostSide(server.accept())) {
+                byte[] hello = host.handshake(Protocol.TRANSPORT_TCP, Protocol.INPUT_ACTIVE, Protocol.AUDIO_OFF, secret);
+                assertEq(hello[6] & 0xFF, 15, "requested 15 fps");
+                assertEq(Protocol.u16(hello, 7), 500, "requested 500 kbps");
+                events.await("auth");
+                check(control.isAuthenticated(), "authenticated with passphrase");
+            } finally {
+                control.disconnect();
             }
         }
     }

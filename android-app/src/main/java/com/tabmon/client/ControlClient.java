@@ -68,12 +68,17 @@ public final class ControlClient {
     }
 
     static final int CONNECT_TIMEOUT_MS = 5_000;
+    static final int REMOTE_CONNECT_TIMEOUT_MS = 10_000;
     static final long HANDSHAKE_TIMEOUT_NS = 5_000_000_000L;
+    static final long REMOTE_HANDSHAKE_TIMEOUT_NS = 20_000_000_000L;
     static final int READ_TICK_MS = 250;
     /** Matches the host: no inbound byte for this long means the link is dead. */
     static final long DEAD_AFTER_NS = 4_000_000_000L;
+    static final long REMOTE_DEAD_AFTER_NS = 12_000_000_000L;
     static final long PING_INTERVAL_MS = 1_000;
+    static final long REMOTE_PING_INTERVAL_MS = 2_000;
     static final long[] BACKOFF_MS = {1_000, 2_000, 4_000};
+    static final long[] REMOTE_BACKOFF_MS = {1_000, 2_000, 4_000, 8_000};
 
     private final ThreadConfigurator threadConfigurator;
     private volatile Connection current;
@@ -93,11 +98,18 @@ public final class ControlClient {
 
     public void connect(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
             int reqBitrateKbps, boolean preferTcp, boolean touchInput, boolean audioCap, Listener listener) {
-        if (!Protocol.isValidPin(pin)) throw new IllegalArgumentException("PIN must be 6 digits");
+        connect(host, port, pin, udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps, preferTcp, touchInput, audioCap, false, listener);
+    }
+
+    public void connect(String host, int port, String secret, int udpPort, int reqWidth, int reqHeight, int reqFps,
+            int reqBitrateKbps, boolean preferTcp, boolean touchInput, boolean audioCap, boolean remoteMode, Listener listener) {
+        if (!Protocol.isValidSecret(secret)) {
+            throw new IllegalArgumentException("Secret must be a 6-digit PIN or 12-128 char passphrase");
+        }
         disconnect();
         int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT : 0) | (audioCap ? Protocol.CAP_AUDIO : 0);
-        Connection connection = new Connection(host, port, pin, preferTcp ? 0 : udpPort, reqWidth, reqHeight, reqFps,
-                reqBitrateKbps, preferTcp, caps, listener);
+        Connection connection = new Connection(Protocol.normalizeHost(host), port, secret, preferTcp ? 0 : udpPort, reqWidth, reqHeight,
+                reqFps, reqBitrateKbps, preferTcp, caps, remoteMode, listener);
         current = connection;
         connection.start();
     }
@@ -183,6 +195,7 @@ public final class ControlClient {
         private volatile int reqBitrateKbps;
         private final boolean preferTcp;
         private final int capabilities;
+        private final boolean remoteMode;
         private final Listener listener;
 
         private final Thread reader;
@@ -205,7 +218,7 @@ public final class ControlClient {
         private boolean tcpAwaitingKeyframe;
 
         Connection(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
-                int reqBitrateKbps, boolean preferTcp, int capabilities, Listener listener) {
+                int reqBitrateKbps, boolean preferTcp, int capabilities, boolean remoteMode, Listener listener) {
             this.host = host;
             this.port = port;
             this.pin = pin;
@@ -216,6 +229,7 @@ public final class ControlClient {
             this.reqBitrateKbps = reqBitrateKbps;
             this.preferTcp = preferTcp;
             this.capabilities = capabilities;
+            this.remoteMode = remoteMode;
             this.listener = listener;
             reader = new Thread(this, "tabmon-control");
             writer = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
@@ -290,7 +304,8 @@ public final class ControlClient {
                 }
                 if (stopped) break;
                 if (wasAuthenticated) failures = 0;
-                long delay = BACKOFF_MS[Math.min(failures, BACKOFF_MS.length - 1)];
+                long[] backoff = remoteMode ? REMOTE_BACKOFF_MS : BACKOFF_MS;
+                long delay = backoff[Math.min(failures, backoff.length - 1)];
                 failures++;
                 notifyState(STATE_RECONNECTING, reason + " — sambung ulang dalam " + delay / 1000 + " dtk");
                 try {
@@ -314,7 +329,11 @@ public final class ControlClient {
             } catch (IOException ignored) {
                 // DSCP is a hint only
             }
-            s.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+            int connectTimeout = remoteMode ? REMOTE_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
+            long handshakeTimeout = remoteMode ? REMOTE_HANDSHAKE_TIMEOUT_NS : HANDSHAKE_TIMEOUT_NS;
+            long deadAfter = remoteMode ? REMOTE_DEAD_AFTER_NS : DEAD_AFTER_NS;
+            long pingInterval = remoteMode ? REMOTE_PING_INTERVAL_MS : PING_INTERVAL_MS;
+            s.connect(new InetSocketAddress(host, port), connectTimeout);
             s.setSoTimeout(READ_TICK_MS);
             out = s.getOutputStream();
             Protocol.ControlFrameReader frames = new Protocol.ControlFrameReader(s.getInputStream());
@@ -322,7 +341,7 @@ public final class ControlClient {
             notifyState(STATE_AUTHENTICATING, "memverifikasi PIN");
             write(Protocol.MSG_HELLO, Protocol.encodeHello(udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps,
                     preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities));
-            long deadline = System.nanoTime() + HANDSHAKE_TIMEOUT_NS;
+            long deadline = System.nanoTime() + handshakeTimeout;
             int type = readBefore(frames, deadline);
             if (type == Protocol.MSG_AUTH_FAIL) throw authFailure(frames);
             if (type != Protocol.MSG_CHALLENGE || frames.payloadLength() != 32) {
@@ -352,15 +371,15 @@ public final class ControlClient {
                 public void run() {
                     post(Protocol.MSG_PING, Protocol.encodePing(nowMs()));
                 }
-            }, 0, PING_INTERVAL_MS, TimeUnit.MILLISECONDS);
+            }, 0, pingInterval, TimeUnit.MILLISECONDS);
             try {
                 long lastInbound = System.nanoTime();
                 while (!stopped) {
                     try {
                         type = frames.read();
                     } catch (SocketTimeoutException tick) {
-                        if (System.nanoTime() - lastInbound > DEAD_AFTER_NS) {
-                            throw new IOException("host tidak menjawab 4 detik");
+                        if (System.nanoTime() - lastInbound > deadAfter) {
+                            throw new IOException("host tidak menjawab " + (deadAfter / 1_000_000_000L) + " detik");
                         }
                         continue;
                     }

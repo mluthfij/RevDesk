@@ -24,12 +24,15 @@ mkdir -p "$OUT"
   "$SRC/UdpVideoReceiver.java" \
   "$SRC/TouchGestures.java" \
   "$SRC/ImaAdpcmDecoder.java" \
+  "$SRC/SavedHostsStore.java" \
   src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
   src/test/java/com/tabmon/client/ClientLoopbackTest.java \
   src/test/java/com/tabmon/client/TouchGesturesTest.java \
-  src/test/java/com/tabmon/client/ImaAdpcmDecoderTest.java
+  src/test/java/com/tabmon/client/ImaAdpcmDecoderTest.java \
+  src/test/java/com/tabmon/client/SavedHostsTest.java
 
 "$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
 "$JAVA" -cp "$OUT" com.tabmon.client.TouchGesturesTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ImaAdpcmDecoderTest
+"$JAVA" -cp "$OUT" com.tabmon.client.SavedHostsTest

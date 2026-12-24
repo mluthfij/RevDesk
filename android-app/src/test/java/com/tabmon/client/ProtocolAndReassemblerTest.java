@@ -53,6 +53,7 @@ public final class ProtocolAndReassemblerTest {
         run("small payload encodings", ProtocolAndReassemblerTest::smallPayloads);
         run("hmac proof matches shared vectors", ProtocolAndReassemblerTest::hmacVectors);
         run("pin validation", ProtocolAndReassemblerTest::pinValidation);
+        run("remote secret, host normalization, and private/overlay checks", ProtocolAndReassemblerTest::remoteValidation);
         run("reader survives byte-by-byte reads and timeouts", ProtocolAndReassemblerTest::readerPartialReads);
         run("reader rejects corrupt headers before buffering", ProtocolAndReassemblerTest::readerRejectsCorrupt);
         run("reader bounds tcp video frames separately", ProtocolAndReassemblerTest::readerVideoBound);
@@ -221,6 +222,39 @@ public final class ProtocolAndReassemblerTest {
         check(!Protocol.isValidPin("12a456"), "letter");
         check(!Protocol.isValidPin("１２３４５６"), "full-width digits");
         check(!Protocol.isValidPin(null), "null");
+    }
+
+    static void remoteValidation() {
+        check(Protocol.isValidSecret("123456"), "6-digit pin");
+        check(Protocol.isValidSecret("tabmon-rumah-aman-2026"), "passphrase");
+        check(Protocol.isValidSecret("123456789012"), "12-char passphrase");
+        check(!Protocol.isValidSecret("1234567"), "7 chars invalid");
+        check(!Protocol.isValidSecret("short-pass"), "10 chars invalid");
+        check(!Protocol.isValidSecret("١٢٣٤٥٦"), "6 non-ASCII digits invalid");
+        check(!Protocol.isValidSecret("valid-prefix\nnewline"), "newline rejected");
+        check(!Protocol.isValidSecret("valid-prefix\0nul"), "nul rejected");
+        StringBuilder tooLong = new StringBuilder();
+        for (int i = 0; i < 129; i++) tooLong.append('a');
+        check(!Protocol.isValidSecret(tooLong.toString()), "129 bytes rejected");
+
+        assertEq(Protocol.normalizeHost("  [fd00::1]  "), "fd00::1", "ipv6 bracket strip");
+        assertEq(Protocol.normalizeHost("192.168.1.7"), "192.168.1.7", "ipv4 unchanged");
+
+        check(Protocol.isPrivateOrOverlayAddress("192.168.1.7"), "rfc1918 192.168");
+        check(Protocol.isPrivateOrOverlayAddress("10.147.17.5"), "zerotier/rfc1918 10");
+        check(Protocol.isPrivateOrOverlayAddress("172.16.5.2"), "rfc1918 172.16");
+        check(Protocol.isPrivateOrOverlayAddress("100.64.0.1"), "cgnat start");
+        check(Protocol.isPrivateOrOverlayAddress("100.127.255.254"), "cgnat end");
+        check(Protocol.isPrivateOrOverlayAddress("[fd12:3456::1]"), "ipv6 ULA");
+        check(Protocol.isPrivateOrOverlayAddress("fe80::1"), "ipv6 link-local");
+        check(Protocol.isPrivateOrOverlayAddress("macbook.local"), "hostname allowed");
+        check(!Protocol.isPrivateOrOverlayAddress("1.1.1.1"), "public ipv4 flagged");
+        check(!Protocol.isPrivateOrOverlayAddress("100.63.255.255"), "below cgnat flagged");
+        check(!Protocol.isPrivateOrOverlayAddress("100.128.0.1"), "above cgnat flagged");
+        check(!Protocol.isPrivateOrOverlayAddress("172.32.0.1"), "above 172.31 flagged");
+        check(!Protocol.isPrivateOrOverlayAddress("2404:c0:2c23::1"), "public ipv6 flagged");
+
+        assertEq(Protocol.MIN_BITRATE_KBPS, 500, "min bitrate 500 kbps");
     }
 
     // ---- ControlFrameReader ----

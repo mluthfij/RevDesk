@@ -47,7 +47,7 @@ public final class Protocol {
     public static final int DEFAULT_HEIGHT = 800;
     public static final int DEFAULT_FPS = 60;
     public static final int DEFAULT_BITRATE_KBPS = 2_500;
-    public static final int MIN_BITRATE_KBPS = 1_000;
+    public static final int MIN_BITRATE_KBPS = 500;
     public static final int MAX_BITRATE_KBPS = 6_000;
 
     public static final int MSG_HELLO = 0x01;
@@ -607,6 +607,90 @@ public final class Protocol {
             if (c < '0' || c > '9') return false;
         }
         return true;
+    }
+
+    /** Accepts either a 6-digit ASCII LAN PIN or a passphrase (>= 12 chars, <= 128 UTF-8 bytes, no control chars). */
+    public static boolean isValidSecret(String secret) {
+        if (secret == null) return false;
+        if (isValidPin(secret)) return true;
+        if (secret.codePointCount(0, secret.length()) < 12) return false;
+        byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 128) return false;
+        for (byte b : bytes) {
+            int u = b & 0xFF;
+            if (u < 0x20 || u == 0x7F) return false;
+        }
+        return true;
+    }
+
+    /** Trims whitespace and strips surrounding brackets from IPv6 literals (`[fd00::1]` -> `fd00::1`). */
+    public static String normalizeHost(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.length() > 2 && trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            return trimmed.substring(1, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+
+    /**
+     * Returns true for hostnames, RFC1918 LAN IPv4, loopback, link-local, CGNAT (100.64.0.0/10),
+     * and IPv6 loopback/ULA/link-local addresses. Returns false only for literal public IPs.
+     */
+    public static boolean isPrivateOrOverlayAddress(String rawHost) {
+        String host = normalizeHost(rawHost);
+        if (host.isEmpty()) return true;
+        int pct = host.indexOf('%');
+        if (pct >= 0) host = host.substring(0, pct);
+
+        int[] ipv4 = parseIPv4(host);
+        if (ipv4 != null) {
+            int a = ipv4[0], b = ipv4[1];
+            if (a == 127) return true;
+            if (a == 100 && b >= 64 && b <= 127) return true; // CGNAT / overlay VPN
+            if (a == 10) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+            if (a == 192 && b == 168) return true;
+            if (a == 169 && b == 254) return true;
+            return false;
+        }
+
+        if (host.indexOf(':') >= 0) {
+            String lower = host.toLowerCase(java.util.Locale.US);
+            if ("::1".equals(lower)) return true;
+            if (lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) {
+                return true;
+            }
+            int colon = lower.indexOf(':');
+            if (colon >= 2 && colon <= 4) {
+                try {
+                    int firstGroup = Integer.parseInt(lower.substring(0, colon), 16);
+                    if ((firstGroup & 0xFE00) == 0xFC00) return true; // fc00::/7 ULA
+                } catch (NumberFormatException ignored) {
+                    // fall through as public/unrecognized literal
+                }
+            }
+            return false;
+        }
+        return true; // hostname (e.g. macbook.local or DNS name)
+    }
+
+    private static int[] parseIPv4(String host) {
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) return null;
+        int[] out = new int[4];
+        for (int i = 0; i < 4; i++) {
+            if (parts[i].isEmpty() || parts[i].length() > 3) return null;
+            int val = 0;
+            for (int j = 0; j < parts[i].length(); j++) {
+                char c = parts[i].charAt(j);
+                if (c < '0' || c > '9') return null;
+                val = val * 10 + (c - '0');
+            }
+            if (val > 255) return null;
+            out[i] = val;
+        }
+        return out;
     }
 
     /** HMAC-SHA256(key = UTF-8(pin), message = nonce || "tabmon-v1"). */
