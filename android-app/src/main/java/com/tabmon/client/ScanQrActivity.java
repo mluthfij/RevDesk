@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -93,10 +94,14 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         View reticle = new View(this);
-        int side = Math.round(getResources().getDisplayMetrics().density * 240);
+        float density = getResources().getDisplayMetrics().density;
+        int side = Math.round(density * 240);
+        GradientDrawable frame = new GradientDrawable();
+        frame.setColor(Color.TRANSPARENT);
+        frame.setCornerRadius(density * 12);
+        frame.setStroke(Math.round(density * 3), 0xCC4FC3F7);
+        reticle.setBackground(frame);
         FrameLayout.LayoutParams reticleLp = new FrameLayout.LayoutParams(side, side, Gravity.CENTER);
-        reticle.setBackgroundResource(android.R.drawable.dialog_frame);
-        reticle.setAlpha(0.35f);
         root.addView(reticle, reticleLp);
 
         hint = new TextView(this);
