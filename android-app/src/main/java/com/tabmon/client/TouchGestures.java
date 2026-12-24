@@ -62,14 +62,17 @@ final class TouchGestures {
 
         /** A long press just became a right click: time for haptic feedback. */
         void longPressed();
+
+        /** Trackpad tap-and-drag just locked the left button: subtle haptic feedback. */
+        void dragStarted();
     }
 
     /** Longest multi-finger touch, first finger down to last finger up, that still counts as a tap. */
     static final long MULTI_TAP_MS = 600;
     /** Minimum three-finger centroid travel to trigger a swipe (avoids misfiring on a jittery tap). */
     static final float SWIPE_DP = 40f;
-    /** Tap-then-drag window in trackpad mode. */
-    static final long DOUBLE_TAP_MS = 280;
+    /** Tap-then-drag window in trackpad mode (wider than Android's 300 ms to tolerate Wi-Fi display latency). */
+    static final long DOUBLE_TAP_MS = 400;
 
     /** Momentum loses this factor of its speed every millisecond (iOS's normal deceleration). */
     static final double DECAY_PER_MS = 0.998;
@@ -178,7 +181,7 @@ final class TouchGestures {
         this.sink = sink;
         this.slop = touchSlopPx;
         this.swipeThreshold = Math.max(touchSlopPx * 3f, SWIPE_DP * density);
-        this.tapDragRadius = Math.max(touchSlopPx * 3f, 24f * density);
+        this.tapDragRadius = Math.max(touchSlopPx * 4f, 36f * density);
         this.longPressMs = longPressMs;
         minFlingSpeed = MIN_FLING_DP_PER_MS * density;
         maxFlingSpeed = MAX_FLING_DP_PER_MS * density;
@@ -352,7 +355,8 @@ final class TouchGestures {
                         if (tapDragArmed) {
                             state = DRAGGING_REL;
                             lastTapTime = -1;
-                            sink.pointer(Protocol.POINTER_DOWN_HERE, Protocol.BUTTON_LEFT, 0, 0);
+                            sink.dragStarted();
+                            sink.pointer(Protocol.POINTER_DOWN_DRAG_HERE, Protocol.BUTTON_LEFT, 0, 0);
                         } else {
                             state = MOVING_REL;
                         }

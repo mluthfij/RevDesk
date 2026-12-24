@@ -84,6 +84,8 @@ public final class Protocol {
     /** Press / release at the Mac's current cursor position (trackpad mode). */
     public static final int POINTER_DOWN_HERE = 3;
     public static final int POINTER_UP_HERE = 4;
+    /** Starts a trackpad tap-and-drag at the current cursor with clickState 1 (no double-click side effects). */
+    public static final int POINTER_DOWN_DRAG_HERE = 5;
     public static final int BUTTON_LEFT = 0;
     public static final int BUTTON_RIGHT = 1;
 

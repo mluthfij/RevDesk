@@ -692,6 +692,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         public void longPressed() {
             video.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         }
+
+        @Override
+        public void dragStarted() {
+            video.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        }
     };
 
     private void applyInputState(int state) {

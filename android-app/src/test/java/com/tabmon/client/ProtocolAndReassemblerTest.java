@@ -143,6 +143,8 @@ public final class ProtocolAndReassemblerTest {
                 Protocol.POINTER_DOWN_HERE, "down here");
         assertEq(Protocol.encodeInputPointer(Protocol.POINTER_UP_HERE, Protocol.BUTTON_RIGHT, 0, 0)[0] & 0xFF,
                 Protocol.POINTER_UP_HERE, "up here");
+        assertEq(Protocol.encodeInputPointer(Protocol.POINTER_DOWN_DRAG_HERE, Protocol.BUTTON_LEFT, 0, 0)[0] & 0xFF,
+                Protocol.POINTER_DOWN_DRAG_HERE, "down drag here");
         assertEq(Protocol.encodeInputScroll(Protocol.SCROLL_BEGAN_AT_CURSOR, 0, 0, 0, 0)[0] & 0xFF,
                 Protocol.SCROLL_BEGAN_AT_CURSOR, "scroll began at cursor");
         byte[] status = fromHex(INPUT_STATUS_HEX);

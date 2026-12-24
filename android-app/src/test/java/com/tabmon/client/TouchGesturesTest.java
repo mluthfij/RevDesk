@@ -405,12 +405,12 @@ public final class TouchGesturesTest {
         Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
         f.down(0, 0, 400, 200);
         f.up(60, 0); // first tap
-        f.down(160, 0, 402, 201); // second touch arms tap-and-drag
+        f.down(410, 0, 402, 201); // 350 ms gap: comfortable on a 7" tablet with Wi-Fi latency
         assertEq(f.gestures.nextDeadline(), -1L, "long press suppressed while tap-drag armed");
-        f.move(180, 0, 430, 221); // drag starts at current cursor
-        f.move(200, 0, 460, 221);
-        f.up(220, 0);
-        f.expect("downHere L", "upHere L", "downHere L", "moveRel 28,20", "moveRel 30,0", "upHere L");
+        f.move(430, 0, 430, 221); // drag starts at current cursor with clickState=1
+        f.move(450, 0, 460, 221);
+        f.up(470, 0);
+        f.expect("downHere L", "upHere L", "dragHaptic", "downDragHere L", "moveRel 28,20", "moveRel 30,0", "upHere L");
     }
 
     static void trackpadRightClicks() {
@@ -466,7 +466,7 @@ public final class TouchGesturesTest {
         f.down(160, 0, 400, 200);
         f.move(180, 0, 440, 200);
         f.gestures.setMode(TouchGestures.MODE_TOUCH);
-        f.expect("downHere L", "upHere L", "downHere L", "moveRel 40,0", "upHere L");
+        f.expect("downHere L", "upHere L", "dragHaptic", "downDragHere L", "moveRel 40,0", "upHere L");
         assertEq(f.gestures.getMode(), TouchGestures.MODE_TOUCH, "mode switched");
     }
 
@@ -495,6 +495,8 @@ public final class TouchGesturesTest {
                 log.add("downHere" + which);
             } else if (action == Protocol.POINTER_UP_HERE) {
                 log.add("upHere" + which);
+            } else if (action == Protocol.POINTER_DOWN_DRAG_HERE) {
+                log.add("downDragHere" + which);
             } else {
                 String name = action == Protocol.POINTER_MOVE ? "move" : action == Protocol.POINTER_DOWN ? "down" : "up";
                 log.add(name + which + " " + px(x, W) + "," + px(y, H));
@@ -526,6 +528,11 @@ public final class TouchGesturesTest {
         @Override
         public void longPressed() {
             log.add("haptic");
+        }
+
+        @Override
+        public void dragStarted() {
+            log.add("dragHaptic");
         }
     }
 
