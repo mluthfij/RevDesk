@@ -139,6 +139,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Button hudMode;
     private Button hudKeyboard;
     private Button hudAudio;
+    private Button hudLock;
+    private Button lockBadge;
     private Button hudZoomToggle;
     private Button hudZoomOut;
     private Button hudZoomReset;
@@ -215,6 +217,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int inputState = Protocol.INPUT_UNAVAILABLE;
     /** The host's Protocol.AUDIO_* state for this session. */
     private int audioState = Protocol.AUDIO_UNAVAILABLE;
+    /** The Mac's own keyboard / trackpad lock, as last reported by the host (Protocol.LOCK_*). */
+    private int lockState = Protocol.LOCK_UNAVAILABLE;
     /** Last input state explained in a toast since the user pressed Connect. */
     private int announcedInputState = -1;
     private boolean gestureFrameScheduled;
@@ -242,6 +246,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudMode = (Button) findViewById(R.id.hudMode);
         hudKeyboard = (Button) findViewById(R.id.hudKeyboard);
         hudAudio = (Button) findViewById(R.id.hudAudio);
+        hudLock = (Button) findViewById(R.id.hudLock);
+        lockBadge = (Button) findViewById(R.id.lockBadge);
         hudZoomToggle = (Button) findViewById(R.id.hudZoomToggle);
         hudZoomOut = (Button) findViewById(R.id.hudZoomOut);
         hudZoomReset = (Button) findViewById(R.id.hudZoomReset);
@@ -414,6 +420,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onClick(View v) {
                 setAudioEnabled(!audioEnabled);
                 updateHud();
+            }
+        });
+        hudLock.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                // The host answers with INPUT_LOCK_STATUS; the UI follows that, never the request.
+                if (lockSupported()) control.sendSetInputLock(!Protocol.isLocked(lockState));
+            }
+        });
+        lockBadge.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (lockSupported()) control.sendSetInputLock(false);
             }
         });
         hudZoomToggle.setOnClickListener(new View.OnClickListener() {
@@ -1122,6 +1141,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         tcpBytes = 0;
         inputState = Protocol.INPUT_UNAVAILABLE;
         audioState = Protocol.AUDIO_UNAVAILABLE;
+        lockState = Protocol.LOCK_UNAVAILABLE;
+        updateLockBadge();
         audioPlayer.stop();
         discovery.stop();
         panel.setVisibility(View.GONE);
@@ -1160,6 +1181,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         streaming = false;
         inputState = Protocol.INPUT_UNAVAILABLE;
         audioState = Protocol.AUDIO_UNAVAILABLE;
+        lockState = Protocol.LOCK_UNAVAILABLE; // the host unlocks the Mac when the tablet leaves
+        updateLockBadge();
         audioPlayer.stop();
         resetZoom();
         kbdFab.setVisibility(View.GONE);
@@ -1242,6 +1265,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudKeyboard.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
         hudAudio.setText(audioEnabled ? R.string.hud_audio_on : R.string.hud_audio_off);
         hudAudio.setVisibility(audioSupported() ? View.VISIBLE : View.GONE);
+        hudLock.setText(Protocol.isLocked(lockState) ? R.string.hud_lock_off : R.string.hud_lock_on);
+        hudLock.setVisibility(lockSupported() ? View.VISIBLE : View.GONE);
+        updateLockBadge();
         hudZoomToggle.setText(zoomEnabled ? R.string.hud_zoom_on : R.string.hud_zoom_off);
         hudZoomOut.setEnabled(zoomEnabled && zoomScale > ZOOM_MIN);
         hudZoomIn.setEnabled(zoomEnabled && zoomScale < ZOOM_MAX);
@@ -1592,6 +1618,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 video.getHolder().setFixedSize(session.width, session.height);
                 layoutVideo();
                 applyInputState(session.inputState);
+                if (Protocol.isLocked(lockState)) {
+                    // A reconnect is a new session: the host released the lock when the old one dropped.
+                    Toast.makeText(MainActivity.this, "Koneksi sempat putus: kunci Mac sudah dibuka otomatis.",
+                            Toast.LENGTH_LONG).show();
+                }
+                lockState = Protocol.LOCK_UNAVAILABLE; // until the host offers the lock (INPUT_LOCK_STATUS)
+                updateLockBadge();
                 audioState = session.audioState;
                 if (audioSupported() && audioEnabled) {
                     audioPlayer.start();
@@ -1628,6 +1661,64 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 updateHud();
             }
         });
+    }
+
+    @Override
+    public void onInputLockStatus(final int state, final int reason) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming) return;
+                int previous = lockState;
+                lockState = state;
+                String message = lockMessage(previous, state, reason);
+                if (message != null) Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                updateHud();
+            }
+        });
+    }
+
+    private boolean lockSupported() {
+        return streaming && lockState != Protocol.LOCK_UNAVAILABLE;
+    }
+
+    private void updateLockBadge() {
+        boolean locked = streaming && Protocol.isLocked(lockState);
+        lockBadge.setText(lockState == Protocol.LOCK_LOCKED_KEYBOARD_OPEN ? R.string.lock_badge_keyboard_open : R.string.lock_badge);
+        lockBadge.setVisibility(locked ? View.VISIBLE : View.GONE);
+    }
+
+    /** What to tell the user about a lock change, or null when nothing changed for them. */
+    static String lockMessage(int previous, int state, int reason) {
+        boolean wasLocked = Protocol.isLocked(previous);
+        switch (state) {
+            case Protocol.LOCK_LOCKED:
+                if (previous == Protocol.LOCK_LOCKED_KEYBOARD_OPEN) return "Secure Input selesai: keyboard Mac terkunci lagi.";
+                if (wasLocked) return null;
+                return "Mac dikunci: keyboard & trackpad Mac tidak berfungsi, tablet tetap mengontrol. "
+                        + "Buka dengan Ctrl+C di keyboard Mac atau lencana 🔒 di atas.";
+            case Protocol.LOCK_LOCKED_KEYBOARD_OPEN:
+                if (previous == Protocol.LOCK_LOCKED_KEYBOARD_OPEN) return null;
+                return "Mac dikunci, tetapi Secure Input aktif (kolom password): keyboard Mac lolos dan Ctrl+C tidak terbaca. "
+                        + "Trackpad tetap terkunci; buka dari tablet atau 5 klik cepat di trackpad Mac.";
+            case Protocol.LOCK_UNLOCKED:
+                if (reason == Protocol.LOCK_REASON_TAP_FAILED) {
+                    return "Kunci Mac gagal atau dilepas: macOS menolak event tap. Cek izin Accessibility TabMon di Mac.";
+                }
+                if (!wasLocked) return null;
+                switch (reason) {
+                    case Protocol.LOCK_REASON_MAC_SHORTCUT: return "Kunci Mac dibuka dari Mac (Ctrl+C).";
+                    case Protocol.LOCK_REASON_MAC_CLICKS: return "Kunci Mac dibuka dari Mac (5 klik trackpad).";
+                    case Protocol.LOCK_REASON_MENU_BAR: return "Kunci Mac dibuka dari menu bar TabMon.";
+                    default: return "Kunci Mac dibuka.";
+                }
+            default:
+                // Only once the lock had been offered: at connect the touch-permission toast already explains it.
+                if (wasLocked || previous == Protocol.LOCK_UNLOCKED) {
+                    return "Kunci Mac tidak tersedia: sentuhan tablet belum mengontrol Mac.";
+                }
+                return null;
+        }
     }
 
     @Override

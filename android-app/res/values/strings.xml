@@ -63,6 +63,10 @@
     <string name="hud_kbd_off">Keyboard: Mati</string>
     <string name="hud_audio_on">Audio: Aktif</string>
     <string name="hud_audio_off">Audio: Mati</string>
+    <string name="hud_lock_on">Kunci Mac</string>
+    <string name="hud_lock_off">Buka Kunci Mac</string>
+    <string name="lock_badge">🔒 Mac terkunci · ketuk untuk buka</string>
+    <string name="lock_badge_keyboard_open">🔒 Trackpad Mac terkunci, keyboard lolos (Secure Input) · ketuk untuk buka</string>
     <string name="hud_zoom_on">Zoom: Aktif</string>
     <string name="hud_zoom_off">Zoom: Mati</string>
     <string name="hud_zoom_out">−</string>

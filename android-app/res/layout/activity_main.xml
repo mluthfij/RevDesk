@@ -65,6 +65,12 @@
                 android:text="@string/hud_audio_off" />
 
             <Button
+                android:id="@+id/hudLock"
+                style="@style/HudButton"
+                android:text="@string/hud_lock_on"
+                android:visibility="gone" />
+
+            <Button
                 android:id="@+id/hudFps"
                 style="@style/HudButton"
                 android:text="@string/hud_fps" />
@@ -110,6 +116,22 @@
                 android:text="@string/hud_zoom_in" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- Shown only while the Mac's own keyboard and trackpad are locked; tap to unlock. -->
+    <Button
+        android:id="@+id/lockBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="10dp"
+        android:backgroundTint="#E0B45309"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:text="@string/lock_badge"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFFFF"
+        android:textSize="14sp"
+        android:visibility="gone" />
 
     <!-- Floating shortcut to open the staged virtual keyboard bar while streaming. -->
     <Button
