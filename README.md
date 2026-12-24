@@ -9,7 +9,7 @@ Proyek ini terdiri dari dua bagian:
 | Bagian | Isi |
 |---|---|
 | `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
-| `android-app/` | APK Java ringan (~70 KB, tanpa library pihak ketiga): discovery, kontrol TCP, penerima UDP, decoder MediaCodec ke SurfaceView, pengenal gerakan sentuh |
+| `android-app/` | APK Java ringan (~80 KB, tanpa library pihak ketiga): discovery, kontrol TCP, penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh |
 
 Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
 klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
@@ -121,6 +121,7 @@ belum ada). Setelah terpasang, kabel USB boleh dicabut.
    - bitrate 1,5 / 2,5 / 4 Mbps;
    - decoder (Otomatis = hardware dulu);
    - **Sentuh layar mengontrol Mac** (default aktif).
+   - **Putar audio Mac di tablet** (default mati; juga bisa dinyalakan/dimatikan live dari tombol **Audio: Aktif / Mati** di HUD 3 jari).
 4. Saat streaming:
    - HUD dan tombol **Putuskan** muncul dengan **ketuk tiga jari** bila sentuh aktif, atau **ketuk dua kali** bila sentuh mati;
    - tombol Kembali juga memutus sambungan;
@@ -142,6 +143,7 @@ aplikasi terbuka.
 | `lewati` | Frame usang yang dilewati demi frame terbaru |
 | `input penuh` | Decoder tidak sempat menerima frame. Bila terjadi 3 kali dalam 5 detik, aplikasi otomatis turun ke 30 fps dan memberi tahu |
 | `sentuh` | `aktif`; `menunggu izin Accessibility di Mac`; `mode uji` (host `--test-pattern`: sentuhan hanya dicatat di log host); `tidak didukung host` (host versi lama atau `--no-input`); `mati` (dimatikan di tablet) |
+| `audio` | `aktif` (IMA-ADPCM 48 kHz stereo); `mati` (dimatikan di tablet); `tidak didukung host` (host lama atau `--test-pattern`) |
 
 ## Kontrol sentuh
 
@@ -181,8 +183,8 @@ aplikasi terbuka.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (58 test);
-  - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 37 test pengenal gerakan sentuh.
+  - `cd mac-host && swift test` (66 test);
+  - `bash android-app/test.sh`: 25 test protokol/reassembler, 7 test loopback klien, 37 test pengenal gerakan sentuh, dan 3 test decoder IMA-ADPCM.
 
 ## Tuning Wi-Fi
 
@@ -217,6 +219,12 @@ SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitte
   - matikan dan nyalakan Wi-Fi tablet, sambungan pulih sendiri (backoff 1/2/4 detik);
   - restart `tabmon-host` dengan `--pin` yang sama, tablet menyambung lagi;
   - Home lalu buka TabMon lagi, stream lanjut.
+- [ ] **Audio** (host baru):
+  - default awal mati; centang **Putar audio Mac di tablet** lalu putar video/musik di Mac → suara terdengar di tablet tanpa mengganggu video;
+  - ketuk 3 jari → tombol **Audio: Aktif / Mati** mematikan dan menyalakan audio live tanpa reconnect;
+  - speaker Mac tetap bisa menyala (kecilkan/mute manual di Mac bila tidak ingin suara dobel);
+  - uji di mode TCP cadangan dan mode UDP (`TabMon.app`);
+  - tekan Home lalu buka TabMon lagi → audio berhenti saat pause dan kembali jalan saat dibuka lagi.
 - [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
 - [ ] **Sentuh** (setelah izin Accessibility):
   - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;

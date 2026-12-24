@@ -1,7 +1,7 @@
 # Desain Sistem: Streaming Audio Nirkabel TabMon (macOS → SM-T285)
 
 Tanggal: 2026-12-24
-Status: Draft menunggu review spec
+Status: Diimplementasikan (2026-12-24), menunggu uji perangkat akhir oleh pengguna
 Relasi: Melengkapi [2026-12-23-sm-t285-second-monitor-design.md](2026-12-23-sm-t285-second-monitor-design.md)
 Target Perangkat:
 - **Host:** MacBook Pro M1 Pro (`arm64`, macOS 27.2.1, Apple Swift 6.4.4)
