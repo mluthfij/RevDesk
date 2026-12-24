@@ -204,6 +204,33 @@
 
                     <TextView
                         style="@style/SectionLabel"
+                        android:text="@string/paired_macs" />
+
+                    <CheckBox
+                        android:id="@+id/autoConnectCheck"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/auto_connect"
+                        android:textColor="#FFCFD8DC"
+                        android:textSize="14sp" />
+
+                    <LinearLayout
+                        android:id="@+id/pairedMacsList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/pairedMacsEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingTop="4dp"
+                        android:text="@string/paired_macs_empty"
+                        android:textColor="#FF78909C"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        style="@style/SectionLabel"
                         android:text="@string/saved_hosts" />
 
                     <LinearLayout

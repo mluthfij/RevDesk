@@ -50,6 +50,9 @@ import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 import java.util.Map;
 
@@ -156,6 +159,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView publicIpWarning;
     private TextView tunnelTransportNote;
     private TextView usbTransportNote;
+    private LinearLayout pairedMacsList;
+    private TextView pairedMacsEmpty;
+    private CheckBox autoConnectCheck;
+    /** Replaced (never mutated) on the UI thread; read by the control thread for keys. */
+    private volatile List<PairedMacsStore.Entry> pairedMacs = new ArrayList<>();
     private TextView pinLabel;
     private EditText pinInput;
     private CheckBox remoteCheck;
@@ -247,6 +255,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hostEmpty = (TextView) findViewById(R.id.hostEmpty);
         savedHostsList = (LinearLayout) findViewById(R.id.savedHostsList);
         savedHostsEmpty = (TextView) findViewById(R.id.savedHostsEmpty);
+        pairedMacsList = (LinearLayout) findViewById(R.id.pairedMacsList);
+        pairedMacsEmpty = (TextView) findViewById(R.id.pairedMacsEmpty);
+        autoConnectCheck = (CheckBox) findViewById(R.id.autoConnectCheck);
         hostInput = (EditText) findViewById(R.id.hostInput);
         portInput = (EditText) findViewById(R.id.portInput);
         publicIpWarning = (TextView) findViewById(R.id.publicIpWarning);
@@ -267,6 +278,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         video.getHolder().addCallback(this);
         control = new ControlClient(PRIORITIES);
+        control.setPairingKeys(new PairingKeysImpl());
         receiver = new UdpVideoReceiver(PRIORITIES);
         decoder = new H264DecoderRenderer(this);
         audioPlayer = new AudioPlayer();
@@ -278,7 +290,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         setUpDecoderChoices();
         restoreSettings();
         renderSavedHosts();
+        pairedMacs = PairedMacsStore.parse(prefs.getString("paired_macs", ""));
+        autoConnectCheck.setChecked(prefs.getBoolean("auto_connect", true));
+        autoConnectCheck.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                prefs.edit().putBoolean("auto_connect", autoConnectCheck.isChecked()).apply();
+            }
+        });
+        renderPairedMacs();
         syncEndpointMode(false);
+        if (savedInstanceState == null && autoConnectCheck.isChecked() && !pairedMacs.isEmpty()) {
+            final PairedMacsStore.Entry last = PairedMacsStore.sorted(pairedMacs).get(0);
+            ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!streaming) connectToPaired(last);
+                }
+            }, 700);
+        }
         gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
         gestures.setZoomEnabled(zoomEnabled);
 
@@ -324,7 +354,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 transportGroup.check(R.id.transportTcp);
                 fpsGroup.check(R.id.fps60);
                 syncEndpointMode(false);
-                if (Protocol.isValidSecret(pinInput.getText().toString().trim())) {
+                if (Protocol.isValidSecret(pinInput.getText().toString().trim()) || !pairedMacs.isEmpty()) {
                     // PIN already typed: "Kabel USB" means "connect over the cable now".
                     onConnectClicked();
                     return;
@@ -588,7 +618,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     : "Alamat atau URL wss:// tidak valid.");
             return;
         }
-        if (endpoint.useWebSocket) {
+        if (pin.isEmpty() && !pairedMacs.isEmpty()) {
+            // Key-only: the Mac proves it remembers this tablet, or tells us to enter the PIN.
+        } else if (endpoint.useWebSocket) {
             if (!Protocol.isValidTunnelSecret(pin)) {
                 showStatus("Passphrase tunnel wajib 12–128 karakter tanpa karakter kontrol (bukan PIN 6 digit).");
                 return;
@@ -730,6 +762,171 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String host = Protocol.normalizeHost(raw);
         boolean warn = !host.isEmpty() && !Protocol.isPrivateOrOverlayAddress(host);
         publicIpWarning.setVisibility(warn ? View.VISIBLE : View.GONE);
+    }
+
+    // ---- Remembered Macs (pairing) ----
+
+    private void savePairedMacs() {
+        prefs.edit().putString("paired_macs", PairedMacsStore.serialize(pairedMacs)).apply();
+    }
+
+    private byte[] loadOrCreateDeviceId() {
+        byte[] id = DevicePairing.unhex(prefs.getString("device_id", ""));
+        if (id == null || id.length != DevicePairing.ID_SIZE) {
+            id = new byte[DevicePairing.ID_SIZE];
+            new SecureRandom().nextBytes(id);
+            prefs.edit().putString("device_id", DevicePairing.hex(id)).apply();
+        }
+        return id;
+    }
+
+    private void connectToPaired(PairedMacsStore.Entry entry) {
+        if (entry.lastHost.isEmpty()) {
+            showInfo("Belum ada alamat untuk " + entry.name + ". Pilih Mac atau isi alamat, lalu Hubungkan tanpa PIN.");
+            return;
+        }
+        hostInput.setText(entry.lastHost);
+        portInput.setText(String.valueOf(entry.lastPort));
+        remoteCheck.setChecked(entry.remotePreset);
+        if ("USB".equals(entry.lastKind) || "WSS".equals(entry.lastKind)) transportGroup.check(R.id.transportTcp);
+        syncEndpointMode(false);
+        pinInput.setText("");
+        onConnectClicked();
+    }
+
+    private void renderPairedMacs() {
+        pairedMacsList.removeAllViews();
+        SimpleDateFormat date = new SimpleDateFormat("dd/MM/yyyy", Locale.US);
+        float density = getResources().getDisplayMetrics().density;
+        for (final PairedMacsStore.Entry entry : PairedMacsStore.sorted(pairedMacs)) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Math.round(4 * density), 0, Math.round(4 * density));
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView title = new TextView(this);
+            String kind = entry.lastKind.isEmpty() ? "" : "  [" + entry.lastKind + "]";
+            title.setText(entry.name + kind);
+            title.setTextSize(15);
+            title.setTextColor(0xFFECEFF1);
+            title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            TextView detail = new TextView(this);
+            String where = entry.lastHost.isEmpty() ? "" : " · terakhir via " + (entry.lastKind.isEmpty() ? "" : entry.lastKind + " ")
+                    + ("USB".equals(entry.lastKind) ? "kabel" : entry.lastHost + ":" + entry.lastPort);
+            detail.setText("Terpasang " + date.format(new Date(entry.pairedAtMs)) + where);
+            detail.setTextSize(12);
+            detail.setTextColor(0xFF90A4AE);
+            texts.addView(title);
+            texts.addView(detail);
+            texts.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    connectToPaired(entry);
+                }
+            });
+            row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button connect = new Button(this, null, android.R.attr.borderlessButtonStyle);
+            connect.setText("Sambung");
+            connect.setTextColor(0xFF4FC3F7);
+            connect.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    connectToPaired(entry);
+                }
+            });
+            row.addView(connect);
+
+            Button remove = new Button(this, null, android.R.attr.borderlessButtonStyle);
+            remove.setText("Hapus");
+            remove.setTextColor(0xFFFF8A65);
+            remove.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Hapus " + entry.name + "?")
+                            .setMessage("Kunci pairing di tablet ini dihapus; untuk tersambung lagi perlu PIN. "
+                                    + "Hapus juga tablet ini di daftar Perangkat pada Mac bila tidak dipakai lagi.")
+                            .setPositiveButton("Hapus", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface dialog, int which) {
+                                    pairedMacs = PairedMacsStore.remove(pairedMacs, entry.hostIdHex);
+                                    savePairedMacs();
+                                    renderPairedMacs();
+                                }
+                            })
+                            .setNegativeButton("Batal", null)
+                            .show();
+                }
+            });
+            row.addView(remove);
+            pairedMacsList.addView(row);
+        }
+        pairedMacsEmpty.setVisibility(pairedMacs.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    /** Runs on the control thread; every change is applied on the UI thread. */
+    private final class PairingKeysImpl implements ControlClient.PairingKeys {
+        private final byte[] id = loadOrCreateDeviceId();
+
+        @Override public byte[] deviceId() { return id; }
+
+        @Override public String deviceName() {
+            String model = Build.MODEL == null ? "Tablet" : Build.MODEL.replace('_', '-');
+            return model.isEmpty() ? "Tablet" : model;
+        }
+
+        @Override public byte[] keyFor(byte[] hostId) {
+            PairedMacsStore.Entry e = PairedMacsStore.find(pairedMacs, DevicePairing.hex(hostId));
+            return e == null ? null : DevicePairing.unhex(e.keyHex);
+        }
+
+        @Override public void onPaired(final byte[] hostId, final String hostName, final byte[] deviceKey) {
+            final long now = System.currentTimeMillis();
+            final PairedMacsStore.Entry entry = new PairedMacsStore.Entry(DevicePairing.hex(hostId), hostName,
+                    DevicePairing.hex(deviceKey), now, now, "", 0, "", false);
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    pairedMacs = PairedMacsStore.upsert(pairedMacs, entry);
+                    savePairedMacs();
+                    renderPairedMacs();
+                }
+            });
+        }
+
+        @Override public void onForgotten(final byte[] hostId) {
+            final String idHex = DevicePairing.hex(hostId);
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    pairedMacs = PairedMacsStore.remove(pairedMacs, idHex);
+                    savePairedMacs();
+                    renderPairedMacs();
+                }
+            });
+        }
+
+        @Override public void onAuthenticatedWith(final byte[] hostId, final String hostName, int status) {
+            if (status == DevicePairing.STATUS_NOT_SAVED) return;
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    Request r = request;
+                    PairedMacsStore.Entry e = PairedMacsStore.find(pairedMacs, DevicePairing.hex(hostId));
+                    if (e == null || r == null) return;
+                    PairedMacsStore.Entry updated = e.withLastEndpoint(r.endpoint.displayHost(), r.endpoint.port,
+                            PairedMacsStore.kindOf(r.endpoint, r.remoteMode), r.remoteMode, System.currentTimeMillis());
+                    if (hostName != null && !hostName.isEmpty()) updated = updated.withName(hostName);
+                    pairedMacs = PairedMacsStore.upsert(pairedMacs, updated);
+                    savePairedMacs();
+                    renderPairedMacs();
+                }
+            });
+        }
+
     }
 
     private void renderSavedHosts() {

@@ -38,6 +38,9 @@
     <string name="decoder_auto">Otomatis (hardware dulu)</string>
     <string name="connect">Hubungkan</string>
     <string name="scan_qr">Scan QR</string>
+    <string name="paired_macs">Mac terpasang</string>
+    <string name="auto_connect">Sambung otomatis ke Mac terakhir saat aplikasi dibuka</string>
+    <string name="paired_macs_empty">Belum ada. Masuk sekali dengan PIN (atau scan QR), lalu tablet tersambung tanpa PIN.</string>
     <string name="usb_connect">Kabel USB</string>
     <string name="usb_hint">Mode Kabel USB terisi (127.0.0.1). Ketik PIN dari menu TabMon di Mac lalu ketuk Hubungkan, atau scan QR tab USB.</string>
     <string name="qr_scan_hint">Arahkan kamera ke kode QR di popover TabMon Mac</string>
