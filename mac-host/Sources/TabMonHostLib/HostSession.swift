@@ -153,6 +153,12 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         server = ControlServer(
             port: config.port, pin: config.pin, serviceName: config.serviceName,
             txtRecord: ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"])
+        injector.onTextInputFocused = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, let sessionId = self.client?.sessionId else { return }
+                self.server.sendShowKeyboard(sessionId: sessionId)
+            }
+        }
     }
 
     // MARK: - Lifecycle (main queue)

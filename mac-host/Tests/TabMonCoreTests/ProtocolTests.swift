@@ -443,6 +443,20 @@ final class InputMappingTests: XCTestCase {
         // Long string with emoji and CRLF newline splits without breaking surrogate pairs.
         let segments = InputMapping.splitTextSegments("123456789012345😀\r\nok")
         XCTAssertEqual(segments, [.text("123456789012345"), .text("😀"), .returnKey, .text("ok")])
+
+        XCTAssertEqual(ControlFrame(type: .showKeyboard).encode().hex, "544d011400000000")
+    }
+
+    func testEditableAccessibilityElementClassification() {
+        XCTAssertTrue(InputMapping.isEditableAccessibilityElement(role: "AXTextField", subrole: nil))
+        XCTAssertTrue(InputMapping.isEditableAccessibilityElement(role: "AXTextArea", subrole: nil))
+        XCTAssertTrue(InputMapping.isEditableAccessibilityElement(role: "AXSearchField", subrole: nil))
+        XCTAssertTrue(InputMapping.isEditableAccessibilityElement(role: "AXComboBox", subrole: nil))
+        XCTAssertTrue(InputMapping.isEditableAccessibilityElement(role: "AXGroup", subrole: "AXSecureTextField"))
+        XCTAssertTrue(InputMapping.isEditableAccessibilityElement(role: "AXGroup", subrole: nil, hasEditableAncestor: true))
+        XCTAssertFalse(InputMapping.isEditableAccessibilityElement(role: "AXTextField", subrole: nil, enabled: false))
+        XCTAssertFalse(InputMapping.isEditableAccessibilityElement(role: "AXButton", subrole: nil))
+        XCTAssertFalse(InputMapping.isEditableAccessibilityElement(role: nil, subrole: nil))
     }
 }
 

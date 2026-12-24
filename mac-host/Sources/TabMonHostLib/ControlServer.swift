@@ -134,6 +134,14 @@ final class ControlServer {
         }
     }
 
+    /// Prompts the tablet to open its virtual keyboard compose bar (if enabled on the tablet).
+    func sendShowKeyboard(sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilities.contains(.touchInput) else { return }
+            send(.showKeyboard, to: active)
+        }
+    }
+
     /// TCP fallback video. Called from the encoder's output thread. Returns false when the frame
     /// was dropped because older frames are still queued (the caller then forces a keyframe).
     func sendTcpVideoFrame(sessionId: UInt64, frameSeq: UInt32, ptsUs: UInt64, isKeyframe: Bool, data: Data) -> Bool {

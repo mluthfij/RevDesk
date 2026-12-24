@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import TabMonCore
@@ -20,6 +21,9 @@ public final class InputInjector: @unchecked Sendable {
     }
 
     public static var isPermitted: Bool { CGPreflightPostEventAccess() }
+
+    /// Called on `queue` when a tablet left-click focuses an editable text field on macOS.
+    var onTextInputFocused: (() -> Void)?
 
     /// Shows macOS' own prompt pointing at Privacy & Security → Accessibility (once per app).
     public static func requestPermission() { _ = CGRequestPostEventAccess() }
@@ -137,9 +141,13 @@ public final class InputInjector: @unchecked Sendable {
                   log: "tekan \(name(p.button))\(p.action == .downDragHere ? " (drag)" : pressedClicks > 1 ? " (klik ke-\(pressedClicks))" : "") di \(describe(point))")
         case .up, .upHere:
             guard let held = pressed else { return }
+            let wasClick = held == .left && movesWhilePressed == 0
             pressed = nil
             mouse(held == .left ? .leftMouseUp : .rightMouseUp, at: point, button: held, clicks: pressedClicks,
                   log: "lepas \(name(held)) di \(describe(point))\(movesWhilePressed > 0 ? " setelah \(movesWhilePressed) gerakan (drag)" : "")")
+            if wasClick, mode == .post {
+                scheduleTextFocusCheck()
+            }
         }
     }
 
@@ -335,6 +343,46 @@ public final class InputInjector: @unchecked Sendable {
         else { return }
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
+    }
+
+    /// Wait briefly after a click so Safari/Chrome/Finder update focus before inspecting AX role.
+    /// Reads metadata only (role/subrole/enabled/editable ancestor); never reads field values.
+    private func scheduleTextFocusCheck() {
+        queue.asyncAfter(deadline: .now() + .milliseconds(90)) { [weak self] in
+            guard let self, self.mode == .post, Self.isFocusedElementEditable() else { return }
+            self.onTextInputFocused?()
+        }
+    }
+
+    private static func isFocusedElementEditable() -> Bool {
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let ref = focusedRef
+        else { return false }
+        let element = ref as! AXUIElement
+
+        var roleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef)
+        let role = roleRef as? String
+
+        var subroleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef)
+        let subrole = subroleRef as? String
+
+        var enabledRef: CFTypeRef?
+        var enabled = true
+        if AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabledRef) == .success,
+           let flag = enabledRef as? Bool {
+            enabled = flag
+        }
+
+        var ancestorRef: CFTypeRef?
+        let hasEditableAncestor = AXUIElementCopyAttributeValue(element, "AXEditableAncestor" as CFString, &ancestorRef) == .success
+            && ancestorRef != nil
+
+        return InputMapping.isEditableAccessibilityElement(
+            role: role, subrole: subrole, enabled: enabled, hasEditableAncestor: hasEditableAncestor)
     }
 
     // MARK: - Helpers

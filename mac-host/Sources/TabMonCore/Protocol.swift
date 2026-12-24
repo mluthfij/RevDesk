@@ -66,6 +66,8 @@ public enum ControlMessageType: UInt8, Sendable {
     case inputText = 0x12
     /// Special key press (Return / Backspace / Tab / Escape), tablet → host.
     case inputKey = 0x13
+    /// Host → tablet: a text input gained focus after a tablet click, open virtual keyboard bar.
+    case showKeyboard = 0x14
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -769,6 +771,23 @@ public enum InputMapping {
             if !current.isEmpty { result.append(.text(current)) }
         }
         return result
+    }
+
+    private static let editableRoles: Set<String> = [
+        "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox",
+    ]
+    private static let editableSubroles: Set<String> = [
+        "AXSearchField", "AXSecureTextField",
+    ]
+
+    /// Pure classification for the focused macOS accessibility element after a tablet click.
+    public static func isEditableAccessibilityElement(
+        role: String?, subrole: String?, enabled: Bool = true, hasEditableAncestor: Bool = false
+    ) -> Bool {
+        guard enabled else { return false }
+        if let role, editableRoles.contains(role) { return true }
+        if let subrole, editableSubroles.contains(subrole) { return true }
+        return hasEditableAncestor
     }
 }
 
