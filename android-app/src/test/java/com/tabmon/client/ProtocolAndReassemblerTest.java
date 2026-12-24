@@ -29,6 +29,8 @@ public final class ProtocolAndReassemblerTest {
     static final String INPUT_STATUS_HEX = "01"; // needs permission
     static final String INPUT_SWIPE_HEX = "03" + "01" + "8000" + "4000"; // 3 fingers, up, (0x8000, 0x4000)
     static final String INPUT_MOVE_REL_HEX = "fed4" + "04b0"; // dx -300, dy 1200
+    static final String INPUT_TEXT_HEX = "01" + "0004" + "68616c6f"; // submitEnter=true, "halo"
+    static final String INPUT_KEY_HEX = "01"; // Return
     static final String UDP_HEADER_HEX = "54560103" + "1122334455667788" + "0a0b0c0d" + "0001" + "0002" + "0000000000bc614e";
     static final String VIDEO_CONFIG_HEX = "0004" + "6742c01f" + "0004" + "68ce3c80";
     static final String PROOF_123456_HEX = "ff8c15304ce699eeaf1c5c3b775441befa89eb67e7f8b84a5f86b69b2d38f92a";
@@ -147,6 +149,17 @@ public final class ProtocolAndReassemblerTest {
                 Protocol.POINTER_DOWN_DRAG_HERE, "down drag here");
         assertEq(Protocol.encodeInputScroll(Protocol.SCROLL_BEGAN_AT_CURSOR, 0, 0, 0, 0)[0] & 0xFF,
                 Protocol.SCROLL_BEGAN_AT_CURSOR, "scroll began at cursor");
+        assertHex(Protocol.encodeInputText("halo", true), INPUT_TEXT_HEX, "input text");
+        assertHex(Protocol.encodeControlFrame(Protocol.MSG_INPUT_TEXT, fromHex(INPUT_TEXT_HEX)),
+                "544d011200000007" + INPUT_TEXT_HEX, "input text frame");
+        assertHex(Protocol.encodeInputKey(Protocol.KEY_RETURN), INPUT_KEY_HEX, "input key");
+        assertHex(Protocol.encodeControlFrame(Protocol.MSG_INPUT_KEY, fromHex(INPUT_KEY_HEX)),
+                "544d011300000001" + INPUT_KEY_HEX, "input key frame");
+        StringBuilder longEmoji = new StringBuilder();
+        for (int i = 0; i < 1_100; i++) longEmoji.append("😀"); // 4400 UTF-8 bytes > 4096
+        byte[] capped = Protocol.encodeInputText(longEmoji.toString(), false);
+        int cappedLen = Protocol.u16(capped, 1);
+        check(cappedLen == 4_096, "emoji text capped cleanly on 4-byte boundary: " + cappedLen);
         byte[] status = fromHex(INPUT_STATUS_HEX);
         assertEq(Protocol.decodeInputStatus(status, 1), Protocol.INPUT_NEEDS_PERMISSION, "status");
         assertEq(Protocol.decodeInputStatus(fromHex("03"), 1), Protocol.INPUT_DRY_RUN, "dry run");
@@ -242,7 +255,7 @@ public final class ProtocolAndReassemblerTest {
         expectWireErrorKind(oversized, Protocol.WireFormatException.TOO_LARGE, "oversized control frame");
         expectWireErrorKind(fromHex("00"), Protocol.WireFormatException.INVALID_MAGIC, "bad first magic byte alone");
         expectWireErrorKind(fromHex("544d0209" + "00000000"), Protocol.WireFormatException.UNSUPPORTED_VERSION, "version 2");
-        expectWireErrorKind(fromHex("544d0112" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x12");
+        expectWireErrorKind(fromHex("544d0114" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x14");
         expectWireErrorKind(fromHex("544d0100" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x00");
         expectWireErrorKind(fromHex("544d0109" + "80000000"), Protocol.WireFormatException.TOO_LARGE, "negative as int");
     }

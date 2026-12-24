@@ -68,6 +68,10 @@ public final class Protocol {
     public static final int MSG_INPUT_SWIPE = 0x10;
     /** Relative cursor motion (trackpad mode), tablet → host. */
     public static final int MSG_INPUT_MOVE_REL = 0x11;
+    /** Staged UTF-8 text typed on the tablet's virtual keyboard bar, tablet → host. */
+    public static final int MSG_INPUT_TEXT = 0x12;
+    /** Special key press (Return / Backspace / Tab / Escape), tablet → host. */
+    public static final int MSG_INPUT_KEY = 0x13;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -105,6 +109,13 @@ public final class Protocol {
 
     /** Positions and distances on the wire are fractions of the video frame, 0..65535. */
     public static final int INPUT_FULL_SCALE = 65_535;
+
+    public static final int MAX_INPUT_TEXT_BYTES = 4_096;
+    public static final int TEXT_FLAG_SUBMIT_ENTER = 1;
+    public static final int KEY_RETURN = 1;
+    public static final int KEY_BACKSPACE = 2;
+    public static final int KEY_TAB = 3;
+    public static final int KEY_ESCAPE = 4;
 
     public static final int TRANSPORT_UDP = 0;
     public static final int TRANSPORT_TCP = 1;
@@ -230,7 +241,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_INPUT_MOVE_REL) {
+                if (type < MSG_HELLO || type > MSG_INPUT_KEY) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -367,6 +378,25 @@ public final class Protocol {
         putU16(p, 0, dx & 0xFFFF);
         putU16(p, 2, dy & 0xFFFF);
         return p;
+    }
+
+    /** Encodes UTF-8 text capped safely at {@link #MAX_INPUT_TEXT_BYTES} without splitting multi-byte chars. */
+    public static byte[] encodeInputText(String text, boolean submitEnter) {
+        byte[] utf8 = (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
+        int len = Math.min(utf8.length, MAX_INPUT_TEXT_BYTES);
+        // Back up off any UTF-8 continuation byte (10xxxxxx) if truncated mid-character.
+        if (len < utf8.length) {
+            while (len > 0 && (utf8[len] & 0xC0) == 0x80) len--;
+        }
+        byte[] p = new byte[3 + len];
+        p[0] = (byte) (submitEnter ? TEXT_FLAG_SUBMIT_ENTER : 0);
+        putU16(p, 1, len);
+        System.arraycopy(utf8, 0, p, 3, len);
+        return p;
+    }
+
+    public static byte[] encodeInputKey(int keyCode) {
+        return new byte[] {(byte) keyCode};
     }
 
     /** A view coordinate as a wire position: 0..65535 across {@code size}, clamped. */

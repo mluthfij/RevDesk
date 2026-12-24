@@ -126,6 +126,16 @@ public final class ControlClient {
         if (connection != null) connection.sendInput(Protocol.MSG_INPUT_MOVE_REL, Protocol.encodeInputMoveRel(dx, dy));
     }
 
+    public void sendText(String text, boolean submitEnter) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_INPUT_TEXT, Protocol.encodeInputText(text, submitEnter));
+    }
+
+    public void sendKey(int keyCode) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_INPUT_KEY, Protocol.encodeInputKey(keyCode));
+    }
+
     public boolean isAuthenticated() {
         Connection connection = current;
         return connection != null && connection.authenticated;

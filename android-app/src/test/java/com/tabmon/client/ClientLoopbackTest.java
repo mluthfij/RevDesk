@@ -313,6 +313,14 @@ public final class ClientLoopbackTest {
                 byte[] moveRel = host.expect(Protocol.MSG_INPUT_MOVE_REL);
                 check(Arrays.equals(moveRel, Protocol.encodeInputMoveRel(-300, 1200)),
                         "relative cursor move payload matches wire format");
+                control.sendText("halo", true);
+                byte[] text = host.expect(Protocol.MSG_INPUT_TEXT);
+                check(Arrays.equals(text, Protocol.encodeInputText("halo", true)),
+                        "text payload matches wire format");
+                control.sendKey(Protocol.KEY_RETURN);
+                byte[] key = host.expect(Protocol.MSG_INPUT_KEY);
+                check(Arrays.equals(key, Protocol.encodeInputKey(Protocol.KEY_RETURN)),
+                        "key payload matches wire format");
             } finally {
                 control.disconnect();
             }
