@@ -1069,7 +1069,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 window.setGravity(Gravity.BOTTOM);
                 window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
             }
             kbdInput = (EditText) dialog.findViewById(R.id.kbdInput);
             dialog.findViewById(R.id.kbdSend).setOnClickListener(new View.OnClickListener() {
@@ -1118,18 +1118,36 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         kbdFab.setVisibility(View.GONE);
         kbdDialog.show();
         kbdInput.requestFocus();
+        // Open the IME explicitly once the dialog window is attached; using STATE_HIDDEN on the
+        // window lets hideSoftInputFromWindow close it reliably when the user taps ×.
+        kbdInput.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!kbdOpen || kbdInput == null) return;
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(kbdInput, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
     }
 
     private void closeKeyboardBar() {
         kbdOpen = false;
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (kbdInput != null) {
+            // Hide using the dialog EditText's own window token BEFORE dismissing the dialog,
+            // otherwise Android ignores the request and leaves the soft keyboard stuck open.
+            if (imm != null && kbdInput.getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(kbdInput.getWindowToken(), 0);
+            }
             kbdInput.setText(""); // never keep typed text around after closing
             kbdInput.clearFocus();
         }
         if (kbdDialog != null && kbdDialog.isShowing()) {
             kbdDialog.dismiss();
         }
-        hideKeyboard();
+        if (imm != null && root.getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(root.getWindowToken(), 0);
+        }
         if (streaming) enterImmersive();
         updateKeyboardControlsVisibility();
     }
