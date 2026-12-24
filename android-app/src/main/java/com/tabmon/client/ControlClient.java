@@ -540,7 +540,7 @@ public final class ControlClient {
                 case Protocol.AUTH_FAIL_BUSY:
                     return new IOException("Mac sedang dipakai tablet lain");
                 case Protocol.AUTH_FAIL_BAD_PIN:
-                    return new FatalAuthException(reason, "PIN salah. Lihat PIN di terminal Mac.");
+                    return new FatalAuthException(reason, "PIN salah. Cek PIN terbaru di menu TabMon di Mac (PIN berganti setiap host dimulai).");
                 case Protocol.AUTH_FAIL_BAD_VERSION:
                     return new FatalAuthException(reason, "Versi protokol beda. Perbarui aplikasi dan tabmon-host.");
                 case Protocol.AUTH_FAIL_RATE_LIMITED:

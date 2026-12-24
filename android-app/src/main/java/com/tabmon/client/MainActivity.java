@@ -324,8 +324,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 transportGroup.check(R.id.transportTcp);
                 fpsGroup.check(R.id.fps60);
                 syncEndpointMode(false);
+                if (Protocol.isValidSecret(pinInput.getText().toString().trim())) {
+                    // PIN already typed: "Kabel USB" means "connect over the cable now".
+                    onConnectClicked();
+                    return;
+                }
                 pinInput.requestFocus();
-                showStatus(getString(R.string.usb_hint));
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(pinInput, InputMethodManager.SHOW_IMPLICIT);
+                showInfo(getString(R.string.usb_hint));
             }
         });
         findViewById(R.id.scanQrButton).setOnClickListener(new View.OnClickListener() {
@@ -839,7 +846,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
+    /** Error/problem message: dark red box. */
     private void showStatus(String message) {
+        status.setBackgroundColor(0xFF3E2723);
+        status.setTextColor(0xFFFFCCBC);
+        status.setText(message);
+        status.setVisibility(View.VISIBLE);
+    }
+
+    /** Neutral guidance (not an error): dark blue box, so hints are not mistaken for failures. */
+    private void showInfo(String message) {
+        status.setBackgroundColor(0xFF0D2A3A);
+        status.setTextColor(0xFFB3E5FC);
         status.setText(message);
         status.setVisibility(View.VISIBLE);
     }

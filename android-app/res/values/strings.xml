@@ -16,7 +16,7 @@
     <string name="pin_label">PIN</string>
     <string name="pin_label_remote">PIN atau Kunci Remote</string>
     <string name="pin_label_tunnel">Passphrase Tunnel (WSS)</string>
-    <string name="pin_hint">6 digit dari terminal Mac</string>
+    <string name="pin_hint">6 digit dari menu TabMon di Mac</string>
     <string name="pin_hint_remote">PIN 6 digit atau passphrase ≥12 karakter</string>
     <string name="pin_hint_tunnel">Minimal 12 karakter dari TabMon Mac</string>
     <string name="tunnel_transport_note">Mode WSS :443 otomatis memakai TCP + TLS (tanpa UDP/VPN).</string>
@@ -39,7 +39,7 @@
     <string name="connect">Hubungkan</string>
     <string name="scan_qr">Scan QR</string>
     <string name="usb_connect">Kabel USB</string>
-    <string name="usb_hint">Mode Kabel USB terisi (127.0.0.1). Masukkan PIN dari Mac atau scan QR tab USB.</string>
+    <string name="usb_hint">Mode Kabel USB terisi (127.0.0.1). Ketik PIN dari menu TabMon di Mac lalu ketuk Hubungkan, atau scan QR tab USB.</string>
     <string name="qr_scan_hint">Arahkan kamera ke kode QR di popover TabMon Mac</string>
     <string name="qr_cancel">Tutup</string>
     <string name="qr_camera_denied">Izin kamera ditolak. Aktifkan izin Kamera untuk TabMon di Pengaturan.</string>
