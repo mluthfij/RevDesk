@@ -1,7 +1,7 @@
 # Desain Sistem: Akses Lintas Jaringan & Remote (Antar Subnet / Antar Negara) TabMon
 
 Tanggal: 2026-12-24
-Status: Draft menunggu review spec
+Status: Diimplementasikan (2026-12-24), menunggu uji lapangan lintas jaringan oleh pengguna
 Relasi: Melengkapi [2026-12-23-sm-t285-second-monitor-design.md](2026-12-23-sm-t285-second-monitor-design.md) dan [2026-12-24-audio-streaming-design.md](2026-12-24-audio-streaming-design.md)
 Target Perangkat:
 - **Host:** MacBook Pro M1 Pro (`arm64`, macOS 27.2.1, Apple Swift 6.4.4)

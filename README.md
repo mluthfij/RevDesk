@@ -9,7 +9,7 @@ Proyek ini terdiri dari dua bagian:
 | Bagian | Isi |
 |---|---|
 | `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
-| `android-app/` | APK Java ringan (~80 KB, tanpa library pihak ketiga): discovery, kontrol TCP, penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh |
+| `android-app/` | APK Java ringan (~84 KB, tanpa library pihak ketiga): discovery, kontrol TCP, penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh, host tersimpan & mode Remote |
 
 Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
 klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
@@ -117,8 +117,10 @@ belum ada). Setelah terpasang, kabel USB boleh dicabut.
 2. Masukkan **PIN** dari terminal Mac, lalu ketuk **Hubungkan** atau tombol Done di keyboard.
 3. Pilihan yang tersedia:
    - transport **UDP** (default, latensi terendah) atau **TCP** (cadangan);
-   - **60 fps** (disarankan; lihat [Tuning Wi-Fi](#tuning-wi-fi)) atau 30 fps;
-   - bitrate 1,5 / 2,5 / 4 Mbps;
+   - **15 / 30 / 60 fps** (disarankan 60 fps di LAN; 15–30 fps di mode Remote/WAN);
+   - bitrate **0,5 / 1 / 1,5 / 2,5 / 4 Mbps**;
+   - **Mode Remote (VPN / lintas jaringan)** — timeout lebih longgar (12 dtk), preset 30 fps / 1 Mbps / TCP / audio mati, dan mendukung passphrase 12–128 karakter;
+   - **Host tersimpan** — ketuk **Simpan host ini** untuk menyimpan label + IP/hostname + port (PIN/passphrase tidak pernah disimpan); tekan lama baris untuk menghapus;
    - decoder (Otomatis = hardware dulu);
    - **Sentuh layar mengontrol Mac** (default aktif).
    - **Putar audio Mac di tablet** (default mati; juga bisa dinyalakan/dimatikan live dari tombol **Audio: Aktif / Mati** di HUD 3 jari).
@@ -183,8 +185,8 @@ aplikasi terbuka.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (66 test);
-  - `bash android-app/test.sh`: 25 test protokol/reassembler, 7 test loopback klien, 37 test pengenal gerakan sentuh, dan 3 test decoder IMA-ADPCM.
+  - `cd mac-host && swift test` (70 test);
+  - `bash android-app/test.sh`: 26 test protokol/reassembler, 8 test loopback klien, 37 test pengenal gerakan sentuh, 3 test decoder IMA-ADPCM, dan 4 test host tersimpan.
 
 ## Tuning Wi-Fi
 
@@ -202,6 +204,20 @@ SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitte
 4. Dekatkan tablet ke router, dan matikan Bluetooth tablet bila tidak dipakai (berbagi radio 2.4 GHz).
 5. **Tetap di 60 fps.** Decoder menahan satu frame, jadi di 60 fps tahanan itu 16,7 ms, sedangkan di 30 fps 33 ms. Turunkan bitrate bila `hilang` sering naik.
 6. Bila decoder kewalahan (`input penuh` naik, `tampil` < 60), coba resolusi lebih kecil, misalnya `--width 1024 --height 640`. Gambar akan diperbesar ke layar tablet dan sedikit lebih lembut. Opsi ini belum diuji di perangkat.
+
+## Memakai dari Jaringan Berbeda (Remote / Antar Negara)
+
+TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enkripsi** agar ringan di SM-T285. Karena itu:
+- **Lintas subnet / VLAN lokal:** tidak perlu VPN. Isi IP Mac secara manual (atau pilih dari **Host tersimpan**). Jika router memblokir UDP lintas subnet, tablet otomatis pindah ke TCP.
+- **Lewat internet / antar negara (tanpa VPS):** gunakan **ZeroTier Personal** (gratis s/d 10 perangkat pribadi, 1 jaringan, *NAT traversal* otomatis + E2EE bawaan):
+  1. Buat akun gratis di `my.zerotier.com` dan buat 1 jaringan (catat **Network ID** 16 digit).
+  2. Di Mac: pasang ZeroTier, join Network ID, lalu setujui (*Authorize*) di dashboard. Alamat IP ZeroTier otomatis muncul di baris **VPN** pada `TabMon.app` dan banner CLI `tabmon-host`.
+  3. Di **SM-T285 (Android 7.1.2 / API 25):** pasang **ZeroTier One v1.12.x** (rilis terbaru v1.14+/v1.16+ sudah mewajibkan Android 8.0 / API 26+). Join Network ID yang sama, lalu *Authorize* di dashboard.
+     - *Catatan keamanan:* `v1.12.x` adalah rilis lama yang tidak lagi mendapat update keamanan terbaru.
+  4. Jalankan host dengan `--remote` (dan opsional `TABMON_SECRET="passphrase-panjang-12+-karakter"` atau tombol **PIN / Kunci…** di `TabMon.app`).
+  5. Di tablet, centang **Mode Remote (VPN / lintas jaringan)**, masukkan IP ZeroTier Mac, simpan ke **Host tersimpan**, masukkan secret, lalu hubungkan.
+- **Alternatif lebih baru (jika punya IP publik/IPv6 rumah atau VPS kecil):** gunakan **WireGuard resmi**, karena masih mendukung penuh **Android 7.0 (API 24+)** dan terus mendapat update keamanan. *(Tailscale & NetBird resmi saat ini wajib Android 8.0 / API 26+.)*
+- **Ekspektasi latensi antar negara:** umumnya **120–300 ms** (RTT internet + ~45 ms decode SM-T285); cocok untuk terminal, dokumen, dashboard, dan kontrol ringan pada **15–30 fps / 0,5–1 Mbps**.
 
 ## Checklist verifikasi di SM-T285
 
@@ -225,6 +241,12 @@ SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitte
   - speaker Mac tetap bisa menyala (kecilkan/mute manual di Mac bila tidak ingin suara dobel);
   - uji di mode TCP cadangan dan mode UDP (`TabMon.app`);
   - tekan Home lalu buka TabMon lagi → audio berhenti saat pause dan kembali jalan saat dibuka lagi.
+- [ ] **Lintas jaringan / Remote (ZeroTier atau hotspot HP):**
+  - lepas SM-T285 dari Wi-Fi rumah dan sambungkan ke hotspot 4G/5G HP (keduanya join jaringan ZeroTier yang sama);
+  - `TabMon.app` / CLI `--remote` menampilkan alamat VPN terpisah dari LAN;
+  - tablet tersambung lewat **Host tersimpan** memakai passphrase ≥ 12 karakter di `15/30 fps` & `0,5–1 Mbps`, dan reconnect pulih saat jaringan tablet dimatikan-nyalakan;
+  - memasukkan IP publik polos (mis. `1.1.1.1`) memunculkan banner peringatan kuning di tablet;
+  - mode LAN lama (mDNS + PIN 6 digit) tetap normal tanpa regresi.
 - [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
 - [ ] **Sentuh** (setelah izin Accessibility):
   - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;
