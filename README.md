@@ -150,6 +150,13 @@ aplikasi terbuka.
 | `sentuh` | `aktif`; `menunggu izin Accessibility di Mac`; `mode uji` (host `--test-pattern`: sentuhan hanya dicatat di log host); `tidak didukung host` (host versi lama atau `--no-input`); `mati` (dimatikan di tablet) |
 | `audio` | `aktif` (IMA-ADPCM 48 kHz stereo); `mati` (dimatikan di tablet); `tidak didukung host` (host lama atau `--test-pattern`) |
 
+### Perangkat tersimpan (tanpa PIN berikutnya)
+
+- Setelah tablet masuk **sekali** dengan PIN (ketik atau scan QR), Mac dan tablet sama-sama menyimpan pairing. Berikutnya tablet tersambung **tanpa PIN**, dan saat aplikasi dibuka langsung tersambung otomatis ke Mac terakhir (centang *Sambung otomatis…* di bagian **Mac terpasang**).
+- Mac: bagian **PERANGKAT TERSIMPAN** di menu TabMon menampilkan tiap tablet: Online/Offline, koneksi saat ini atau terakhir (mis. `USB · TCP`, `LAN · UDP`, `VPN`, `WSS`), tanggal disimpan, ganti nama (ikon pensil), dan **Hapus** (sesi yang berjalan ikut diputus). Switch *Simpan otomatis perangkat baru* mengatur apakah PIN yang benar langsung menyimpan tablet. Data ada di `~/Library/Application Support/TabMon/paired-devices.json` (izin 0600, maks. 8 perangkat, dipakai bersama oleh `TabMon.app` dan CLI).
+- Tablet: bagian **Mac terpasang** menampilkan tiap Mac dengan jenis koneksi terakhir, tombol **Sambung**, dan **Hapus**. Bila Mac sudah menghapus tablet, pairing di tablet ikut terhapus dan tablet meminta PIN lagi.
+- Keamanan: kunci perangkat diturunkan di kedua sisi dari PIN + nonce handshake (HMAC-SHA256), jadi tidak ada rahasia baru yang dikirim lewat jaringan. Kekuatannya sama dengan PIN/passphrase saat pairing. Tablet/host versi lama tetap memakai PIN seperti biasa.
+
 ## Kontrol sentuh
 
 | Gerakan di tablet | Mode Trackpad (default) | Mode Sentuh |
