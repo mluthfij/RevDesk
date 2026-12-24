@@ -54,6 +54,9 @@ public final class ControlClient {
         /** The host detected a focused text input after a tablet click. */
         default void onShowKeyboard() {}
 
+        /** The Mac's own keyboard / trackpad lock changed (Protocol.LOCK_* state and LOCK_REASON_*). */
+        default void onInputLockStatus(int lockState, int reason) {}
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -150,7 +153,8 @@ public final class ControlClient {
         disconnect();
         boolean forceTcp = endpoint.useWebSocket || preferTcp;
         boolean forceRemote = endpoint.useWebSocket || remoteMode;
-        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT : 0) | (audioCap ? Protocol.CAP_AUDIO : 0)
+        // Locking the Mac only makes sense while the tablet's touches drive it.
+        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK : 0) | (audioCap ? Protocol.CAP_AUDIO : 0)
                 | (pairingKeys != null ? DevicePairing.CAP_PAIRING : 0);
         Connection connection = new Connection(endpoint, secret, forceTcp ? 0 : udpPort, reqWidth, reqHeight,
                 reqFps, reqBitrateKbps, forceTcp, caps, forceRemote, listener);
@@ -210,6 +214,11 @@ public final class ControlClient {
     public void sendSetAudio(boolean enabled) {
         Connection connection = current;
         if (connection != null) connection.sendInput(Protocol.MSG_SET_AUDIO, Protocol.encodeSetAudio(enabled));
+    }
+
+    public void sendSetInputLock(boolean locked) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_SET_INPUT_LOCK, Protocol.encodeSetInputLock(locked));
     }
 
     public boolean isAuthenticated() {
@@ -531,6 +540,10 @@ public final class ControlClient {
                     return true;
                 case Protocol.MSG_SHOW_KEYBOARD:
                     if (!stopped) listener.onShowKeyboard();
+                    return true;
+                case Protocol.MSG_INPUT_LOCK_STATUS:
+                    int[] lock = Protocol.decodeInputLockStatus(payload, length);
+                    if (!stopped) listener.onInputLockStatus(lock[0], lock[1]);
                     return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host berhenti");

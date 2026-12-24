@@ -144,6 +144,7 @@ public final class ClientLoopbackTest {
         @Override public void onInputState(int inputState) { log.add("input " + inputState); }
 
         @Override public void onAudioStatus(int audioState) { log.add("audio " + audioState); }
+        @Override public void onInputLockStatus(int lockState, int reason) { log.add("lock " + lockState + "/" + reason); }
 
         @Override public void onTcpAudioFrame(byte[] data, int offset, int length) {
             audioFrames.add(Arrays.copyOfRange(data, offset, offset + length));
@@ -310,7 +311,8 @@ public final class ClientLoopbackTest {
                 control.sendPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, 1, 2); // before AUTH_OK: dropped
                 byte[] hello = host.handshake(Protocol.TRANSPORT_TCP, Protocol.INPUT_NEEDS_PERMISSION);
                 assertEq(hello.length, 11, "HELLO carries the capabilities byte");
-                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT, "HELLO asks for touch input");
+                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK,
+                        "HELLO asks for touch input and offers the input lock");
                 events.await("auth");
                 assertEq(events.session.inputState, Protocol.INPUT_NEEDS_PERMISSION, "AUTH_OK input state");
 
@@ -344,6 +346,18 @@ public final class ClientLoopbackTest {
                 byte[] key = host.expect(Protocol.MSG_INPUT_KEY);
                 check(Arrays.equals(key, Protocol.encodeInputKey(Protocol.KEY_RETURN)),
                         "key payload matches wire format");
+
+                // Input lock: host offers it, tablet locks, Ctrl+C on the Mac unlocks.
+                host.send(Protocol.MSG_INPUT_LOCK_STATUS, new byte[] {Protocol.LOCK_UNLOCKED, Protocol.LOCK_REASON_NONE});
+                events.await("lock " + Protocol.LOCK_UNLOCKED + "/" + Protocol.LOCK_REASON_NONE);
+                control.sendSetInputLock(true);
+                check(Arrays.equals(host.expect(Protocol.MSG_SET_INPUT_LOCK), new byte[] {1}), "SET_INPUT_LOCK(1)");
+                host.send(Protocol.MSG_INPUT_LOCK_STATUS, new byte[] {Protocol.LOCK_LOCKED, Protocol.LOCK_REASON_TABLET});
+                events.await("lock " + Protocol.LOCK_LOCKED + "/" + Protocol.LOCK_REASON_TABLET);
+                host.send(Protocol.MSG_INPUT_LOCK_STATUS, new byte[] {Protocol.LOCK_UNLOCKED, Protocol.LOCK_REASON_MAC_SHORTCUT});
+                events.await("lock " + Protocol.LOCK_UNLOCKED + "/" + Protocol.LOCK_REASON_MAC_SHORTCUT);
+                control.sendSetInputLock(false);
+                check(Arrays.equals(host.expect(Protocol.MSG_SET_INPUT_LOCK), new byte[] {0}), "SET_INPUT_LOCK(0)");
             } finally {
                 control.disconnect();
             }
@@ -374,7 +388,8 @@ public final class ClientLoopbackTest {
             });
             try (HostSide host = new HostSide(server.accept())) {
                 byte[] hello = host.handshake(Protocol.TRANSPORT_UDP, Protocol.INPUT_ACTIVE, Protocol.AUDIO_OFF);
-                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT | Protocol.CAP_AUDIO, "HELLO declares CAP_AUDIO");
+                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_AUDIO,
+                        "HELLO declares CAP_AUDIO");
                 events.await("auth");
                 assertEq(events.session.audioState, Protocol.AUDIO_OFF, "AUTH_OK audioState");
 

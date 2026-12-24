@@ -50,6 +50,7 @@ public final class ProtocolAndReassemblerTest {
         run("video config matches shared vector", ProtocolAndReassemblerTest::videoConfigVector);
         run("touch input payloads match shared vectors", ProtocolAndReassemblerTest::inputVectors);
         run("audio capability and control payloads", ProtocolAndReassemblerTest::audioVectors);
+        run("input lock capability and payloads match shared vectors", ProtocolAndReassemblerTest::inputLockVectors);
         run("small payload encodings", ProtocolAndReassemblerTest::smallPayloads);
         run("hmac proof matches shared vectors", ProtocolAndReassemblerTest::hmacVectors);
         run("pin validation", ProtocolAndReassemblerTest::pinValidation);
@@ -197,6 +198,28 @@ public final class ProtocolAndReassemblerTest {
         assertEq(Protocol.decodeAudioStatus(fromHex("01"), 1), Protocol.AUDIO_OFF, "audio status off");
         assertEq(Protocol.decodeAudioStatus(fromHex("09"), 1), Protocol.AUDIO_UNAVAILABLE, "unknown audio status");
         expectWireError(() -> Protocol.decodeAudioStatus(fromHex("01"), 0), "empty audio status");
+    }
+
+    static void inputLockVectors() throws Exception {
+        // Same bytes as Vectors.helloPayloadLockHex / setInputLockOnHex / inputLockStatusHex in the Swift tests.
+        assertHex(Protocol.encodeHello(50000, 1280, 800, 60, 2500, Protocol.TRANSPORT_UDP,
+                Protocol.CAP_TOUCH_INPUT | Protocol.CAP_AUDIO | Protocol.CAP_INPUT_LOCK), HELLO_PAYLOAD_V1_HEX + "0b", "hello with lock");
+        assertHex(Protocol.encodeSetInputLock(true), "01", "set input lock on");
+        assertHex(Protocol.encodeSetInputLock(false), "00", "set input lock off");
+        assertHex(Protocol.encodeControlFrame(Protocol.MSG_SET_INPUT_LOCK, Protocol.encodeSetInputLock(true)),
+                "544d01180000000101", "set input lock frame");
+        int[] status = Protocol.decodeInputLockStatus(fromHex("0102"), 2);
+        assertEq(status[0], Protocol.LOCK_UNLOCKED, "unlocked");
+        assertEq(status[1], Protocol.LOCK_REASON_MAC_SHORTCUT, "by Ctrl+C");
+        int[] noReason = Protocol.decodeInputLockStatus(fromHex("02"), 1);
+        assertEq(noReason[0], Protocol.LOCK_LOCKED, "locked");
+        assertEq(noReason[1], Protocol.LOCK_REASON_NONE, "missing reason reads as none");
+        int[] unknown = Protocol.decodeInputLockStatus(fromHex("09ff"), 2);
+        assertEq(unknown[0], Protocol.LOCK_UNAVAILABLE, "unknown state");
+        assertEq(unknown[1], Protocol.LOCK_REASON_NONE, "unknown reason");
+        check(Protocol.isLocked(Protocol.LOCK_LOCKED_KEYBOARD_OPEN), "keyboard-open still counts as locked");
+        check(!Protocol.isLocked(Protocol.LOCK_UNLOCKED), "unlocked is not locked");
+        expectWireError(() -> Protocol.decodeInputLockStatus(fromHex("01"), 0), "empty lock status");
     }
 
     static void smallPayloads() throws Exception {
@@ -368,7 +391,7 @@ public final class ProtocolAndReassemblerTest {
         expectWireErrorKind(oversized, Protocol.WireFormatException.TOO_LARGE, "oversized control frame");
         expectWireErrorKind(fromHex("00"), Protocol.WireFormatException.INVALID_MAGIC, "bad first magic byte alone");
         expectWireErrorKind(fromHex("544d0209" + "00000000"), Protocol.WireFormatException.UNSUPPORTED_VERSION, "version 2");
-        expectWireErrorKind(fromHex("544d0118" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x18");
+        expectWireErrorKind(fromHex("544d011a" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x1a");
         expectWireErrorKind(fromHex("544d0100" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x00");
         expectWireErrorKind(fromHex("544d0109" + "80000000"), Protocol.WireFormatException.TOO_LARGE, "negative as int");
     }

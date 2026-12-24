@@ -84,10 +84,33 @@ public final class Protocol {
     public static final int MSG_TCP_AUDIO_FRAME = 0x16;
     /** Host → tablet: audio streaming state changed (1 byte: AudioState). */
     public static final int MSG_AUDIO_STATUS = 0x17;
+    /** Lock / unlock the Mac's own keyboard and trackpad, tablet → host (1 byte). Only after INPUT_LOCK_STATUS. */
+    public static final int MSG_SET_INPUT_LOCK = 0x18;
+    /** Host → tablet: local input lock state changed ([state:1][reason:1]). */
+    public static final int MSG_INPUT_LOCK_STATUS = 0x19;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
     public static final int CAP_AUDIO = 1 << 1;
+    // 1 << 2 is remembered pairing (DevicePairing.CAP_PAIRING).
+    public static final int CAP_INPUT_LOCK = 1 << 3;
+
+    /** INPUT_LOCK_STATUS state. Hosts that predate the lock never send it: unavailable. */
+    public static final int LOCK_UNAVAILABLE = 0;
+    public static final int LOCK_UNLOCKED = 1;
+    public static final int LOCK_LOCKED = 2;
+    /** Locked, but macOS Secure Input lets the Mac's keyboard through; trackpad stays locked. */
+    public static final int LOCK_LOCKED_KEYBOARD_OPEN = 3;
+
+    /** INPUT_LOCK_STATUS reason: why the state changed. */
+    public static final int LOCK_REASON_NONE = 0;
+    public static final int LOCK_REASON_TABLET = 1;
+    public static final int LOCK_REASON_MAC_SHORTCUT = 2;
+    public static final int LOCK_REASON_MAC_CLICKS = 3;
+    public static final int LOCK_REASON_MENU_BAR = 4;
+    public static final int LOCK_REASON_TAP_FAILED = 5;
+    public static final int LOCK_REASON_INPUT_UNAVAILABLE = 6;
+    public static final int LOCK_REASON_TIME_LIMIT = 7;
 
     /** AUTH_OK's optional trailing byte and INPUT_STATUS. Older hosts send none: unavailable. */
     public static final int INPUT_UNAVAILABLE = 0;
@@ -259,7 +282,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_AUDIO_STATUS) {
+                if (type < MSG_HELLO || type > MSG_INPUT_LOCK_STATUS) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -362,6 +385,25 @@ public final class Protocol {
     public static int decodeAudioStatus(byte[] p, int length) throws WireFormatException {
         require(length >= 1, "AUDIO_STATUS");
         return knownAudioState(p[0] & 0xFF);
+    }
+
+    public static byte[] encodeSetInputLock(boolean locked) {
+        return new byte[] {(byte) (locked ? 1 : 0)};
+    }
+
+    /** INPUT_LOCK_STATUS: [state, reason]. A missing reason byte reads as none, unknown values as unavailable / none. */
+    public static int[] decodeInputLockStatus(byte[] p, int length) throws WireFormatException {
+        require(length >= 1, "INPUT_LOCK_STATUS");
+        int state = p[0] & 0xFF;
+        int reason = length >= 2 ? p[1] & 0xFF : LOCK_REASON_NONE;
+        return new int[] {
+            state <= LOCK_LOCKED_KEYBOARD_OPEN ? state : LOCK_UNAVAILABLE,
+            reason <= LOCK_REASON_TIME_LIMIT ? reason : LOCK_REASON_NONE,
+        };
+    }
+
+    public static boolean isLocked(int lockState) {
+        return lockState == LOCK_LOCKED || lockState == LOCK_LOCKED_KEYBOARD_OPEN;
     }
 
     /** Unknown future states read as unavailable rather than failing the session. */
