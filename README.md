@@ -9,7 +9,7 @@ Proyek ini terdiri dari dua bagian:
 | Bagian | Isi |
 |---|---|
 | `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
-| `android-app/` | APK Java ringan (~96 KB, tanpa library pihak ketiga): discovery, kontrol TCP/WSS (RFC 6455), penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh & zoom cubit lokal, host tersimpan & mode Remote/Tunnel |
+| `android-app/` | APK Java ringan (~320 KB, hanya menyertakan `zxing-core-3.5.4.jar` offline untuk scan QR — tanpa Google Play Services): discovery, kontrol TCP/WSS (RFC 6455), penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh & zoom cubit lokal, pemindai QR kamera belakang, host tersimpan & mode Remote/Tunnel |
 
 Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
 klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
@@ -68,7 +68,7 @@ open mac-host/build/TabMon.app                   # atau buka TabMon dari Applica
 ```
 
 - Ikon **TabMon** muncul di menu bar kanan atas (tanpa ikon Dock dan tanpa jendela Terminal).
-- Klik ikon → nyalakan switch **TabMon** untuk mengaktifkan host, lihat/salin **PIN 6 digit** dan alamat Mac, atur kontrol sentuh / HiDPI / mulai otomatis, atau buka jendela **Log** bila perlu.
+- Klik ikon → nyalakan switch **TabMon** untuk mengaktifkan host, lihat/salin **PIN 6 digit** dan alamat Mac, klik ikon **QR** di sebelah PIN untuk menampilkan kode QR pairing (`LAN`, `VPN`, atau `WSS` sesuai transport aktif), atur kontrol sentuh / HiDPI / mulai otomatis, atau buka jendela **Log** bila perlu.
 - Gunakan **PIN kustom…** jika ingin PIN tetap sementara (hanya disimpan di memori, tidak ditulis ke disk).
 - Skrip `build-app.sh` otomatis memakai sertifikat **Apple Development** lokal jika tersedia (agar macOS mengingat izin Screen Recording, Local Network, dan Accessibility saat build ulang).
 
@@ -109,12 +109,15 @@ adb install -r android-app/build/TabMon-SM-T285.apk
 ```
 
 APK ditandatangani dengan debug keystore lokal (`~/.android/debug.keystore`, dibuat otomatis bila
-belum ada). Setelah terpasang, kabel USB boleh dicabut.
+belum ada). Dependency pemindai QR offline di-pin di `android-app/libs/zxing-core-3.5.4.jar`
+(Maven Central, SHA-256 `71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13`).
+Setelah terpasang, kabel USB boleh dicabut.
 
 ## 3. Menyambung
 
-1. Buka **TabMon** di tablet. Mac yang menjalankan host muncul di daftar "Mac di jaringan ini"; ketuk untuk mengisi IP dan port. Bila router memblokir mDNS, isi IP dan port secara manual.
-2. Masukkan **PIN** dari terminal Mac, lalu ketuk **Hubungkan** atau tombol Done di keyboard.
+1. Buka **TabMon** di tablet. Cara tercepat: klik ikon **QR** di popover `TabMon.app` Mac (pilih tab `LAN`, `VPN`, atau `WSS` bila tersedia), lalu ketuk **Scan QR** di tablet dan izinkan akses **Kamera** (sekali saja). Mode, alamat, port, preset, dan kunci langsung terisi lalu tersambung otomatis.
+   - Cara manual: Mac yang menjalankan host muncul di daftar "Mac di jaringan ini"; ketuk untuk mengisi IP dan port. Bila router memblokir mDNS, isi IP dan port secara manual.
+2. Untuk sambung manual, masukkan **PIN** (atau passphrase tunnel/remote) dari Mac, lalu ketuk **Hubungkan** atau tombol Done di keyboard.
 3. Pilihan yang tersedia:
    - transport **UDP** (default, latensi terendah) atau **TCP** (cadangan);
    - **15 / 30 / 60 fps** (disarankan 60 fps di LAN; 15–30 fps di mode Remote/WAN);
@@ -187,8 +190,8 @@ aplikasi terbuka.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (74 test);
-  - `bash android-app/test.sh`: 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, dan 7 test WebSocket RFC 6455.
+  - `cd mac-host && swift test` (76 test, termasuk 2 test QR payload);
+  - `bash android-app/test.sh` (100 test): 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, dan 2 test QR payload.
 
 ## Tuning Wi-Fi
 
@@ -284,6 +287,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - Perintah sentuh juga tidak dienkripsi.
   - Orang yang menyadap handshake di Wi-Fi yang sama bisa menebak PIN 6 digit secara offline, lalu menyamar sebagai tablet.
   - Di Wi-Fi bersama atau publik, jalankan host dengan `--no-input`, atau jangan dipakai sama sekali.
+- **QR pairing memuat PIN/passphrase aktif** (`tabmon://connect?mode=<lan|remote|wss>&host=...&port=...&secret=...`). Jangan bagikan atau screenshot QR tersebut; gambar QR otomatis dihapus dari memori saat host dihentikan. Di Android, `ScanQrActivity` menolak PIN 6 digit untuk `wss` serta `ws://` non-loopback, dan tidak pernah mencatat atau menyimpan isi QR ke log maupun disk.
 - Hanya satu tablet aktif. Tablet lain ditolak BUSY selama tablet aktif masih berkomunikasi dalam 4 detik terakhir; tablet dengan IP yang sama boleh langsung mengambil alih.
 - Log tidak memuat PIN maupun isi layar. Aplikasi tidak menyimpan PIN.
 
@@ -300,7 +304,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 mac-host/      Swift package: TabMonCore (protokol, Annex-B, rewrite SPS), TabMonHostLib (runtime host bersama),
                TabMonApp (menu bar app tanpa Terminal), TabMonHost (CLI),
                TabMonVirtualDisplay (shim Obj-C CGVirtualDisplay), build-app.sh, tools/, Tests/
-android-app/   AndroidManifest.xml, res/, src/main (aplikasi), src/test (unit test, smoke client),
+android-app/   AndroidManifest.xml, res/, libs/ (zxing-core-3.5.4.jar), src/main (aplikasi), src/test (unit test, smoke client),
                tools/ (probe decoder, probe sentuh, generator ikon), build.sh, test.sh, smoke.sh
 docs/          Spesifikasi desain dan rencana implementasi
 ```
