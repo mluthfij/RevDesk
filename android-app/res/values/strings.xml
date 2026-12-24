@@ -25,12 +25,16 @@
     <string name="touch_label">Sentuh</string>
     <string name="touch_check">Sentuh layar mengontrol Mac</string>
     <string name="keyboard_check">Aktifkan tombol keyboard virtual</string>
-    <string name="usage_hint">Ketuk tiga jari membuka info, ganti mode (Trackpad / Sentuh), dan toggle keyboard virtual. Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja, ketuk = klik, ketuk-lalu-geser = drag. Mode Sentuh: sentuhan langsung di posisi layar.</string>
-    <string name="security_hint">Video, sentuhan, dan teks keyboard dikirim tanpa enkripsi. Pakai hanya di Wi-Fi pribadi yang tepercaya; hindari mengetik kata sandi di jaringan bersama.</string>
+    <string name="audio_label">Audio</string>
+    <string name="audio_check">Putar audio Mac di tablet</string>
+    <string name="usage_hint">Ketuk tiga jari membuka info, ganti mode (Trackpad / Sentuh), dan toggle keyboard virtual atau audio. Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja, ketuk = klik, ketuk-lalu-geser = drag. Mode Sentuh: sentuhan langsung di posisi layar.</string>
+    <string name="security_hint">Video, audio, sentuhan, dan teks keyboard dikirim tanpa enkripsi. Pakai hanya di Wi-Fi pribadi yang tepercaya; hindari mengetik kata sandi di jaringan bersama.</string>
     <string name="hud_mode_trackpad">Mode: Trackpad</string>
     <string name="hud_mode_touch">Mode: Sentuh</string>
     <string name="hud_kbd_on">Keyboard: Aktif</string>
     <string name="hud_kbd_off">Keyboard: Mati</string>
+    <string name="hud_audio_on">Audio: Aktif</string>
+    <string name="hud_audio_off">Audio: Mati</string>
     <string name="kbd_fab">⌨</string>
     <string name="kbd_hint">Ketik teks untuk dikirim ke Mac…</string>
     <string name="kbd_send">Kirim</string>

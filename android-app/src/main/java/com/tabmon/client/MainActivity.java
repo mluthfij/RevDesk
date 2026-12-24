@@ -118,6 +118,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView hudText;
     private Button hudMode;
     private Button hudKeyboard;
+    private Button hudAudio;
     private Button hudFps;
     private Button hudBitrate;
     private Button kbdFab;
@@ -136,11 +137,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Spinner decoderSpinner;
     private CheckBox touchCheck;
     private CheckBox keyboardCheck;
+    private CheckBox audioCheck;
     private final List<String> decoderNames = new ArrayList<>();
 
     private ControlClient control;
     private UdpVideoReceiver receiver;
     private H264DecoderRenderer decoder;
+    private AudioPlayer audioPlayer;
     private DiscoveryClient discovery;
     private WifiManager.WifiLock wifiLock;
     private TouchGestures gestures;
@@ -154,6 +157,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean firstFrameShown;
     private boolean trackpadMode = true;
     private boolean keyboardEnabled = true;
+    private boolean audioEnabled;
     private boolean kbdOpen;
     private String sessionPin;
     private Request request;
@@ -165,6 +169,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int hudTicks;
     /** The host's Protocol.INPUT_* state for this session. */
     private int inputState = Protocol.INPUT_UNAVAILABLE;
+    /** The host's Protocol.AUDIO_* state for this session. */
+    private int audioState = Protocol.AUDIO_UNAVAILABLE;
     /** Last input state explained in a toast since the user pressed Connect. */
     private int announcedInputState = -1;
     private boolean gestureFrameScheduled;
@@ -191,6 +197,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudText = (TextView) findViewById(R.id.hudText);
         hudMode = (Button) findViewById(R.id.hudMode);
         hudKeyboard = (Button) findViewById(R.id.hudKeyboard);
+        hudAudio = (Button) findViewById(R.id.hudAudio);
         hudFps = (Button) findViewById(R.id.hudFps);
         hudBitrate = (Button) findViewById(R.id.hudBitrate);
         kbdFab = (Button) findViewById(R.id.kbdFab);
@@ -207,11 +214,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         decoderSpinner = (Spinner) findViewById(R.id.decoderSpinner);
         touchCheck = (CheckBox) findViewById(R.id.touchCheck);
         keyboardCheck = (CheckBox) findViewById(R.id.keyboardCheck);
+        audioCheck = (CheckBox) findViewById(R.id.audioCheck);
 
         video.getHolder().addCallback(this);
         control = new ControlClient(PRIORITIES);
         receiver = new UdpVideoReceiver(PRIORITIES);
         decoder = new H264DecoderRenderer(this);
+        audioPlayer = new AudioPlayer();
         discovery = new DiscoveryClient(this);
         wifiLock = createWifiLock();
         gestures = new TouchGestures(touchSink, ViewConfiguration.get(this).getScaledTouchSlop(),
@@ -262,6 +271,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onClick(View v) {
                 setKeyboardEnabled(!keyboardEnabled);
+                updateHud();
+            }
+        });
+        hudAudio.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setAudioEnabled(!audioEnabled);
                 updateHud();
             }
         });
@@ -399,11 +415,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String decoderName = decoderIndex > 0 && decoderIndex <= decoderNames.size() ? decoderNames.get(decoderIndex - 1) : "";
         boolean touch = touchCheck.isChecked();
         boolean kbd = keyboardCheck.isChecked();
+        boolean audio = audioCheck.isChecked();
         keyboardEnabled = kbd;
+        audioEnabled = audio;
 
         prefs.edit().putString("host", host).putInt("port", port).putBoolean("tcp", tcp).putInt("fps", fps)
                 .putInt("bitrate", bitrate).putString("decoder", decoderName).putBoolean("touch", touch)
-                .putBoolean("keyboard_enabled", kbd)
+                .putBoolean("keyboard_enabled", kbd).putBoolean("audio_enabled", audio)
                 .apply(); // never the PIN
         sessionPin = pin;
         announcedInputState = -1;
@@ -428,6 +446,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         touchCheck.setChecked(prefs.getBoolean("touch", true));
         keyboardEnabled = prefs.getBoolean("keyboard_enabled", true);
         keyboardCheck.setChecked(keyboardEnabled);
+        audioEnabled = prefs.getBoolean("audio_enabled", false);
+        audioCheck.setChecked(audioEnabled);
         trackpadMode = prefs.getBoolean("trackpad_mode", true);
     }
 
@@ -528,6 +548,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         videoConfigAtNs = 0;
         tcpBytes = 0;
         inputState = Protocol.INPUT_UNAVAILABLE;
+        audioState = Protocol.AUDIO_UNAVAILABLE;
+        audioPlayer.stop();
         discovery.stop();
         panel.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
@@ -550,7 +572,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         DisplayMetrics metrics = displayMetrics();
         control.connect(r.host, r.port, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
-                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, this);
+                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, true, this);
         hudLastNs = System.nanoTime();
         hudLastRendered = 0;
         hudLastBytes = 0;
@@ -564,6 +586,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stopTouch(); // releases anything held on the Mac before DISCONNECT goes out
         streaming = false;
         inputState = Protocol.INPUT_UNAVAILABLE;
+        audioState = Protocol.AUDIO_UNAVAILABLE;
+        audioPlayer.stop();
         kbdFab.setVisibility(View.GONE);
         ui.removeCallbacks(hudTicker);
         control.disconnect();
@@ -629,16 +653,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         long decodeUs = decoder.takeAverageDecodeLatencyUs();
         String codec = decoder.codecName();
         hudText.setText(String.format(Locale.US,
-                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s",
+                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s  |  audio: %s",
                 transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP", currentFps, mbps,
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
-                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel()));
+                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel(), audioLabel()));
         if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon
         hudMode.setText(trackpadMode ? R.string.hud_mode_trackpad : R.string.hud_mode_touch);
         hudMode.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
         hudKeyboard.setText(keyboardEnabled ? R.string.hud_kbd_on : R.string.hud_kbd_off);
         hudKeyboard.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
+        hudAudio.setText(audioEnabled ? R.string.hud_audio_on : R.string.hud_audio_off);
+        hudAudio.setVisibility(audioSupported() ? View.VISIBLE : View.GONE);
         updateKeyboardControlsVisibility();
         hudFps.setText(currentFps + " fps");
         hudBitrate.setText(String.format(Locale.US, "%.1f Mbps", currentBitrate / 1000.0));
@@ -781,6 +807,29 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
+    private boolean audioSupported() {
+        return streaming && audioState != Protocol.AUDIO_UNAVAILABLE;
+    }
+
+    private void setAudioEnabled(boolean enabled) {
+        audioEnabled = enabled;
+        audioCheck.setChecked(enabled);
+        prefs.edit().putBoolean("audio_enabled", enabled).apply();
+        if (!streaming) return;
+        if (!enabled) {
+            audioPlayer.stop();
+            if (audioSupported()) control.sendSetAudio(false);
+        } else if (audioSupported()) {
+            audioPlayer.start();
+            control.sendSetAudio(true);
+        }
+    }
+
+    private String audioLabel() {
+        if (!audioSupported()) return "tidak didukung host";
+        return audioEnabled ? "aktif" : "mati";
+    }
+
     private String touchLabel() {
         if (request == null || !request.touch) return "mati (pilihan di tablet)";
         switch (inputState) {
@@ -834,7 +883,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         decoder.setStreamFormat(session.width, session.height, session.fps);
         if (session.transport == Protocol.TRANSPORT_UDP) {
             try {
-                receiver.start(session.sessionId, hostAddress, this);
+                receiver.start(session.sessionId, hostAddress, this, udpAudioCallback);
             } catch (SocketException e) {
                 ui.post(new Runnable() {
                     @Override
@@ -857,6 +906,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 video.getHolder().setFixedSize(session.width, session.height);
                 layoutVideo();
                 applyInputState(session.inputState);
+                audioState = session.audioState;
+                if (audioSupported() && audioEnabled) {
+                    audioPlayer.start();
+                    control.sendSetAudio(true);
+                } else {
+                    audioPlayer.stop();
+                }
             }
         });
     }
@@ -870,6 +926,35 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         });
     }
+
+    @Override
+    public void onAudioStatus(final int state) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming) return;
+                audioState = state;
+                if (state == Protocol.AUDIO_UNAVAILABLE || !audioEnabled) {
+                    audioPlayer.stop();
+                } else if (state == Protocol.AUDIO_ACTIVE) {
+                    audioPlayer.start();
+                }
+                updateHud();
+            }
+        });
+    }
+
+    @Override
+    public void onTcpAudioFrame(byte[] data, int offset, int length) {
+        if (audioEnabled && audioPlayer != null) audioPlayer.enqueue(data, offset, length);
+    }
+
+    private final UdpVideoReceiver.AudioCallback udpAudioCallback = new UdpVideoReceiver.AudioCallback() {
+        @Override
+        public void onAudioPacket(byte[] data, int offset, int length) {
+            if (audioEnabled && audioPlayer != null) audioPlayer.enqueue(data, offset, length);
+        }
+    };
 
     @Override
     public void onShowKeyboard() {

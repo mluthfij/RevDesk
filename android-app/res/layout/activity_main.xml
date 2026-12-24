@@ -60,6 +60,11 @@
                 android:text="@string/hud_kbd_on" />
 
             <Button
+                android:id="@+id/hudAudio"
+                style="@style/HudButton"
+                android:text="@string/hud_audio_off" />
+
+            <Button
                 android:id="@+id/hudFps"
                 style="@style/HudButton"
                 android:text="@string/hud_fps" />
@@ -321,6 +326,16 @@
                         style="@style/Choice"
                         android:checked="true"
                         android:text="@string/keyboard_check" />
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/audio_label" />
+
+                    <CheckBox
+                        android:id="@+id/audioCheck"
+                        style="@style/Choice"
+                        android:checked="false"
+                        android:text="@string/audio_check" />
 
                     <TextView
                         android:layout_width="match_parent"
