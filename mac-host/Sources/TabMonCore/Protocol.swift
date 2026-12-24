@@ -68,6 +68,12 @@ public enum ControlMessageType: UInt8, Sendable {
     case inputKey = 0x13
     /// Host → tablet: a text input gained focus after a tablet click, open virtual keyboard bar.
     case showKeyboard = 0x14
+    /// Audio streaming toggle, tablet → host (1 byte: 0 = off, 1 = on).
+    case setAudio = 0x15
+    /// Self-contained IMA-ADPCM audio frame for TCP fallback, host → tablet.
+    case tcpAudioFrame = 0x16
+    /// Host → tablet: audio streaming state changed (1 byte: AudioState).
+    case audioStatus = 0x17
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -78,6 +84,17 @@ public struct ClientCapabilities: OptionSet, Equatable, Sendable {
     public init(rawValue: UInt8) { self.rawValue = rawValue }
 
     public static let touchInput = ClientCapabilities(rawValue: 1 << 0)
+    public static let audio = ClientCapabilities(rawValue: 1 << 1)
+}
+
+/// Whether the host can capture and send system audio. Optional trailing AUTH_OK byte (byte 15),
+/// absent from older hosts (which means `.unavailable`), then AUDIO_STATUS whenever it changes.
+public enum AudioState: UInt8, Sendable {
+    case unavailable = 0
+    case off = 1
+    case active = 2
+
+    public init(wire: UInt8) { self = AudioState(rawValue: wire) ?? .unavailable }
 }
 
 /// Whether touches on the tablet drive the Mac's pointer. Optional trailing AUTH_OK byte (absent
@@ -291,18 +308,19 @@ public struct HelloPayload: Equatable {
 }
 
 public struct AuthOkPayload: Equatable {
-    /// 14 bytes from v1's first release, plus the optional input state byte.
-    public static let size = 15
+    /// 14 bytes from v1's first release, plus optional input state (14) and audio state (15).
+    public static let size = 16
     public var sessionId: UInt64
     public var width: UInt16
     public var height: UInt16
     public var fps: UInt8
     public var transport: TransportMode
     public var inputState: InputState
+    public var audioState: AudioState
 
     public init(
         sessionId: UInt64, width: UInt16, height: UInt16, fps: UInt8, transport: TransportMode,
-        inputState: InputState = .unavailable
+        inputState: InputState = .unavailable, audioState: AudioState = .unavailable
     ) {
         self.sessionId = sessionId
         self.width = width
@@ -310,6 +328,7 @@ public struct AuthOkPayload: Equatable {
         self.fps = fps
         self.transport = transport
         self.inputState = inputState
+        self.audioState = audioState
     }
 
     public func encode() -> Data {
@@ -320,6 +339,7 @@ public struct AuthOkPayload: Equatable {
         w.u8(fps)
         w.u8(transport.rawValue)
         w.u8(inputState.rawValue)
+        w.u8(audioState.rawValue)
         return w.data
     }
 
@@ -328,8 +348,40 @@ public struct AuthOkPayload: Equatable {
         let sessionId = try r.u64(), width = try r.u16(), height = try r.u16(), fps = try r.u8(), raw = try r.u8()
         guard let transport = TransportMode(rawValue: raw) else { throw ProtocolError.invalidValue("transport=\(raw)") }
         let inputState = InputState(wire: r.remaining > 0 ? try r.u8() : 0)
+        let audioState = AudioState(wire: r.remaining > 0 ? try r.u8() : 0)
         return AuthOkPayload(
-            sessionId: sessionId, width: width, height: height, fps: fps, transport: transport, inputState: inputState)
+            sessionId: sessionId, width: width, height: height, fps: fps, transport: transport,
+            inputState: inputState, audioState: audioState)
+    }
+}
+
+public struct SetAudioPayload: Equatable, Sendable {
+    public static let size = 1
+    public var enabled: Bool
+
+    public init(enabled: Bool) { self.enabled = enabled }
+
+    public func encode() -> Data { Data([enabled ? 1 : 0]) }
+
+    public static func decode(_ data: Data) throws -> SetAudioPayload {
+        var r = ByteReader(data)
+        let raw = try r.u8()
+        guard raw == 0 || raw == 1 else { throw ProtocolError.invalidValue("setAudio=\(raw)") }
+        return SetAudioPayload(enabled: raw == 1)
+    }
+}
+
+public struct AudioStatusPayload: Equatable, Sendable {
+    public static let size = 1
+    public var state: AudioState
+
+    public init(state: AudioState) { self.state = state }
+
+    public func encode() -> Data { Data([state.rawValue]) }
+
+    public static func decode(_ data: Data) throws -> AudioStatusPayload {
+        var r = ByteReader(data)
+        return AudioStatusPayload(state: AudioState(wire: try r.u8()))
     }
 }
 

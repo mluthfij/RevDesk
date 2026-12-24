@@ -9,7 +9,11 @@ enum Vectors {
     static let helloPayloadV1Hex = "c350" + "0500" + "0320" + "3c" + "09c4" + "00"
     static let authOkPayloadV1Hex = "112233445566778805000320" + "3c00"
     static let helloPayloadHex = helloPayloadV1Hex + "01"  // capabilities: touch input
+    static let helloPayloadAudioHex = helloPayloadV1Hex + "03"  // touch input + audio
     static let authOkPayloadHex = authOkPayloadV1Hex + "02"  // input state: active
+    static let authOkPayloadAudioHex = authOkPayloadV1Hex + "02" + "01"  // input active, audio off
+    static let setAudioOnHex = "01"
+    static let audioStatusActiveHex = "02"
     static let inputPointerHex = "01" + "00" + "8000" + "4000"  // down, left, (0x8000, 0x4000)
     static let inputScrollHex = "01" + "fed4" + "04b0" + "1234" + "abcd"  // began, dx -300, dy 1200
     static let inputStatusHex = "01"  // needs permission
@@ -127,15 +131,54 @@ final class PayloadTests: XCTestCase {
     }
 
     func testAuthOkMatchesSharedVector() throws {
+        let legacy = try AuthOkPayload.decode(Data(hex: Vectors.authOkPayloadHex))
+        XCTAssertEqual(legacy.inputState, .active)
+        XCTAssertEqual(legacy.audioState, .unavailable)
         let ok = AuthOkPayload(
-            sessionId: 0x1122_3344_5566_7788, width: 1280, height: 800, fps: 60, transport: .udp, inputState: .active)
-        XCTAssertEqual(ok.encode().hex, Vectors.authOkPayloadHex)
+            sessionId: 0x1122_3344_5566_7788, width: 1280, height: 800, fps: 60, transport: .udp,
+            inputState: .active, audioState: .unavailable)
+        XCTAssertEqual(ok.encode().hex, Vectors.authOkPayloadHex + "00")
         XCTAssertEqual(try AuthOkPayload.decode(ok.encode()), ok)
     }
 
     func testAuthOkFromOlderHostMeansNoTouchInput() throws {
         XCTAssertEqual(try AuthOkPayload.decode(Data(hex: Vectors.authOkPayloadV1Hex)).inputState, .unavailable)
         XCTAssertEqual(try AuthOkPayload.decode(Data(hex: Vectors.authOkPayloadV1Hex + "09")).inputState, .unavailable)
+        XCTAssertEqual(try AuthOkPayload.decode(Data(hex: Vectors.authOkPayloadV1Hex)).audioState, .unavailable)
+        XCTAssertEqual(try AuthOkPayload.decode(Data(hex: Vectors.authOkPayloadHex)).audioState, .unavailable)
+        XCTAssertEqual(try AuthOkPayload.decode(Data(hex: Vectors.authOkPayloadV1Hex + "0209")).audioState, .unavailable)
+    }
+
+    func testAudioCapabilitiesAndControlPayloads() throws {
+        let hello = HelloPayload(
+            udpPort: 50_000, width: 1280, height: 800, fps: 60, bitrateKbps: 2_500, transport: .udp,
+            capabilities: [.touchInput, .audio])
+        XCTAssertEqual(hello.encode().hex, Vectors.helloPayloadAudioHex)
+        XCTAssertEqual(try HelloPayload.decode(hello.encode()).capabilities, [.touchInput, .audio])
+
+        let ok = AuthOkPayload(
+            sessionId: 0x1122_3344_5566_7788, width: 1280, height: 800, fps: 60, transport: .udp,
+            inputState: .active, audioState: .off)
+        XCTAssertEqual(ok.encode().hex, Vectors.authOkPayloadAudioHex)
+        XCTAssertEqual(try AuthOkPayload.decode(ok.encode()), ok)
+
+        XCTAssertEqual(SetAudioPayload(enabled: true).encode().hex, Vectors.setAudioOnHex)
+        XCTAssertTrue(try SetAudioPayload.decode(Data(hex: "01")).enabled)
+        XCTAssertFalse(try SetAudioPayload.decode(Data(hex: "00")).enabled)
+        XCTAssertThrowsError(try SetAudioPayload.decode(Data(hex: "02")))
+        XCTAssertThrowsError(try SetAudioPayload.decode(Data()))
+
+        XCTAssertEqual(AudioStatusPayload(state: .active).encode().hex, Vectors.audioStatusActiveHex)
+        XCTAssertEqual(try AudioStatusPayload.decode(Data(hex: "01")).state, .off)
+        XCTAssertEqual(try AudioStatusPayload.decode(Data(hex: "09")).state, .unavailable)
+
+        for type in [ControlMessageType.setAudio, .tcpAudioFrame, .audioStatus] {
+            let frame = ControlFrame(type: type, payload: Data([1]))
+            XCTAssertEqual(try XCTUnwrap(ControlFrame.decode(from: frame.encode())).frame, frame)
+        }
+        XCTAssertEqual(ControlMessageType.setAudio.rawValue, 0x15)
+        XCTAssertEqual(ControlMessageType.tcpAudioFrame.rawValue, 0x16)
+        XCTAssertEqual(ControlMessageType.audioStatus.rawValue, 0x17)
     }
 
     func testInputPayloadsMatchSharedVectors() throws {
