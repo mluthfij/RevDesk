@@ -1,12 +1,13 @@
 import Foundation
 
 /// Pairing payload encoded into QR codes displayed by TabMon on Mac and scanned by SM-T285.
-/// Format: `tabmon://connect?mode=<lan|remote|wss>&host=<host-or-wss-url>&port=<port>&secret=<secret>`.
+/// Format: `tabmon://connect?mode=<lan|remote|wss|usb>&host=<host-or-wss-url>&port=<port>&secret=<secret>`.
 public struct QrPayload: Equatable, Sendable {
     public enum Mode: String, Equatable, Sendable {
         case lan
         case remote
         case wss
+        case usb
     }
 
     public let mode: Mode
@@ -71,6 +72,13 @@ public struct QrPayload: Equatable, Sendable {
                   let endpoint = TunnelConfig.parseTunnelUrl(host)
             else { return nil }
             return QrPayload(mode: .wss, host: endpoint.urlString, port: endpoint.port, secret: secret)
+        case .usb:
+            guard PairingCrypto.isValidSecret(secret),
+                  !host.contains("\r"), !host.contains("\n")
+            else { return nil }
+            let cleanHost = AddressClassifier.normalizeHost(host)
+            guard AddressClassifier.isLoopbackHost(cleanHost) else { return nil }
+            return QrPayload(mode: .usb, host: cleanHost, port: port, secret: secret)
         case .lan, .remote:
             guard PairingCrypto.isValidSecret(secret),
                   !host.contains("\r"), !host.contains("\n")

@@ -28,6 +28,12 @@ public enum AddressClassifier {
         return classify(interface: nil, address: host) != .publicAddr
     }
 
+    public static func isLoopbackHost(_ rawHost: String) -> Bool {
+        let host = normalizeHost(rawHost).lowercased()
+        guard !host.isEmpty else { return false }
+        return host == "localhost" || classify(interface: nil, address: host) == .loopback
+    }
+
     public static func classify(interface: String?, address rawAddress: String) -> Kind {
         let stripped = normalizeHost(rawAddress)
         let address = stripped.split(separator: "%", maxSplits: 1).first.map(String.init) ?? stripped
@@ -106,6 +112,19 @@ public struct RemotePolicy: Equatable, Sendable {
             handshakeTimeoutNs: 10_000_000_000,
             maxTcpInflightBytes: 96 * 1_024,
             maxTcpAudioInflightBytes: 112 * 1_024,
+            authMaxFailures: 5,
+            authCooldownMs: 30_000
+        )
+    }
+
+    /// Loopback TCP (`adb reverse` USB cable) drains fast enough for full 60 fps frames without
+    /// hitting the LAN 96 KB TCP fallback cap, while keeping LAN/remote/tunnel policies untouched.
+    public static func forLoopbackTcp() -> RemotePolicy {
+        RemotePolicy(
+            staleAfterNs: 4_000_000_000,
+            handshakeTimeoutNs: 10_000_000_000,
+            maxTcpInflightBytes: 256 * 1_024,
+            maxTcpAudioInflightBytes: 272 * 1_024,
             authMaxFailures: 5,
             authCooldownMs: 30_000
         )
