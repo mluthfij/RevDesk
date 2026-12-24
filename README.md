@@ -160,7 +160,8 @@ aplikasi terbuka.
 - Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
 - Posisi sentuhan dipetakan ke layar "TabMon SM-T285". Dalam mode Mirror, posisi dipetakan ke layar yang dicerminkan.
 - Sampel sentuhan dikirim begitu datang dari panel sentuh, tanpa menunggu frame layar berikutnya.
-- Belum didukung: pinch-zoom, klik tengah, dan keyboard.
+- Belum didukung: pinch-zoom dan klik tengah.
+- **Keyboard virtual (khusus layar tablet):** aktifkan/matikan lewat tombol **Keyboard: Aktif / Mati** di HUD (ketuk 3 jari) atau centang di panel sambung. Ketuk tombol **`⌨`** di pojok kanan bawah saat streaming → ketik di kotak pratinjau di atas keyboard (layar Mac di atasnya tetap terlihat dan tidak berubah ukuran) → ketuk **Kirim** untuk mengetik teks ke kolom aktif di Mac (tersedia juga tombol `⌫` dan `↵`). Teks langsung dikosongkan setelah dikirim atau saat ditutup.
 - Mematikan kontrol sentuh: hapus centang **Sentuh layar mengontrol Mac** di tablet, atau jalankan host dengan `--no-input`.
 
 ## Diagnostik
@@ -180,7 +181,7 @@ aplikasi terbuka.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (56 test);
+  - `cd mac-host && swift test` (57 test);
   - `bash android-app/test.sh`: 24 test protokol/reassembler, 6 test loopback klien, dan 31 test pengenal gerakan sentuh.
 
 ## Tuning Wi-Fi
@@ -244,7 +245,7 @@ SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitte
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
 - Pilihan Extend dan izin Screen Recording, Local Network serta Accessibility harus diberikan manusia, sekali saja.
 - Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
-- Kontrol sentuh belum mendukung pinch-zoom, klik tengah, dan keyboard.
+- Kontrol sentuh belum mendukung pinch-zoom dan klik tengah.
 
 ## Struktur repo
 

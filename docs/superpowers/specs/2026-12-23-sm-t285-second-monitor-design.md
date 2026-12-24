@@ -120,6 +120,8 @@ Daftar `msgType`:
 | `0x0F` | `INPUT_STATUS` | Host → Client | `inputState: uint8` (`0=unavailable`, `1=needsPermission`, `2=active`, `3=dryRun`), hanya ke client yang meminta sentuh — §10 |
 | `0x10` | `INPUT_SWIPE` | Client → Host | `fingers: uint8` (`3`), `direction: uint8` (`1=up`, `2=down`, `3=left`, `4=right`), `x: uint16`, `y: uint16` (0–65535 selebar/setinggi layar) — §10 |
 | `0x11` | `INPUT_MOVE_REL` | Client → Host | `dx: int16`, `dy: int16` (gerak kursor relatif dalam 1/65535 lebar/tinggi layar, mode Trackpad) — §10 |
+| `0x12` | `INPUT_TEXT` | Client → Host | `flags: uint8` (`bit0=submitEnter`), `len: uint16` (≤ 4096), `utf8: B[]` (teks staged dari keyboard virtual tablet) — §10 |
+| `0x13` | `INPUT_KEY` | Client → Host | `keyCode: uint8` (`1=Return`, `2=Backspace`, `3=Tab`, `4=Escape`) — §10 |
 
 Tambahan opsional (§10): `HELLO` boleh membawa byte ke-11 `capabilities` (`bit0 = touch input`), dan `AUTH_OK` boleh membawa byte ke-15 `inputState`. Kedua sisi mengabaikan byte di luar yang mereka kenal, dan menganggap byte yang tidak ada bernilai 0.
 
@@ -363,3 +365,7 @@ Layar sentuh SM-T285 mengontrol Mac seperti mouse: ketuk = klik, ketuk dua kali 
 - Tablet menyediakan dua mode yang bisa ditukar langsung dari tombol **Mode: Trackpad / Mode: Sentuh** di HUD (ketuk 3 jari), default **Trackpad**.
 - Dalam **Mode Trackpad**, sentuhan 1 jari tidak melompatkan kursor: `MSG_INPUT_MOVE_REL (0x11)` menggerakkan kursor relatif (`scale 1.25×`, bebas melintasi semua display online lalu di-clamp ke display terdekat); klik dan scroll memakai `POINTER_DOWN_HERE (3)` / `POINTER_UP_HERE (4)` dan `SCROLL_BEGAN_AT_CURSOR (7)` di posisi kursor macOS saat ini; *tap-then-drag* (jeda ≤ 280 ms) menahan tombol kiri untuk drag jendela atau blok teks.
 - Dalam **Mode Sentuh**, perilaku absolut sebelumnya tetap utuh tanpa perubahan.
+
+**Keyboard virtual tablet (2026-12-24).**
+- Compose bar melayang di atas soft keyboard Android (`SOFT_INPUT_ADJUST_NOTHING` saat streaming agar `SurfaceView` tidak berubah ukuran, posisi dihitung dari `getWindowVisibleDisplayFrame`), dibuka dari tombol `⌨` di pojok kanan bawah dan bisa diaktifkan/dimatikan dari HUD ketuk 3 jari maupun panel sambung.
+- Teks diketik & dipratinjau dulu di tablet, lalu dikirim via `INPUT_TEXT (0x12)` saat user menekan **Kirim** (`kbdInput` langsung dikosongkan dan tidak pernah di-log maupun disimpan ke disk). Host memecah Unicode ke chunk ≤ 16 UTF-16 unit (aman untuk emoji/surrogate pair) dan mengubah `\r\n`/`\n` menjadi event `Return`. Tombol `↵` / `⌫` memakai `INPUT_KEY (0x13)`.
