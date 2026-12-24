@@ -25,6 +25,8 @@ struct CLIOptions {
     var probeDisplay = false
     var probeSeconds = 60.0
     var selftestOutput: String?
+    var lockTest = false
+    var lockTestSeconds = LockTest.defaultSeconds
 
     static let usage = """
         tabmon-host — jadikan tablet Android (SM-T285) layar kedua MacBook lewat Wi-Fi
@@ -54,6 +56,8 @@ struct CLIOptions {
                                uji Wi-Fi, decoder dan latensi tablet
           --probe-display      uji layar virtual saja, lalu keluar (--probe-seconds N, default 60)
           --selftest-encode F  encode frame sintetis ke file Annex-B F (cek encoder), lalu keluar
+          --lock-test          uji kunci keyboard/trackpad Mac tanpa tablet, maks \(LockTest.maxSeconds) detik
+                               (--lock-seconds N, default \(LockTest.defaultSeconds)); buka dengan Ctrl+C atau 5 klik cepat
           --help
         """
 
@@ -130,6 +134,10 @@ struct CLIOptions {
             case "--probe-display": options.probeDisplay = true
             case "--probe-seconds": options.probeSeconds = Double(try integer(argument, 1...600))
             case "--selftest-encode": options.selftestOutput = try value(argument)
+            case "--lock-test": options.lockTest = true
+            case "--lock-seconds":
+                options.lockTestSeconds = try integer(argument, 5...LockTest.maxSeconds)
+                options.lockTest = true
             case "--help", "-h":
                 print(usage)
                 exit(0)
@@ -178,6 +186,10 @@ Log.verbose = options.verbose
 
 if let output = options.selftestOutput {
     exit(EncoderSelfTest.run(outputPath: output, width: options.width, height: options.height, fps: options.fps))
+}
+
+if options.lockTest {
+    LockTest.run(seconds: options.lockTestSeconds)
 }
 
 if options.probeDisplay {

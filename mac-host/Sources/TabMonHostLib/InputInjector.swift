@@ -53,6 +53,9 @@ public final class InputInjector: @unchecked Sendable {
         // By default macOS ignores the Mac's own mouse and trackpad for 0.25 s after every posted
         // event; with a finger dragging that would lock the trackpad out entirely.
         source?.localEventsSuppressionInterval = 0
+        // Every event built from this source carries the marker, which is how LocalInputLock tells
+        // the tablet's input from the Mac's own keyboard and trackpad.
+        source?.userData = LocalInputLock.eventMarker
     }
 
     func setMode(_ newMode: Mode) {
