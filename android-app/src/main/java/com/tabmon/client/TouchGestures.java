@@ -71,6 +71,10 @@ final class TouchGestures {
     static final long MULTI_TAP_MS = 600;
     /** Minimum three-finger centroid travel to trigger a swipe (avoids misfiring on a jittery tap). */
     static final float SWIPE_DP = 40f;
+    /** Brief hold in trackpad mode so staggered 2-/3-finger contacts do not trigger a 1-finger move. */
+    static final long MULTI_START_GRACE_MS = 35;
+    /** Reject single-sample digitizer teleport spikes (e.g. merged/swapped slots on older touch panels). */
+    static final float MAX_CENTROID_JUMP_DP = 180f;
     /** Tap-then-drag window in trackpad mode (wider than Android's 300 ms to tolerate Wi-Fi display latency). */
     static final long DOUBLE_TAP_MS = 400;
 
@@ -108,8 +112,10 @@ final class TouchGestures {
 
     private final Sink sink;
     private final float slop;
+    private final float scrollSlop;
     private final float swipeThreshold;
     private final float tapDragRadius;
+    private final float maxCentroidJump;
     private final long longPressMs;
     private final double minFlingSpeed;
     private final double maxFlingSpeed;
@@ -180,8 +186,10 @@ final class TouchGestures {
     TouchGestures(Sink sink, float touchSlopPx, long longPressMs, float density) {
         this.sink = sink;
         this.slop = touchSlopPx;
+        this.scrollSlop = Math.max(4f * density, touchSlopPx * 0.65f);
         this.swipeThreshold = Math.max(touchSlopPx * 3f, SWIPE_DP * density);
         this.tapDragRadius = Math.max(touchSlopPx * 4f, 36f * density);
+        this.maxCentroidJump = MAX_CENTROID_JUMP_DP * density;
         this.longPressMs = longPressMs;
         minFlingSpeed = MIN_FLING_DP_PER_MS * density;
         maxFlingSpeed = MAX_FLING_DP_PER_MS * density;
@@ -371,6 +379,12 @@ final class TouchGestures {
                 lastY = ys[i];
                 if (Math.hypot(lastX - downX, lastY - downY) > slop) {
                     if (mode == MODE_TRACKPAD) {
+                        double dist = Math.hypot(lastX - downX, lastY - downY);
+                        // Wait briefly for a 2nd/3rd finger that lands slightly after the first,
+                        // unless the user already moved deliberately far with one finger.
+                        if (!tapDragArmed && time - downTime < MULTI_START_GRACE_MS && dist < slop * 2.5f) {
+                            break;
+                        }
                         relTravelX = lastX - downX;
                         relTravelY = lastY - downY;
                         if (tapDragArmed) {
@@ -434,7 +448,7 @@ final class TouchGestures {
                     }
                 }
                 // Two fingers moving together scroll; apart or together (a pinch) they do not.
-                if (maxPointers == 2 && count >= 2 && Math.hypot(travelX, travelY) > slop) {
+                if (maxPointers == 2 && count >= 2 && Math.hypot(travelX, travelY) > scrollSlop) {
                     state = SCROLLING;
                     sampleCount = 0;
                     addSample(time);
@@ -610,6 +624,8 @@ final class TouchGestures {
         refX = centroidX;
         refY = centroidY;
         if (dx == 0 && dy == 0) return false;
+        // Ignore implausible single-sample teleports caused by merged/swapped touch slots.
+        if (Math.hypot(dx, dy) > maxCentroidJump) return false;
         travelX += dx;
         travelY += dy;
         return true;

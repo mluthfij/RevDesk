@@ -48,6 +48,8 @@ public final class TouchGesturesTest {
         run("trackpad move deltas add up without rounding drift", TouchGesturesTest::trackpadNoDrift);
         run("staggered second finger upgrades cursor move to scroll", TouchGesturesTest::staggeredTwoFingerScroll);
         run("staggered three fingers upgrade cursor move to swipe", TouchGesturesTest::staggeredThreeFingerSwipeFromMove);
+        run("staggered two fingers inside grace never jerk the cursor", TouchGesturesTest::staggeredTwoFingerInsideGrace);
+        run("single-sample centroid teleport spike is ignored", TouchGesturesTest::centroidJumpSpikeIgnored);
         run("third finger joining scroll switches cleanly to swipe", TouchGesturesTest::thirdFingerUpgradesScrollToSwipe);
         run("second finger during trackpad drag is ignored", TouchGesturesTest::secondFingerDuringTrackpadDrag);
 
@@ -390,9 +392,9 @@ public final class TouchGesturesTest {
         f.down(0, 0, 500, 250);
         f.move(10, 0, 505, 250); // inside slop
         f.expect(); // cursor never jumps on touch down
-        f.move(20, 0, 520, 260); // 20,10 past origin
-        f.move(30, 0, 550, 250); // +30,-10 more
-        f.up(40, 0);
+        f.move(40, 0, 520, 260); // past 35 ms grace: 20,10
+        f.move(55, 0, 550, 250); // +30,-10 more
+        f.up(70, 0);
         f.expect("moveRel 20,10", "moveRel 30,-10");
     }
 
@@ -488,24 +490,48 @@ public final class TouchGesturesTest {
     static void staggeredTwoFingerScroll() {
         Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
         f.down(0, 0, 400, 200);
-        f.move(10, 0, 400, 215); // slipped past slop before finger 2 landed
-        f.add(20, 1, 600, 215);
-        f.moveAll(35, 0, 20);
+        f.move(40, 0, 400, 215); // slipped past slop AND grace before finger 2 landed
+        f.add(50, 1, 600, 215);
+        f.moveAll(65, 0, 20);
+        f.lift(150, 1);
+        f.up(160, 0);
+        f.expect("moveRel 0,15", "scroll BEGAN_AT_CURSOR", "scroll ENDED");
+    }
+
+    static void staggeredTwoFingerInsideGrace() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 200);
+        f.move(12, 0, 400, 214); // 14 px within 35 ms grace: held, no cursor jerk
+        f.expect();
+        f.add(24, 1, 600, 214);
+        f.moveAll(36, 0, 12); // > 6 px scroll threshold: immediately scrolls
         f.lift(120, 1);
         f.up(130, 0);
-        f.expect("moveRel 0,15", "scroll BEGAN_AT_CURSOR", "scroll ENDED");
+        f.expect("scroll BEGAN_AT_CURSOR", "scroll ENDED");
+    }
+
+    static void centroidJumpSpikeIgnored() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 200);
+        f.add(10, 1, 600, 200);
+        f.moveAll(25, 0, 15); // starts scrolling normally
+        f.moveAll(35, 0, 300); // implausible single-sample digitizer teleport
+        f.lift(100, 1);
+        f.up(110, 0);
+        assertEq(f.sink.scrolls.get(0)[2], wire(15, H), "began dy");
+        assertEq(f.sink.scrolls.size(), 2, "spike dropped so only BEGAN and ENDED emitted");
     }
 
     static void staggeredThreeFingerSwipeFromMove() {
         Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
         f.down(0, 0, 400, 250);
-        f.move(10, 0, 415, 250); // slipped past slop -> MOVING_REL
-        f.add(20, 1, 515, 250);
-        f.add(30, 2, 615, 250);
-        f.moveAll(45, 60, 0);
-        f.lift(90, 2);
-        f.lift(100, 1);
-        f.up(110, 0);
+        f.move(40, 0, 415, 250); // past slop AND grace -> MOVING_REL
+        f.add(50, 1, 515, 250);
+        f.add(60, 2, 615, 250);
+        f.moveAll(75, 60, 0);
+        f.lift(120, 2);
+        f.lift(130, 1);
+        f.up(140, 0);
         f.expect("moveRel 15,0", "swipe 3 RIGHT 515,250");
     }
 
