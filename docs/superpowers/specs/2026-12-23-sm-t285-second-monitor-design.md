@@ -122,6 +122,7 @@ Daftar `msgType`:
 | `0x11` | `INPUT_MOVE_REL` | Client → Host | `dx: int16`, `dy: int16` (gerak kursor relatif dalam 1/65535 lebar/tinggi layar, mode Trackpad) — §10 |
 | `0x12` | `INPUT_TEXT` | Client → Host | `flags: uint8` (`bit0=submitEnter`), `len: uint16` (≤ 4096), `utf8: B[]` (teks staged dari keyboard virtual tablet) — §10 |
 | `0x13` | `INPUT_KEY` | Client → Host | `keyCode: uint8` (`1=Return`, `2=Backspace`, `3=Tab`, `4=Escape`) — §10 |
+| `0x14` | `SHOW_KEYBOARD` | Host → Client | Kosong; dikirim saat klik kiri dari tablet memfokuskan kolom input teks yang bisa diedit — §10 |
 
 Tambahan opsional (§10): `HELLO` boleh membawa byte ke-11 `capabilities` (`bit0 = touch input`), dan `AUTH_OK` boleh membawa byte ke-15 `inputState`. Kedua sisi mengabaikan byte di luar yang mereka kenal, dan menganggap byte yang tidak ada bernilai 0.
 
@@ -369,3 +370,4 @@ Layar sentuh SM-T285 mengontrol Mac seperti mouse: ketuk = klik, ketuk dua kali 
 **Keyboard virtual tablet (2026-12-24).**
 - Compose bar melayang di atas soft keyboard Android (`Dialog` bottom-gravity `ADJUST_RESIZE` tanpa dim + `FLAG_NOT_TOUCH_MODAL`, sementara `MainActivity` memakai `SOFT_INPUT_ADJUST_NOTHING` agar `SurfaceView` tidak berubah ukuran/bergeser di Android 7.1 `IMMERSIVE_STICKY`), dibuka dari tombol `⌨` di pojok kanan bawah dan bisa diaktifkan/dimatikan dari HUD ketuk 3 jari maupun panel sambung.
 - Teks diketik & dipratinjau dulu di tablet, lalu dikirim via `INPUT_TEXT (0x12)` saat user menekan **Kirim** (`kbdInput` langsung dikosongkan dan tidak pernah di-log maupun disimpan ke disk). Host memecah Unicode ke chunk ≤ 16 UTF-16 unit (aman untuk emoji/surrogate pair) dan mengubah `\r\n`/`\n` menjadi event `Return`. Tombol `↵` / `⌫` memakai `INPUT_KEY (0x13)`.
+- Setelah klik kiri dari tablet (bukan drag), host menunggu 90 ms lalu mengecek metadata AX elemen yang fokus (`AXRole`, `AXSubrole`, `AXEnabled`, `AXEditableAncestor` — tanpa membaca `kAXValueAttribute`). Jika elemen dapat diedit, host mengirim `SHOW_KEYBOARD (0x14)` sehingga *compose bar* terbuka otomatis saat mode keyboard aktif; tombol `⌨` tetap tersedia untuk input berbasis canvas yang tidak mengekspos metadata AX.
