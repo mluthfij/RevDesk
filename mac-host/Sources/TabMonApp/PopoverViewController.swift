@@ -64,6 +64,10 @@ final class PopoverViewController: NSViewController {
     private let remoteSwitch = NSSwitch()
     private let tunnelSwitch = NSSwitch()
     private let usbSwitch = NSSwitch()
+    private let autoApproveSwitch = NSSwitch()
+    private let devicesList = NSStackView()
+    private let devicesCount = NSTextField(labelWithString: "")
+    private var renderedDevicesKey = ""
     private let autoStartSwitch = NSSwitch()
     private let awdlRow = NSBox()
 
@@ -113,6 +117,7 @@ final class PopoverViewController: NSViewController {
         rootStack.addArrangedSubview(buildErrorCard())
         rootStack.addArrangedSubview(buildConnectionCard())
         rootStack.addArrangedSubview(buildPermissionsCard())
+        rootStack.addArrangedSubview(buildDevicesSection())
         rootStack.addArrangedSubview(buildSettingsSection())
         rootStack.addArrangedSubview(buildAwdlTip())
         rootStack.addArrangedSubview(makeSeparator())
@@ -288,6 +293,7 @@ final class PopoverViewController: NSViewController {
         tunnelSwitch.state = snapshot.tunnelEnabled ? .on : .off
         tunnelSwitch.isEnabled = !running
         usbSwitch.state = snapshot.usbEnabled ? .on : .off
+        renderDevices(snapshot)
         usbSwitch.isEnabled = true  // live toggle: only adds/removes adb reverse
         autoStartSwitch.state = snapshot.autoStart ? .on : .off
 
@@ -539,6 +545,153 @@ final class PopoverViewController: NSViewController {
             body.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         return permissionsCard
+    }
+
+    // MARK: - Remembered devices
+
+    private func buildDevicesSection() -> NSView {
+        autoApproveSwitch.controlSize = .mini
+        autoApproveSwitch.target = self
+        autoApproveSwitch.action = #selector(onToggleAutoApprove)
+        autoApproveSwitch.setAccessibilityLabel("Simpan otomatis perangkat baru")
+
+        let caption = makeCaption("PERANGKAT TERSIMPAN")
+        devicesCount.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        devicesCount.textColor = .tertiaryLabelColor
+        let header = NSStackView(views: [caption, NSView(), devicesCount])
+        header.orientation = .horizontal
+
+        let lock = NSImageView(image: symbol("lock", size: 11, weight: .medium) ?? NSImage())
+        lock.contentTintColor = .secondaryLabelColor
+        let autoLabel = NSTextField(labelWithString: "Simpan otomatis perangkat baru (setelah PIN benar)")
+        autoLabel.font = .systemFont(ofSize: 12)
+        let autoRow = NSStackView(views: [lock, autoLabel, NSView(), autoApproveSwitch])
+        autoRow.orientation = .horizontal
+        autoRow.alignment = .centerY
+        autoRow.spacing = 6
+
+        devicesList.orientation = .vertical
+        devicesList.alignment = .width
+        devicesList.spacing = 6
+
+        let stack = NSStackView(views: [header, autoRow, devicesList, makeSeparator()])
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 7
+        return stack
+    }
+
+    private func renderDevices(_ snapshot: HostController.Snapshot) {
+        autoApproveSwitch.state = snapshot.autoApproveDevices ? .on : .off
+        devicesCount.stringValue = "\(snapshot.pairedDevices.count)/\(PairedDeviceStore.maxDevices)"
+        let online = snapshot.host.activeDeviceId
+        let key = snapshot.pairedDevices.map { "\($0.id)|\($0.name)|\($0.lastConnection ?? "")" }.joined(separator: ",")
+            + "#\(online ?? "")|\(snapshot.host.activeConnection ?? "")|\(snapshot.host.transport.map { "\($0)" } ?? "")"
+        guard key != renderedDevicesKey else { return }
+        renderedDevicesKey = key
+        devicesList.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if snapshot.pairedDevices.isEmpty {
+            let empty = NSTextField(wrappingLabelWithString: "Belum ada. Tablet tersimpan otomatis setelah sekali masuk dengan PIN, lalu bisa tersambung tanpa PIN.")
+            empty.font = .systemFont(ofSize: 10.5)
+            empty.textColor = .secondaryLabelColor
+            devicesList.addArrangedSubview(empty)
+            return
+        }
+        let sorted = snapshot.pairedDevices.sorted { ($0.lastSeen ?? $0.approvedAt) > ($1.lastSeen ?? $1.approvedAt) }
+        for device in sorted {
+            let isOnline = device.id == online
+            var connection = device.lastConnection
+            if isOnline, let kind = snapshot.host.activeConnection, let transport = snapshot.host.transport {
+                connection = "\(kind) · \(transport == .udp ? "UDP" : "TCP")"
+            }
+            devicesList.addArrangedSubview(makeDeviceRow(device, online: isOnline, connection: connection))
+        }
+    }
+
+    private func makeDeviceRow(_ device: PairedDevice, online: Bool, connection: String?) -> NSView {
+        let icon = NSImageView(image: symbol("ipad.landscape", size: 14, weight: .regular) ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+
+        let name = NSTextField(labelWithString: device.name)
+        name.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let pill = NSTextField(labelWithString: online ? "● Online" : "● Offline")
+        pill.font = .systemFont(ofSize: 10, weight: .medium)
+        pill.textColor = online ? .systemGreen : .tertiaryLabelColor
+
+        let rename = NSButton(title: "", target: self, action: #selector(onRenameDevice(_:)))
+        configureIconButton(rename, icon: "pencil", label: "Ganti nama \(device.name)", action: #selector(onRenameDevice(_:)))
+        rename.identifier = NSUserInterfaceItemIdentifier(device.id)
+
+        let titleRow = NSStackView(views: [name, pill, rename])
+        titleRow.orientation = .horizontal
+        titleRow.alignment = .centerY
+        titleRow.spacing = 5
+
+        let date = Self.deviceDateFormatter.string(from: device.approvedAt)
+        var detailText = "Disimpan \(date)"
+        if let connection, !connection.isEmpty {
+            detailText += online ? " · via \(connection)" : " · terakhir via \(connection)"
+        }
+        let detail = NSTextField(labelWithString: detailText)
+        detail.font = .systemFont(ofSize: 10.5)
+        detail.textColor = online ? .labelColor : .secondaryLabelColor
+        detail.lineBreakMode = .byTruncatingTail
+
+        let texts = NSStackView(views: [titleRow, detail])
+        texts.orientation = .vertical
+        texts.alignment = .leading
+        texts.spacing = 2
+
+        let remove = NSButton(title: "Hapus", target: self, action: #selector(onRemoveDevice(_:)))
+        remove.bezelStyle = .rounded
+        remove.controlSize = .small
+        remove.identifier = NSUserInterfaceItemIdentifier(device.id)
+        remove.setAccessibilityLabel("Hapus \(device.name)")
+
+        let row = NSStackView(views: [icon, texts, NSView(), remove])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
+    private static let deviceDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "dd/MM/yyyy"
+        return f
+    }()
+
+    @objc private func onToggleAutoApprove() { controller.autoApproveDevices = autoApproveSwitch.state == .on }
+
+    @objc private func onRemoveDevice(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue,
+              let device = controller.pairedDevices.devices.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Hapus \(device.name)?"
+        alert.informativeText = "Tablet ini harus memasukkan PIN lagi untuk tersambung. Sesi yang sedang berjalan akan diputus."
+        alert.addButton(withTitle: "Hapus")
+        alert.addButton(withTitle: "Batal")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        controller.removePairedDevice(id: id)
+    }
+
+    @objc private func onRenameDevice(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue,
+              let device = controller.pairedDevices.devices.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Ganti nama perangkat"
+        let field = NSTextField(string: device.name)
+        field.frame = NSRect(x: 0, y: 0, width: 220, height: 22)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Simpan")
+        alert.addButton(withTitle: "Batal")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        controller.renamePairedDevice(id: id, to: field.stringValue)
     }
 
     private func buildSettingsSection() -> NSView {

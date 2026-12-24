@@ -22,6 +22,8 @@ final class HostController {
         var remoteMode: Bool
         var tunnelEnabled: Bool
         var usbEnabled: Bool
+        var pairedDevices: [PairedDevice]
+        var autoApproveDevices: Bool
         var autoStart: Bool
         var lastError: String?
     }
@@ -43,6 +45,8 @@ final class HostController {
 
     private let defaults = UserDefaults.standard
     private var session: HostSession?
+    /// Remembered tablets, shared with the tabmon-host CLI.
+    let pairedDevices = PairedDeviceStore(url: PairedDeviceStore.defaultURL())
     private var hostStatus = HostStatus()
     private var currentPin: String = PairingCrypto.generatePin6()
     /// Optional in-memory override set via "PIN kustom…"; never persisted to disk.
@@ -98,6 +102,23 @@ final class HostController {
         }
     }
 
+    var autoApproveDevices: Bool {
+        get { pairedDevices.autoApprove }
+        set { pairedDevices.autoApprove = newValue }
+    }
+
+    func removePairedDevice(id: String) {
+        if let session {
+            session.removePairedDevice(id: id)
+        } else {
+            pairedDevices.remove(id: id)
+        }
+    }
+
+    func renamePairedDevice(id: String, to name: String) {
+        pairedDevices.rename(id: id, to: name)
+    }
+
     var autoStart: Bool {
         get { defaults.bool(forKey: DefaultsKey.autoStart) }
         set {
@@ -109,6 +130,9 @@ final class HostController {
     var isRunning: Bool { session != nil }
 
     init() {
+        pairedDevices.onChange = { [weak self] in
+            DispatchQueue.main.async { self?.emit() }
+        }
         Log.handler = { [weak self] line in
             DispatchQueue.main.async { self?.appendLog(line) }
         }
@@ -133,6 +157,8 @@ final class HostController {
             remoteMode: remoteMode,
             tunnelEnabled: tunnelEnabled,
             usbEnabled: usbEnabled,
+            pairedDevices: pairedDevices.devices,
+            autoApproveDevices: pairedDevices.autoApprove,
             autoStart: autoStart,
             lastError: lastError
         )
@@ -185,7 +211,7 @@ final class HostController {
         currentPin = pin
         let effectiveRemote = remoteMode || useTunnel
         let serviceName = "TabMon @ \(Host.current().localizedName ?? "Mac")"
-        let config = HostConfiguration(
+        var config = HostConfiguration(
             port: port,
             width: ProtocolConstants.defaultWidth,
             height: ProtocolConstants.defaultHeight,
@@ -203,6 +229,7 @@ final class HostController {
             tunnelToken: useTunnel ? envToken : nil,
             usbEnabled: usbEnabled
         )
+        config.pairedDevices = pairedDevices
 
         let newSession = HostSession(config: config)
         newSession.onStatus = { [weak self, weak newSession] status in
