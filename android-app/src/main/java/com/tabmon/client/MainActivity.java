@@ -1,9 +1,12 @@
 package com.tabmon.client;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
-import android.graphics.Rect;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,7 +26,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.ViewTreeObserver;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -118,7 +121,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Button hudFps;
     private Button hudBitrate;
     private Button kbdFab;
-    private View kbdBar;
+    private Dialog kbdDialog;
     private EditText kbdInput;
     private View panel;
     private TextView status;
@@ -152,7 +155,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean trackpadMode = true;
     private boolean keyboardEnabled = true;
     private boolean kbdOpen;
-    private final Rect visibleFrame = new Rect();
     private String sessionPin;
     private Request request;
     private int currentFps;
@@ -192,8 +194,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudFps = (Button) findViewById(R.id.hudFps);
         hudBitrate = (Button) findViewById(R.id.hudBitrate);
         kbdFab = (Button) findViewById(R.id.kbdFab);
-        kbdBar = findViewById(R.id.kbdBar);
-        kbdInput = (EditText) findViewById(R.id.kbdInput);
         panel = findViewById(R.id.panel);
         status = (TextView) findViewById(R.id.status);
         hostList = (LinearLayout) findViewById(R.id.hostList);
@@ -269,46 +269,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onClick(View v) {
                 openKeyboardBar();
-            }
-        });
-        findViewById(R.id.kbdSend).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                sendComposedText();
-            }
-        });
-        findViewById(R.id.kbdEnter).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (touchControlsMac()) control.sendKey(Protocol.KEY_RETURN);
-            }
-        });
-        findViewById(R.id.kbdBackspace).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (touchControlsMac()) control.sendKey(Protocol.KEY_BACKSPACE);
-            }
-        });
-        findViewById(R.id.kbdClose).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                closeKeyboardBar();
-            }
-        });
-        kbdInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            @Override
-            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                if (actionId == EditorInfo.IME_ACTION_SEND) {
-                    sendComposedText();
-                    return true;
-                }
-                return false;
-            }
-        });
-        root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
-            @Override
-            public void onGlobalLayout() {
-                updateKeyboardBarOffset();
             }
         });
         hudFps.setOnClickListener(new View.OnClickListener() {
@@ -494,7 +454,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         overlay.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
         kbdFab.setVisibility(View.GONE);
-        kbdBar.setVisibility(View.GONE);
         if (error == null) {
             status.setVisibility(View.GONE);
         } else {
@@ -551,7 +510,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         pinInput.requestFocus();
     }
 
-    // ---- Streaming lifecycle ----
+    // The compose bar lives in its own bottom-gravity ADJUST_RESIZE Dialog so the fullscreen
+    // SurfaceView here never pans, resizes, or flickers when the soft keyboard opens.
+    private void setStreamingSoftInputMode() {
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+    }
 
     private void startStreaming(Request r) {
         hideKeyboard();
@@ -568,8 +532,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         panel.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
         showOverlay("Menghubungkan ke " + r.host + "…");
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-                | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        setStreamingSoftInputMode();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         enterImmersive();
         updateKeyboardControlsVisibility();
@@ -1014,14 +977,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /** Fit the stream's aspect ratio inside the screen, centred (letterbox if they differ). */
     private void layoutVideo() {
-        int width = root.getWidth();
-        int height = root.getHeight();
+        DisplayMetrics metrics = displayMetrics();
+        int width = Math.max(metrics.widthPixels, metrics.heightPixels);
+        int height = Math.min(metrics.widthPixels, metrics.heightPixels);
         if (width == 0 || height == 0) return;
         float scale = Math.min(width / (float) videoWidth, height / (float) videoHeight);
         int w = Math.round(videoWidth * scale);
         int h = Math.round(videoHeight * scale);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) video.getLayoutParams();
-        if (params.width != w || params.height != h) {
+        if (params.width != w || params.height != h || params.gravity != Gravity.CENTER) {
             params.width = w;
             params.height = h;
             params.gravity = Gravity.CENTER;
@@ -1077,28 +1041,83 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (!canUse && kbdOpen) closeKeyboardBar();
     }
 
+    @SuppressWarnings("deprecation")
     private void openKeyboardBar() {
         if (!touchControlsMac() || !keyboardEnabled) return;
+        if (kbdDialog == null) {
+            final Dialog dialog = new Dialog(this);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setContentView(R.layout.keyboard_bar);
+            dialog.setCanceledOnTouchOutside(false);
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                window.setGravity(Gravity.BOTTOM);
+                window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
+            kbdInput = (EditText) dialog.findViewById(R.id.kbdInput);
+            dialog.findViewById(R.id.kbdSend).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sendComposedText();
+                }
+            });
+            dialog.findViewById(R.id.kbdEnter).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (touchControlsMac()) control.sendKey(Protocol.KEY_RETURN);
+                }
+            });
+            dialog.findViewById(R.id.kbdBackspace).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (touchControlsMac()) control.sendKey(Protocol.KEY_BACKSPACE);
+                }
+            });
+            dialog.findViewById(R.id.kbdClose).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    closeKeyboardBar();
+                }
+            });
+            kbdInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                @Override
+                public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                    if (actionId == EditorInfo.IME_ACTION_SEND) {
+                        sendComposedText();
+                        return true;
+                    }
+                    return false;
+                }
+            });
+            dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                @Override
+                public void onDismiss(DialogInterface d) {
+                    if (kbdOpen) closeKeyboardBar();
+                }
+            });
+            kbdDialog = dialog;
+        }
         kbdOpen = true;
         kbdFab.setVisibility(View.GONE);
-        kbdBar.setVisibility(View.VISIBLE);
+        kbdDialog.show();
         kbdInput.requestFocus();
-        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) imm.showSoftInput(kbdInput, InputMethodManager.SHOW_IMPLICIT);
-        updateKeyboardBarOffset();
     }
 
     private void closeKeyboardBar() {
         kbdOpen = false;
-        kbdInput.setText(""); // never keep typed text around after closing
-        kbdBar.setVisibility(View.GONE);
-        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) kbdBar.getLayoutParams();
-        if (params.bottomMargin != 0) {
-            params.bottomMargin = 0;
-            kbdBar.setLayoutParams(params);
+        if (kbdInput != null) {
+            kbdInput.setText(""); // never keep typed text around after closing
+            kbdInput.clearFocus();
+        }
+        if (kbdDialog != null && kbdDialog.isShowing()) {
+            kbdDialog.dismiss();
         }
         hideKeyboard();
-        kbdInput.clearFocus();
         if (streaming) enterImmersive();
         updateKeyboardControlsVisibility();
     }
@@ -1109,17 +1128,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (text.isEmpty()) return;
         control.sendText(text, false);
         kbdInput.setText(""); // never retain sent text in the input bar
-    }
-
-    private void updateKeyboardBarOffset() {
-        if (!kbdOpen || root.getHeight() == 0) return;
-        root.getWindowVisibleDisplayFrame(visibleFrame);
-        int overlap = Math.max(0, root.getHeight() - visibleFrame.bottom);
-        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) kbdBar.getLayoutParams();
-        if (params.bottomMargin != overlap) {
-            params.bottomMargin = overlap;
-            kbdBar.setLayoutParams(params);
-        }
     }
 
     private void hideKeyboard() {
