@@ -316,22 +316,31 @@ final class TouchGestures {
             case PENDING:
                 tapDragArmed = false;
                 lastTapTime = -1;
-                state = MULTI;
-                maxPointers = count;
-                fingersMoved = false;
-                travelX = travelY = 0;
-                sentX = sentY = 0;
-                for (int i = 0; i < count; i++) rememberStart(ids[i], xs[i], ys[i]);
-                resetCentroid(count, xs, ys, -1);
-                tapX = centroidX;
-                tapY = centroidY;
+                enterMulti(count, ids, xs, ys, false);
+                break;
+            case MOVING_REL:
+                // First finger slid slightly before the others touched (common with unbuffered
+                // dispatch): upgrade seamlessly to scroll / 3-finger swipe without dropping it.
+                lastTapTime = -1;
+                enterMulti(count, ids, xs, ys, true);
+                break;
+            case SCROLLING:
+                if (count >= 3) {
+                    // Third finger arrived just after a 2-finger scroll started: end the scroll
+                    // and switch cleanly to 3-finger swipe recognition.
+                    emitScroll(Protocol.SCROLL_ENDED);
+                    stopGlide();
+                    enterMulti(count, ids, xs, ys, true);
+                } else {
+                    maxPointers = Math.max(maxPointers, count);
+                    resetCentroid(count, xs, ys, -1);
+                }
                 break;
             case MULTI:
-            case SCROLLING:
                 int previousMax = maxPointers;
                 maxPointers = Math.max(maxPointers, count);
                 resetCentroid(count, xs, ys, -1);
-                if (state == MULTI && maxPointers > previousMax && !fingersMoved) {
+                if (maxPointers > previousMax && (!fingersMoved || maxPointers == 3)) {
                     tapX = centroidX;
                     tapY = centroidY;
                 }
@@ -339,6 +348,18 @@ final class TouchGestures {
             default:
                 break; // a drag keeps following its first finger; ignored stays ignored
         }
+    }
+
+    private void enterMulti(int count, int[] ids, float[] xs, float[] ys, boolean alreadyMoved) {
+        state = MULTI;
+        maxPointers = count;
+        fingersMoved = alreadyMoved;
+        travelX = travelY = 0;
+        sentX = sentY = 0;
+        for (int i = 0; i < count; i++) rememberStart(ids[i], xs[i], ys[i]);
+        resetCentroid(count, xs, ys, -1);
+        tapX = centroidX;
+        tapY = centroidY;
     }
 
     private void move(int count, int[] ids, float[] xs, float[] ys, long time) {

@@ -46,6 +46,10 @@ public final class TouchGesturesTest {
         run("trackpad three-finger tap and swipe work", TouchGesturesTest::trackpadThreeFinger);
         run("switching mode mid-drag releases held button", TouchGesturesTest::switchModeCancelsOpenDrag);
         run("trackpad move deltas add up without rounding drift", TouchGesturesTest::trackpadNoDrift);
+        run("staggered second finger upgrades cursor move to scroll", TouchGesturesTest::staggeredTwoFingerScroll);
+        run("staggered three fingers upgrade cursor move to swipe", TouchGesturesTest::staggeredThreeFingerSwipeFromMove);
+        run("third finger joining scroll switches cleanly to swipe", TouchGesturesTest::thirdFingerUpgradesScrollToSwipe);
+        run("second finger during trackpad drag is ignored", TouchGesturesTest::secondFingerDuringTrackpadDrag);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -479,6 +483,56 @@ public final class TouchGesturesTest {
         for (int[] e : f.sink.relMoves) sum += e[0];
         long expected = Math.round((300 * 0.37f) / W * Protocol.INPUT_FULL_SCALE);
         check(Math.abs(sum - expected) <= 1, "sum " + sum + " vs " + expected);
+    }
+
+    static void staggeredTwoFingerScroll() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 200);
+        f.move(10, 0, 400, 215); // slipped past slop before finger 2 landed
+        f.add(20, 1, 600, 215);
+        f.moveAll(35, 0, 20);
+        f.lift(120, 1);
+        f.up(130, 0);
+        f.expect("moveRel 0,15", "scroll BEGAN_AT_CURSOR", "scroll ENDED");
+    }
+
+    static void staggeredThreeFingerSwipeFromMove() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 250);
+        f.move(10, 0, 415, 250); // slipped past slop -> MOVING_REL
+        f.add(20, 1, 515, 250);
+        f.add(30, 2, 615, 250);
+        f.moveAll(45, 60, 0);
+        f.lift(90, 2);
+        f.lift(100, 1);
+        f.up(110, 0);
+        f.expect("moveRel 15,0", "swipe 3 RIGHT 515,250");
+    }
+
+    static void thirdFingerUpgradesScrollToSwipe() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.moveAll(25, 0, -20); // starts scrolling before finger 3 lands
+        f.add(35, 2, 600, 230); // ends scroll, switches to 3-finger swipe
+        f.moveAll(55, 0, -50);
+        f.lift(95, 2);
+        f.lift(105, 1);
+        f.up(115, 0);
+        f.expect("scroll BEGAN_AT_CURSOR", "scroll ENDED", "swipe 3 UP 500,230");
+    }
+
+    static void secondFingerDuringTrackpadDrag() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.down(0, 0, 400, 200);
+        f.up(60, 0);
+        f.down(160, 0, 400, 200);
+        f.move(180, 0, 430, 200);
+        f.add(190, 1, 700, 400); // accidental palm/thumb touch while dragging
+        f.set(0, 460, 200).set(1, 710, 400).moveEvent(200);
+        f.lift(210, 1);
+        f.up(220, 0);
+        f.expect("downHere L", "upHere L", "dragHaptic", "downDragHere L", "moveRel 30,0", "moveRel 30,0", "upHere L");
     }
 
     // ---- Fixture ----
