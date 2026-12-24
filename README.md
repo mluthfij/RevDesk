@@ -180,6 +180,33 @@ aplikasi terbuka.
 - **Keyboard virtual (khusus layar tablet):** aktifkan/matikan lewat tombol **Keyboard: Aktif / Mati** di HUD (ketuk 3 jari) atau centang di panel sambung. Saat aktif, **mengklik kolom input teks di Mac** (melalui deteksi *Accessibility* tanpa membaca isi teks) **otomatis memunculkan** *compose bar* + keyboard di tablet — tersedia juga tombol **`⌨`** di pojok kanan bawah untuk membukanya manual. Ketik di kotak pratinjau di atas keyboard (layar Mac di atasnya tetap terlihat utuh) → ketuk **Kirim** untuk mengetik teks ke kolom aktif di Mac (tersedia juga tombol `⌫` dan `↵`). Teks langsung dikosongkan setelah dikirim atau saat ditutup.
 - Mematikan kontrol sentuh: hapus centang **Sentuh layar mengontrol Mac** di tablet, atau jalankan host dengan `--no-input`.
 
+### Kunci Mac (keyboard dan trackpad Mac dikunci, tablet tetap mengontrol)
+
+Selama tablet mengontrol Mac, keyboard, trackpad, mouse dan tombol media Mac bisa dikunci,
+supaya sentuhan tak sengaja di MacBook tidak mengganggu.
+
+- **Mengunci dari tablet:** ketuk 3 jari, lalu **Kunci Mac**. Lencana oranye **🔒 Mac terkunci** muncul di atas layar.
+  Ketuk lencana itu (atau **Buka Kunci Mac** di HUD) untuk membuka.
+- **Membuka dari Mac:** tekan **Ctrl+C** di keyboard Mac, atau **klik trackpad 5x cepat** (dalam 2 detik).
+  Ctrl+C yang dikirim dari tablet tetap jadi copy biasa dan tidak membuka kunci.
+- **Membuka dari menu bar:** baris **Kunci** di popover TabMon punya tombol **Buka** (bisa diklik dari tablet). Ikon menu bar berubah jadi gembok oranye selama terkunci.
+- Tombol kunci hanya muncul bila sentuhan tablet benar-benar mengontrol Mac (izin Accessibility aktif). Kalau tidak, tidak ada yang bisa mengontrol Mac saat terkunci.
+
+Kunci terbuka otomatis bila:
+
+| Kejadian | Kapan |
+|---|---|
+| Tablet putus (Wi-Fi mati, tablet sleep, aplikasi ditutup) | Langsung, atau ±4 detik setelah heartbeat berhenti (diuji 2026-12-24) |
+| Tablet lain tersambung, host dimatikan, atau sentuhan tidak lagi mengontrol Mac | Langsung |
+| TabMon crash, di-quit, atau Mac restart | Langsung. Status kunci hanya ada di memori dan tidak pernah disimpan |
+| macOS mematikan event tap dan gagal dinyalakan lagi, atau izin Accessibility dicabut | ≤ 1 detik (watchdog) |
+
+Batasan:
+
+- **Secure Input** (kolom password, *Secure Keyboard Entry* di Terminal): selama aktif, keyboard Mac **tidak** terkunci dan Ctrl+C tidak terbaca. Trackpad tetap terkunci. Tablet dan menu bar menampilkan peringatan; buka dengan 5 klik cepat atau dari tablet.
+- Tombol power/Touch ID, menutup lid, dan layar login macOS tidak bisa diblokir. Fitur ini mencegah sentuhan tak sengaja, bukan pengganti lock screen.
+- Uji dulu di Mac Anda tanpa tablet: `swift run -c release tabmon-host --lock-test` (dari Terminal yang sudah punya izin Accessibility). Mac terkunci maksimal 30 detik, kursor bergeser sendiri tiap detik sebagai pengganti tablet, dan Ctrl+C atau 5 klik membuka kunci. Di akhir, ringkasan jumlah event yang diblokir dicetak (isi ketikan tidak pernah dibaca).
+
 ## Diagnostik
 
 - **`tabmon-host --test-pattern`**: mengirim pola bergerak sintetis.
@@ -202,8 +229,8 @@ aplikasi terbuka.
   3. Status **USB** berubah menjadi `Siap · SM-T285 (127.0.0.1:47910)` dan segmen QR **`USB`** otomatis tersedia.
   4. Di tablet, ketuk tombol **Kabel USB** lalu masukkan PIN (atau ketuk **Scan QR** dan arahkan ke tab `USB`). Transport otomatis dikunci ke **TCP** langsung lewat `adb reverse` (`~1 ms`), sedangkan mode `LAN`, `VPN`, dan `WSS` tetap berfungsi seperti biasa.
 - **Unit test:**
-  - `cd mac-host && swift test` (80 test, termasuk 4 test mode kabel USB);
-  - `bash android-app/test.sh` (100 test): 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, dan 2 test QR payload (`lan`, `remote`, `wss`, `usb`).
+  - `cd mac-host && swift test` (101 test, termasuk 4 test mode kabel USB dan 13 test filter kunci Mac);
+  - `bash android-app/test.sh` (106 test): 28 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), dan 5 test pairing perangkat.
 
 ## Tuning Wi-Fi
 
@@ -279,6 +306,13 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - nyalakan Quick Tunnel di Mac (hotspot), sambungkan SM-T285 di Wi-Fi ketat (`STARBUCKS WIFI`, ZeroTier mati) ke `wss://*.trycloudflare.com` dengan passphrase ≥ 12 karakter;
   - verifikasi HUD menampilkan `WSS`, video jalan di `15/30 fps` & `0,5–1 Mbps`, sentuhan berfungsi, audio opsional jalan, dan reconnect pulih saat Wi-Fi dimatikan-nyalakan;
   - verifikasi `ws://example.com` dan PIN 6 digit ditolak saat memakai tunnel, dan mode LAN (`47910` + UDP) tetap normal.
+- [ ] **Kunci Mac:**
+  - `tabmon-host --lock-test`: keyboard, trackpad, klik, scroll dan tombol volume Mac diam; kursor tetap bergeser sendiri; Ctrl+C membuka kunci;
+  - ulangi, buka dengan 5 klik cepat di trackpad;
+  - dari tablet: **Kunci Mac** → lencana 🔒 muncul, sentuhan tablet tetap mengontrol Mac, trackpad Mac diam;
+  - Ctrl+C di Mac → toast "dibuka dari Mac (Ctrl+C)" di tablet; Ctrl+C dari keyboard virtual tablet tidak membuka kunci;
+  - kunci lagi lalu matikan Wi-Fi tablet → dalam ±5 detik trackpad Mac hidup lagi;
+  - klik kolom password di Mac saat terkunci → peringatan Secure Input di tablet dan menu bar.
 - [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
 - [ ] **Sentuh** (setelah izin Accessibility):
   - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;
@@ -300,6 +334,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - Orang yang menyadap handshake di Wi-Fi yang sama bisa menebak PIN 6 digit secara offline, lalu menyamar sebagai tablet.
   - Di Wi-Fi bersama atau publik, jalankan host dengan `--no-input`, atau jangan dipakai sama sekali.
 - **QR pairing memuat PIN/passphrase aktif** (`tabmon://connect?mode=<lan|remote|wss>&host=...&port=...&secret=...`). Jangan bagikan atau screenshot QR tersebut; gambar QR otomatis dihapus dari memori saat host dihentikan. Di Android, `ScanQrActivity` menolak PIN 6 digit untuk `wss` serta `ws://` non-loopback, dan tidak pernah mencatat atau menyimpan isi QR ke log maupun disk.
+- **Kunci Mac** mematikan input lokal Mac, tetapi tidak memberi tablet hak baru: tablet yang lolos autentikasi memang sudah bisa mengontrol Mac. Ctrl+C dan 5 klik di Mac selalu membuka kunci dan tidak bisa dimatikan dari tablet, jadi orang di depan Mac selalu bisa mengambil alih. Event tap melihat ketikan lokal selama terkunci, tetapi hanya mencocokkan Ctrl+C dan hanya menghitung jumlah event; isinya tidak pernah dicatat.
 - Hanya satu tablet aktif. Tablet lain ditolak BUSY selama tablet aktif masih berkomunikasi dalam 4 detik terakhir; tablet dengan IP yang sama boleh langsung mengambil alih.
 - Log tidak memuat PIN maupun isi layar. Aplikasi tidak menyimpan PIN.
 
