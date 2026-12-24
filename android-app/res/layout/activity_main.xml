@@ -309,6 +309,16 @@
                     </RadioGroup>
 
                     <TextView
+                        android:id="@+id/tunnelTransportNote"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/tunnel_transport_note"
+                        android:textColor="#FF80CBC4"
+                        android:textSize="13sp"
+                        android:visibility="gone" />
+
+                    <TextView
                         style="@style/SectionLabel"
                         android:text="@string/frame_rate" />
 

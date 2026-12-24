@@ -83,8 +83,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     };
 
-    /** Everything needed to (re)connect, except the PIN. */
+    /** Everything needed to (re)connect, except the PIN or passphrase. */
     private static final class Request {
+        final Protocol.Endpoint endpoint;
         final String host;
         final int port;
         final boolean tcp;
@@ -93,26 +94,27 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final String decoder;
         /** The tablet's touches should control the Mac. */
         final boolean touch;
-        /** Remote / VPN mode: wider timeouts and WAN-friendly fallback window. */
+        /** Remote / VPN / WSS mode: wider timeouts and WAN-friendly fallback window. */
         final boolean remoteMode;
 
-        Request(String host, int port, boolean tcp, int fps, int bitrateKbps, String decoder, boolean touch, boolean remoteMode) {
-            this.host = host;
-            this.port = port;
-            this.tcp = tcp;
+        Request(Protocol.Endpoint endpoint, boolean tcp, int fps, int bitrateKbps, String decoder, boolean touch, boolean remoteMode) {
+            this.endpoint = endpoint;
+            this.host = endpoint.displayHost();
+            this.port = endpoint.port;
+            this.tcp = endpoint.useWebSocket || tcp;
             this.fps = fps;
             this.bitrateKbps = bitrateKbps;
             this.decoder = decoder;
             this.touch = touch;
-            this.remoteMode = remoteMode;
+            this.remoteMode = endpoint.useWebSocket || remoteMode;
         }
 
         Request withTcp() {
-            return new Request(host, port, true, fps, bitrateKbps, decoder, touch, remoteMode);
+            return new Request(endpoint, true, fps, bitrateKbps, decoder, touch, remoteMode);
         }
 
         Request withParams(int newFps, int newBitrateKbps) {
-            return new Request(host, port, tcp, newFps, newBitrateKbps, decoder, touch, remoteMode);
+            return new Request(endpoint, tcp, newFps, newBitrateKbps, decoder, touch, remoteMode);
         }
     }
 
@@ -142,10 +144,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private EditText hostInput;
     private EditText portInput;
     private TextView publicIpWarning;
+    private TextView tunnelTransportNote;
     private TextView pinLabel;
     private EditText pinInput;
     private CheckBox remoteCheck;
     private RadioGroup transportGroup;
+    private View transportUdp;
     private RadioGroup fpsGroup;
     private RadioGroup bitrateGroup;
     private Spinner decoderSpinner;
@@ -174,6 +178,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean keyboardEnabled = true;
     private boolean audioEnabled;
     private boolean kbdOpen;
+    private boolean wasWsEndpoint;
     private String sessionPin;
     private Request request;
     private int currentFps;
@@ -225,10 +230,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hostInput = (EditText) findViewById(R.id.hostInput);
         portInput = (EditText) findViewById(R.id.portInput);
         publicIpWarning = (TextView) findViewById(R.id.publicIpWarning);
+        tunnelTransportNote = (TextView) findViewById(R.id.tunnelTransportNote);
         pinLabel = (TextView) findViewById(R.id.pinLabel);
         pinInput = (EditText) findViewById(R.id.pinInput);
         remoteCheck = (CheckBox) findViewById(R.id.remoteCheck);
         transportGroup = (RadioGroup) findViewById(R.id.transportGroup);
+        transportUdp = findViewById(R.id.transportUdp);
         fpsGroup = (RadioGroup) findViewById(R.id.fpsGroup);
         bitrateGroup = (RadioGroup) findViewById(R.id.bitrateGroup);
         decoderSpinner = (Spinner) findViewById(R.id.decoderSpinner);
@@ -249,8 +256,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         setUpDecoderChoices();
         restoreSettings();
         renderSavedHosts();
-        updatePinInputMode();
-        updatePublicIpWarning();
+        syncEndpointMode(false);
         gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
 
         findViewById(R.id.saveHostButton).setOnClickListener(new View.OnClickListener() {
@@ -263,7 +269,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
-                updatePublicIpWarning();
+                syncEndpointMode(true);
             }
         });
         remoteCheck.setOnClickListener(new View.OnClickListener() {
@@ -442,23 +448,37 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     // ---- Connect panel ----
 
     private void onConnectClicked() {
-        String host = Protocol.normalizeHost(hostInput.getText().toString());
+        String rawHost = hostInput.getText().toString().trim();
+        String lowerHost = rawHost.toLowerCase(Locale.US);
+        boolean looksLikeWs = lowerHost.startsWith("wss://") || lowerHost.startsWith("ws://");
         String pin = pinInput.getText().toString().trim();
         int port;
         try {
             port = Integer.parseInt(portInput.getText().toString().trim());
         } catch (NumberFormatException e) {
-            port = -1;
+            port = looksLikeWs ? (lowerHost.startsWith("wss://") ? 443 : 80) : -1;
         }
-        if (host.isEmpty()) {
-            showStatus("Isi IP Mac, atau pilih Mac dari daftar.");
+        if (rawHost.isEmpty()) {
+            showStatus("Isi IP Mac, URL wss://, atau pilih Mac dari daftar.");
             return;
         }
-        if (port < 1 || port > 65_535) {
+        if (!looksLikeWs && (port < 1 || port > 65_535)) {
             showStatus("Port tidak valid (default " + Protocol.DEFAULT_PORT + ").");
             return;
         }
-        if (!Protocol.isValidSecret(pin)) {
+        Protocol.Endpoint endpoint = Protocol.parseEndpoint(rawHost, looksLikeWs ? 443 : port);
+        if (endpoint == null) {
+            showStatus(lowerHost.startsWith("ws://")
+                    ? "URL ws:// tanpa TLS hanya diizinkan untuk loopback. Gunakan wss://…"
+                    : "Alamat atau URL wss:// tidak valid.");
+            return;
+        }
+        if (endpoint.useWebSocket) {
+            if (!Protocol.isValidTunnelSecret(pin)) {
+                showStatus("Passphrase tunnel wajib 12–128 karakter tanpa karakter kontrol (bukan PIN 6 digit).");
+                return;
+            }
+        } else if (!Protocol.isValidSecret(pin)) {
             showStatus(remoteCheck.isChecked()
                     ? "Masukkan PIN 6 digit atau passphrase 12–128 karakter tanpa karakter kontrol."
                     : "PIN harus 6 digit angka, lihat terminal Mac.");
@@ -467,24 +487,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         int fpsId = fpsGroup.getCheckedRadioButtonId();
         int fps = fpsId == R.id.fps15 ? 15 : fpsId == R.id.fps30 ? 30 : 60;
         int bitrate = bitrateFromChoice(bitrateGroup.getCheckedRadioButtonId());
-        boolean tcp = transportGroup.getCheckedRadioButtonId() == R.id.transportTcp;
+        boolean tcp = endpoint.useWebSocket || transportGroup.getCheckedRadioButtonId() == R.id.transportTcp;
         int decoderIndex = decoderSpinner.getSelectedItemPosition();
         String decoderName = decoderIndex > 0 && decoderIndex <= decoderNames.size() ? decoderNames.get(decoderIndex - 1) : "";
         boolean touch = touchCheck.isChecked();
         boolean kbd = keyboardCheck.isChecked();
         boolean audio = audioCheck.isChecked();
-        boolean remote = remoteCheck.isChecked();
+        boolean remote = endpoint.useWebSocket || remoteCheck.isChecked();
         keyboardEnabled = kbd;
         audioEnabled = audio;
 
-        prefs.edit().putString("host", host).putInt("port", port).putBoolean("tcp", tcp).putInt("fps", fps)
+        String savedHost = endpoint.displayHost();
+        prefs.edit().putString("host", savedHost).putInt("port", endpoint.port).putBoolean("tcp", tcp).putInt("fps", fps)
                 .putInt("bitrate", bitrate).putString("decoder", decoderName).putBoolean("touch", touch)
                 .putBoolean("keyboard_enabled", kbd).putBoolean("audio_enabled", audio)
                 .putBoolean("remote_mode", remote)
                 .apply(); // never the PIN or passphrase
         sessionPin = pin;
         announcedInputState = -1;
-        startStreaming(new Request(host, port, tcp, fps, bitrate, decoderName, touch, remote));
+        startStreaming(new Request(endpoint, tcp, fps, bitrate, decoderName, touch, remote));
     }
 
     private static int bitrateFromChoice(int id) {
@@ -519,17 +540,61 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         savedHosts = SavedHostsStore.deserialize(prefs.getString("saved_hosts", ""));
     }
 
+    private boolean isCurrentWsEndpoint() {
+        Protocol.Endpoint ep = Protocol.parseEndpoint(hostInput.getText().toString(), 443);
+        return ep != null && ep.useWebSocket;
+    }
+
+    private void syncEndpointMode(boolean applyDefaultsOnTransition) {
+        String raw = hostInput.getText().toString().trim();
+        Protocol.Endpoint ep = Protocol.parseEndpoint(raw, 443);
+        boolean isWs = ep != null && ep.useWebSocket;
+
+        if (isWs) {
+            remoteCheck.setChecked(true);
+            remoteCheck.setEnabled(false);
+            transportGroup.check(R.id.transportTcp);
+            transportUdp.setEnabled(false);
+            tunnelTransportNote.setVisibility(View.VISIBLE);
+            portInput.setText(String.valueOf(ep.port));
+            portInput.setEnabled(false);
+            if (applyDefaultsOnTransition && !wasWsEndpoint) {
+                fpsGroup.check(R.id.fps30);
+                bitrateGroup.check(R.id.bitrate1000);
+                audioCheck.setChecked(false);
+            }
+        } else {
+            remoteCheck.setEnabled(true);
+            transportUdp.setEnabled(true);
+            tunnelTransportNote.setVisibility(View.GONE);
+            portInput.setEnabled(true);
+            if (applyDefaultsOnTransition && wasWsEndpoint) {
+                portInput.setText(String.valueOf(Protocol.DEFAULT_PORT));
+            }
+        }
+        wasWsEndpoint = isWs;
+        updatePinInputMode();
+        updatePublicIpWarning();
+    }
+
     private void updatePinInputMode() {
-        boolean remote = remoteCheck.isChecked();
-        pinLabel.setText(remote ? R.string.pin_label_remote : R.string.pin_label);
-        pinInput.setHint(remote ? R.string.pin_hint_remote : R.string.pin_hint);
+        boolean isWs = isCurrentWsEndpoint();
+        boolean remote = isWs || remoteCheck.isChecked();
+        pinLabel.setText(isWs ? R.string.pin_label_tunnel : (remote ? R.string.pin_label_remote : R.string.pin_label));
+        pinInput.setHint(isWs ? R.string.pin_hint_tunnel : (remote ? R.string.pin_hint_remote : R.string.pin_hint));
         pinInput.setInputType(remote
                 ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
                 : (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
     }
 
     private void updatePublicIpWarning() {
-        String host = Protocol.normalizeHost(hostInput.getText().toString());
+        String raw = hostInput.getText().toString().trim();
+        String lower = raw.toLowerCase(Locale.US);
+        if (lower.startsWith("wss://") || lower.startsWith("ws://")) {
+            publicIpWarning.setVisibility(View.GONE);
+            return;
+        }
+        String host = Protocol.normalizeHost(raw);
         boolean warn = !host.isEmpty() && !Protocol.isPrivateOrOverlayAddress(host);
         publicIpWarning.setVisibility(warn ? View.VISIBLE : View.GONE);
     }
@@ -577,21 +642,28 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void promptSaveHost() {
-        final String host = Protocol.normalizeHost(hostInput.getText().toString());
-        final int port;
+        String raw = hostInput.getText().toString().trim();
+        String lower = raw.toLowerCase(Locale.US);
+        boolean looksLikeWs = lower.startsWith("wss://") || lower.startsWith("ws://");
+        int parsedPort;
         try {
-            port = Integer.parseInt(portInput.getText().toString().trim());
+            parsedPort = Integer.parseInt(portInput.getText().toString().trim());
         } catch (NumberFormatException e) {
-            showStatus("Port tidak valid (default " + Protocol.DEFAULT_PORT + ").");
+            parsedPort = looksLikeWs ? 443 : -1;
+        }
+        Protocol.Endpoint endpoint = Protocol.parseEndpoint(raw, looksLikeWs ? 443 : parsedPort);
+        if (endpoint == null || (!looksLikeWs && (parsedPort < 1 || parsedPort > 65_535))) {
+            showStatus(lower.startsWith("ws://")
+                    ? "URL ws:// tanpa TLS hanya diizinkan untuk loopback. Gunakan wss://…"
+                    : "Isi IP/hostname/URL wss:// dan port yang valid sebelum menyimpan.");
             return;
         }
-        if (host.isEmpty() || port < 1 || port > 65_535) {
-            showStatus("Isi IP/hostname dan port yang valid sebelum menyimpan.");
-            return;
-        }
+        final String host = endpoint.displayHost();
+        final int port = endpoint.port;
+        final boolean remotePreset = endpoint.useWebSocket || remoteCheck.isChecked();
         final EditText labelField = new EditText(this);
-        labelField.setHint("Label, mis. Mac Rumah (ZeroTier)");
-        labelField.setText(host);
+        labelField.setHint(endpoint.useWebSocket ? "Label, mis. Mac Cloudflare" : "Label, mis. Mac Rumah (ZeroTier)");
+        labelField.setText(endpoint.useWebSocket ? endpoint.host : host);
         labelField.setSelectAllOnFocus(true);
         new AlertDialog.Builder(this)
                 .setTitle("Simpan host")
@@ -601,7 +673,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         SavedHostsStore.Entry entry = new SavedHostsStore.Entry(
-                                labelField.getText().toString(), host, port, remoteCheck.isChecked());
+                                labelField.getText().toString(), host, port, remotePreset);
                         savedHosts = SavedHostsStore.upsert(savedHosts, entry);
                         prefs.edit().putString("saved_hosts", SavedHostsStore.serialize(savedHosts)).apply();
                         renderSavedHosts();
@@ -731,7 +803,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         }
         DisplayMetrics metrics = displayMetrics();
-        control.connect(r.host, r.port, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
+        control.connect(r.endpoint, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
                 Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, true, r.remoteMode, this);
         hudLastNs = System.nanoTime();
         hudLastRendered = 0;
@@ -813,9 +885,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudLastBytes = bytes;
         long decodeUs = decoder.takeAverageDecodeLatencyUs();
         String codec = decoder.codecName();
+        String transportLabel = (request != null && request.endpoint.useWebSocket) ? "WSS"
+                : (transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP");
         hudText.setText(String.format(Locale.US,
                 "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s  |  audio: %s",
-                transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP", currentFps, mbps,
+                transportLabel, currentFps, mbps,
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
                 receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel(), audioLabel()));
