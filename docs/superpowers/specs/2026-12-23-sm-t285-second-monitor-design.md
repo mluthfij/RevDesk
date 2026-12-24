@@ -367,5 +367,5 @@ Layar sentuh SM-T285 mengontrol Mac seperti mouse: ketuk = klik, ketuk dua kali 
 - Dalam **Mode Sentuh**, perilaku absolut sebelumnya tetap utuh tanpa perubahan.
 
 **Keyboard virtual tablet (2026-12-24).**
-- Compose bar melayang di atas soft keyboard Android (`SOFT_INPUT_ADJUST_NOTHING` saat streaming agar `SurfaceView` tidak berubah ukuran, posisi dihitung dari `getWindowVisibleDisplayFrame`), dibuka dari tombol `⌨` di pojok kanan bawah dan bisa diaktifkan/dimatikan dari HUD ketuk 3 jari maupun panel sambung.
+- Compose bar melayang di atas soft keyboard Android (`Dialog` bottom-gravity `ADJUST_RESIZE` tanpa dim + `FLAG_NOT_TOUCH_MODAL`, sementara `MainActivity` memakai `SOFT_INPUT_ADJUST_NOTHING` agar `SurfaceView` tidak berubah ukuran/bergeser di Android 7.1 `IMMERSIVE_STICKY`), dibuka dari tombol `⌨` di pojok kanan bawah dan bisa diaktifkan/dimatikan dari HUD ketuk 3 jari maupun panel sambung.
 - Teks diketik & dipratinjau dulu di tablet, lalu dikirim via `INPUT_TEXT (0x12)` saat user menekan **Kirim** (`kbdInput` langsung dikosongkan dan tidak pernah di-log maupun disimpan ke disk). Host memecah Unicode ke chunk ≤ 16 UTF-16 unit (aman untuk emoji/surrogate pair) dan mengubah `\r\n`/`\n` menjadi event `Return`. Tombol `↵` / `⌫` memakai `INPUT_KEY (0x13)`.
