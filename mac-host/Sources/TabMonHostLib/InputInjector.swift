@@ -206,7 +206,8 @@ public final class InputInjector: @unchecked Sendable {
             inGesture = true
         case .beganAtCursor:
             finishOpenGestures()
-            lastPoint = currentCursor(fallbackBounds: bounds, preferLast: false)
+            let recentMove = ProcessInfo.processInfo.systemUptime - lastMoveRelAt < 0.15
+            lastPoint = currentCursor(fallbackBounds: bounds, preferLast: recentMove)
             hasLastPoint = true
             scrollRemainder = (0, 0)
             scrollTotal = (0, 0)
