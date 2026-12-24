@@ -10,6 +10,7 @@ final class HostController {
     struct Snapshot: Equatable {
         var host: HostStatus
         var pin: String
+        var isCustomSecret: Bool
         var port: UInt16
         var addresses: [NetworkInfo.Interface]
         var vpnAddresses: [NetworkInfo.ClassifiedAddress]
@@ -19,6 +20,7 @@ final class HostController {
         var inputEnabled: Bool
         var hiDPI: Bool
         var remoteMode: Bool
+        var tunnelEnabled: Bool
         var autoStart: Bool
         var lastError: String?
     }
@@ -28,6 +30,7 @@ final class HostController {
         static let inputEnabled = "tabmon.inputEnabled"
         static let hiDPI = "tabmon.hiDPI"
         static let remoteMode = "tabmon.remoteMode"
+        static let tunnelEnabled = "tabmon.tunnelEnabled"
         static let autoStart = "tabmon.autoStart"
     }
 
@@ -75,6 +78,14 @@ final class HostController {
         }
     }
 
+    var tunnelEnabled: Bool {
+        get { defaults.bool(forKey: DefaultsKey.tunnelEnabled) }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.tunnelEnabled)
+            emit()
+        }
+    }
+
     var autoStart: Bool {
         get { defaults.bool(forKey: DefaultsKey.autoStart) }
         set {
@@ -98,6 +109,7 @@ final class HostController {
         Snapshot(
             host: hostStatus,
             pin: currentPin,
+            isCustomSecret: customPin != nil,
             port: port,
             addresses: NetworkInfo.lanAddresses(),
             vpnAddresses: NetworkInfo.vpnAddresses(),
@@ -107,6 +119,7 @@ final class HostController {
             inputEnabled: inputEnabled,
             hiDPI: hiDPI,
             remoteMode: remoteMode,
+            tunnelEnabled: tunnelEnabled,
             autoStart: autoStart,
             lastError: lastError
         )
@@ -137,22 +150,44 @@ final class HostController {
             return
         }
 
-        let pin = customPin ?? PairingCrypto.generatePin6()
+        let useTunnel = tunnelEnabled
+        let envToken = ProcessInfo.processInfo.environment["CLOUDFLARED_TUNNEL_TOKEN"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let tunnelMode: TunnelMode
+        if useTunnel {
+            tunnelMode = (envToken?.isEmpty == false) ? .namedToken : .quick
+        } else {
+            tunnelMode = .off
+        }
+        let pin: String
+        if useTunnel {
+            if let existing = customPin, TunnelConfig.isValidTunnelSecret(existing) {
+                pin = existing
+            } else {
+                pin = TunnelConfig.generateTunnelPassphrase()
+            }
+        } else {
+            pin = customPin ?? PairingCrypto.generatePin6()
+        }
         currentPin = pin
+        let effectiveRemote = remoteMode || useTunnel
         let serviceName = "TabMon @ \(Host.current().localizedName ?? "Mac")"
         let config = HostConfiguration(
             port: port,
             width: ProtocolConstants.defaultWidth,
             height: ProtocolConstants.defaultHeight,
-            defaultFps: remoteMode ? 30 : ProtocolConstants.defaultFps,
-            defaultBitrateKbps: remoteMode ? 1_000 : ProtocolConstants.defaultBitrateKbps,
+            defaultFps: effectiveRemote ? 30 : ProtocolConstants.defaultFps,
+            defaultBitrateKbps: effectiveRemote ? 1_000 : ProtocolConstants.defaultBitrateKbps,
             graceSeconds: -1,
             pin: pin,
             hiDPI: hiDPI,
             serviceName: serviceName,
             testPattern: false,
             inputEnabled: inputEnabled,
-            remoteMode: remoteMode
+            remoteMode: effectiveRemote,
+            tunnelMode: tunnelMode,
+            tunnelPort: useTunnel ? TunnelConfig.defaultTunnelPort(for: port) : nil,
+            tunnelToken: useTunnel ? envToken : nil
         )
 
         let newSession = HostSession(config: config)
@@ -197,7 +232,7 @@ final class HostController {
 
     func regeneratePin() {
         customPin = nil
-        let next = PairingCrypto.generatePin6()
+        let next = tunnelEnabled ? TunnelConfig.generateTunnelPassphrase() : PairingCrypto.generatePin6()
         currentPin = next
         if isRunning {
             stop { [weak self] in
@@ -213,7 +248,8 @@ final class HostController {
 
     func setCustomPin(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard PairingCrypto.isValidSecret(trimmed) else { return false }
+        let valid = tunnelEnabled ? TunnelConfig.isValidTunnelSecret(trimmed) : PairingCrypto.isValidSecret(trimmed)
+        guard valid else { return false }
         customPin = trimmed
         currentPin = trimmed
         if isRunning {

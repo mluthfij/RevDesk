@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import TabMonCore
+import TabMonHostLib
 
 /// Native AppKit popover shown from the menu bar item. Uses system materials, SF Symbols,
 /// and semantic colors so it adapts automatically to macOS light and dark appearances.
@@ -30,6 +31,9 @@ final class PopoverViewController: NSViewController {
     private let vpnRow = NSStackView()
     private let vpnValueLabel = NSTextField(labelWithString: "")
     private let copyVpnButton = NSButton()
+    private let wssRow = NSStackView()
+    private let wssValueLabel = NSTextField(labelWithString: "")
+    private let copyWssButton = NSButton()
     private let displayValueLabel = NSTextField(labelWithString: "")
     private let openDisplayButton = NSButton()
     private let streamRow = NSStackView()
@@ -48,6 +52,7 @@ final class PopoverViewController: NSViewController {
     private let touchSwitch = NSSwitch()
     private let hidpiSwitch = NSSwitch()
     private let remoteSwitch = NSSwitch()
+    private let tunnelSwitch = NSSwitch()
     private let autoStartSwitch = NSSwitch()
     private let awdlRow = NSBox()
 
@@ -141,7 +146,16 @@ final class PopoverViewController: NSViewController {
 
         // Active connection card
         connectionCard.isHidden = !running
-        pinValueLabel.stringValue = PairingCrypto.isValidPin(snapshot.pin) ? formatPin(snapshot.pin) : "Passphrase aktif"
+        if PairingCrypto.isValidPin(snapshot.pin) {
+            pinValueLabel.font = .monospacedDigitSystemFont(ofSize: 26, weight: .semibold)
+            pinValueLabel.stringValue = formatPin(snapshot.pin)
+        } else if snapshot.isCustomSecret {
+            pinValueLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+            pinValueLabel.stringValue = "Passphrase kustom aktif"
+        } else {
+            pinValueLabel.font = .monospacedSystemFont(ofSize: 14, weight: .semibold)
+            pinValueLabel.stringValue = snapshot.pin
+        }
         if let first = snapshot.addresses.first {
             addressValueLabel.stringValue = "\(first.address):\(snapshot.port)"
         } else {
@@ -153,6 +167,25 @@ final class PopoverViewController: NSViewController {
             vpnValueLabel.stringValue = "\(host):\(snapshot.port) (\(vpn.name))"
         } else {
             vpnRow.isHidden = true
+        }
+        switch snapshot.host.tunnelState {
+        case .stopped:
+            wssRow.isHidden = true
+        case .starting:
+            wssRow.isHidden = false
+            wssValueLabel.stringValue = "Memulai cloudflared…"
+            wssValueLabel.textColor = .secondaryLabelColor
+            copyWssButton.isHidden = true
+        case .ready(let url):
+            wssRow.isHidden = false
+            wssValueLabel.stringValue = url
+            wssValueLabel.textColor = .systemGreen
+            copyWssButton.isHidden = !url.hasPrefix("wss://")
+        case .failed(let message):
+            wssRow.isHidden = false
+            wssValueLabel.stringValue = message
+            wssValueLabel.textColor = .systemRed
+            copyWssButton.isHidden = true
         }
         if snapshot.host.displayOnline {
             displayValueLabel.stringValue = compactDisplay(snapshot.host.displayDescription)
@@ -203,6 +236,8 @@ final class PopoverViewController: NSViewController {
         hidpiSwitch.isEnabled = !running
         remoteSwitch.state = snapshot.remoteMode ? .on : .off
         remoteSwitch.isEnabled = !running
+        tunnelSwitch.state = snapshot.tunnelEnabled ? .on : .off
+        tunnelSwitch.isEnabled = !running
         autoStartSwitch.state = snapshot.autoStart ? .on : .off
 
         // AWDL tip
@@ -304,6 +339,15 @@ final class PopoverViewController: NSViewController {
         vpnRow.addArrangedSubview(vRow)
         vRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        configureIconButton(copyWssButton, icon: "doc.on.doc", label: "Salin URL WSS", action: #selector(onCopyWssUrl))
+        wssValueLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        wssValueLabel.lineBreakMode = .byTruncatingMiddle
+        wssValueLabel.isSelectable = true
+        let wRow = makeInfoRow(label: "WSS", valueView: wssValueLabel, trailing: copyWssButton)
+        wssRow.orientation = .horizontal
+        wssRow.addArrangedSubview(wRow)
+        wRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
         displayValueLabel.font = .systemFont(ofSize: 11.5)
         displayValueLabel.textColor = .secondaryLabelColor
         displayValueLabel.lineBreakMode = .byTruncatingTail
@@ -325,7 +369,7 @@ final class PopoverViewController: NSViewController {
         touchStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         let touchRow = makeInfoRow(label: "Sentuh", valueView: touchStatusLabel, trailing: nil)
 
-        let body = NSStackView(views: [pinCaption, pinValueRow, makeSeparator(), addrRow, vpnRow, displayRow, streamRow, touchRow])
+        let body = NSStackView(views: [pinCaption, pinValueRow, makeSeparator(), addrRow, vpnRow, wssRow, displayRow, streamRow, touchRow])
         body.orientation = .vertical
         body.alignment = .width
         body.spacing = 6
@@ -404,6 +448,11 @@ final class PopoverViewController: NSViewController {
         remoteSwitch.action = #selector(onToggleRemote)
         remoteSwitch.setAccessibilityLabel("Mode Remote lintas jaringan")
 
+        tunnelSwitch.controlSize = .mini
+        tunnelSwitch.target = self
+        tunnelSwitch.action = #selector(onToggleTunnel)
+        tunnelSwitch.setAccessibilityLabel("Cloudflare Tunnel WSS port 443")
+
         autoStartSwitch.controlSize = .mini
         autoStartSwitch.target = self
         autoStartSwitch.action = #selector(onToggleAutoStart)
@@ -414,6 +463,7 @@ final class PopoverViewController: NSViewController {
             makeSettingRow(title: "Kontrol sentuh (klik, scroll, swipe)", toggle: touchSwitch),
             makeSettingRow(title: "Mode Retina (HiDPI)", toggle: hidpiSwitch),
             makeSettingRow(title: "Mode Remote (VPN / lintas jaringan)", toggle: remoteSwitch),
+            makeSettingRow(title: "Cloudflare Tunnel (WSS :443)", toggle: tunnelSwitch),
             makeSettingRow(title: "Mulai otomatis saat dibuka", toggle: autoStartSwitch),
         ])
         stack.orientation = .vertical
@@ -617,6 +667,13 @@ final class PopoverViewController: NSViewController {
         flashCopy(copyVpnButton, timer: &addrCopyTimer)
     }
 
+    @objc private func onCopyWssUrl() {
+        guard let snapshot = latestSnapshot, case .ready(let url) = snapshot.host.tunnelState, url.hasPrefix("wss://") else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url, forType: .string)
+        flashCopy(copyWssButton, timer: &addrCopyTimer)
+    }
+
     @objc private func onOpenDisplays() { controller.openDisplaysSettings() }
     @objc private func onGrantScreen() { controller.requestScreenRecording() }
     @objc private func onGrantAccessibility() { controller.requestAccessibility() }
@@ -624,6 +681,7 @@ final class PopoverViewController: NSViewController {
     @objc private func onToggleTouch() { controller.inputEnabled = touchSwitch.state == .on }
     @objc private func onToggleHiDPI() { controller.hiDPI = hidpiSwitch.state == .on }
     @objc private func onToggleRemote() { controller.remoteMode = remoteSwitch.state == .on }
+    @objc private func onToggleTunnel() { controller.tunnelEnabled = tunnelSwitch.state == .on }
     @objc private func onToggleAutoStart() { controller.autoStart = autoStartSwitch.state == .on }
 
     @objc private func onCopyAwdlCmd() {
@@ -652,7 +710,9 @@ final class PopoverViewController: NSViewController {
         if response == .alertFirstButtonReturn {
             if !controller.setCustomPin(field.stringValue) {
                 let err = NSAlert()
-                err.messageText = "Harus PIN 6 digit angka atau passphrase 12–128 karakter tanpa karakter kontrol."
+                err.messageText = controller.tunnelEnabled
+                    ? "Saat Cloudflare Tunnel aktif, passphrase harus 12–128 karakter tanpa karakter kontrol (bukan PIN 6 digit)."
+                    : "Harus PIN 6 digit angka atau passphrase 12–128 karakter tanpa karakter kontrol."
                 err.runModal()
             }
         } else if response == .alertSecondButtonReturn {

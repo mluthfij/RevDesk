@@ -25,11 +25,18 @@ public struct HostConfiguration {
     public var inputEnabled = true
     /// Wider timeouts, inflight window, and stricter rate limit for cross-network / VPN links.
     public var remoteMode = false
+    /// Optional Cloudflare Tunnel mode (`wss://` over TCP 443 via `cloudflared` → loopback WS).
+    public var tunnelMode: TunnelMode = .off
+    /// Local loopback WebSocket port (defaults to `port + 1` when `tunnelMode != .off`).
+    public var tunnelPort: UInt16?
+    /// Named Tunnel token passed only in memory to `cloudflared`'s `TUNNEL_TOKEN` environment.
+    public var tunnelToken: String?
 
     public init(
         port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
         graceSeconds: Int, pin: String, hiDPI: Bool, serviceName: String,
-        testPattern: Bool = false, inputEnabled: Bool = true, remoteMode: Bool = false
+        testPattern: Bool = false, inputEnabled: Bool = true, remoteMode: Bool = false,
+        tunnelMode: TunnelMode = .off, tunnelPort: UInt16? = nil, tunnelToken: String? = nil
     ) {
         self.port = port
         self.width = width
@@ -43,6 +50,9 @@ public struct HostConfiguration {
         self.testPattern = testPattern
         self.inputEnabled = inputEnabled
         self.remoteMode = remoteMode
+        self.tunnelMode = tunnelMode
+        self.tunnelPort = tunnelPort
+        self.tunnelToken = tunnelToken
     }
 }
 
@@ -61,6 +71,7 @@ public struct HostStatus: Equatable, Sendable {
     public var abortedFrames: Int = 0
     public var inputState: InputState = .unavailable
     public var localNetworkBlocked: Bool = false
+    public var tunnelState: CloudflareTunnelManager.State = .stopped
 
     public init() {}
 }
@@ -91,6 +102,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let config: HostConfiguration
     private let display: VirtualDisplayManager
     private let server: ControlServer
+    private let tunnel = CloudflareTunnelManager()
+    private let activeTunnelPort: UInt16?
     private let udpSender = UdpVideoSender()
     private let videoQueue = DispatchQueue(label: "tabmon.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "tabmon.audio", qos: .userInteractive)
@@ -158,10 +171,15 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         injector = InputInjector(videoSize: CGSize(width: config.width, height: config.height))
         display = VirtualDisplayManager(
             name: "TabMon SM-T285", width: config.width, height: config.height, refreshRate: 60, hiDPI: config.hiDPI)
+        let resolvedTunnelPort: UInt16? = config.tunnelMode == .off
+            ? nil
+            : (config.tunnelPort ?? TunnelConfig.defaultTunnelPort(for: config.port))
+        activeTunnelPort = resolvedTunnelPort
         server = ControlServer(
             port: config.port, pin: config.pin, serviceName: config.serviceName,
             txtRecord: ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"],
-            remoteMode: config.remoteMode)
+            remoteMode: config.remoteMode || config.tunnelMode != .off,
+            tunnelPort: resolvedTunnelPort)
         injector.onTextInputFocused = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, let sessionId = self.client?.sessionId else { return }
@@ -180,6 +198,15 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
         // The control server starts first so the tablet can connect while macOS asks about the display.
         try server.start()
+        if let wsPort = activeTunnelPort {
+            tunnel.onState = { [weak self] state in
+                guard let self else { return }
+                self.status.tunnelState = state
+                if case .failed(let message) = state { Log.error(message) }
+                self.emitStatus()
+            }
+            tunnel.start(mode: config.tunnelMode, localPort: wsPort, token: config.tunnelToken)
+        }
         status.running = true
         status.displayDescription = config.testPattern ? "Mode uji (tanpa layar virtual)" : "Menunggu layar virtual…"
         emitStatus()
@@ -206,7 +233,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.clientIP = nil
         status.displayOnline = false
         status.inputState = .unavailable
+        status.tunnelState = .stopped
         emitStatus()
+        tunnel.stop()
         server.stop()
         stopPermissionPolling()
         injector.reset()  // a finger still down must not leave the Mac's button held
@@ -735,7 +764,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         let hello = request.hello
         let fps = ProtocolConstants.validFps.contains(Int(hello.fps)) ? Int(hello.fps) : config.defaultFps
         let bitrate = ProtocolConstants.bitrateRangeKbps.contains(Int(hello.bitrateKbps)) ? Int(hello.bitrateKbps) : config.defaultBitrateKbps
-        let transport: TransportMode = hello.transport == .udp && hello.udpPort != 0 ? .udp : .tcp
+        let transport: TransportMode = (!request.viaTunnel && hello.transport == .udp && hello.udpPort != 0) ? .udp : .tcp
         let audioState: AudioState = (!config.testPattern && hello.capabilities.contains(.audio)) ? .off : .unavailable
         return NegotiatedStream(
             width: config.width, height: config.height, fps: fps, bitrateKbps: bitrate, transport: transport,
