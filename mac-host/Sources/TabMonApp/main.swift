@@ -25,6 +25,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onShowLogs: { [weak self] in self?.showLogs() },
             onQuit: { NSApp.terminate(nil) }
         )
+        popoverVC.onPreferredSizeChange = { [weak self] size in
+            guard let self else { return }
+            if self.popover.contentSize != size {
+                self.popover.contentSize = size
+            }
+        }
         popover.contentViewController = popoverVC
         popover.behavior = .transient
         popover.animates = true
@@ -62,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverWillShow(_ notification: Notification) {
         popoverVC.apply(controller.snapshot())
+        popover.contentSize = popoverVC.measureContentSize()
         controller.setPolling(true)
     }
 

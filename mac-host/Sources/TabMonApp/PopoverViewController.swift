@@ -10,7 +10,9 @@ final class PopoverViewController: NSViewController {
     private let onShowLogs: () -> Void
     private let onQuit: () -> Void
 
+    var onPreferredSizeChange: ((NSSize) -> Void)?
     private let width: CGFloat = 324
+    private let rootStack = NSStackView()
 
     // Header
     private let statusDot = NSImageView()
@@ -75,35 +77,43 @@ final class PopoverViewController: NSViewController {
         effect.material = .popover
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.translatesAutoresizingMaskIntoConstraints = false
-        effect.widthAnchor.constraint(equalToConstant: width).isActive = true
 
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .width
-        stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(stack)
+        rootStack.orientation = .vertical
+        rootStack.alignment = .width
+        rootStack.spacing = 12
+        rootStack.detachesHiddenViews = true
+        rootStack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
+        rootStack.setContentHuggingPriority(.required, for: .vertical)
+        rootStack.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(rootStack)
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: effect.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+            rootStack.widthAnchor.constraint(equalToConstant: width),
+            rootStack.topAnchor.constraint(equalTo: effect.topAnchor),
+            rootStack.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            rootStack.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            rootStack.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
         ])
 
-        stack.addArrangedSubview(buildHeader())
-        stack.addArrangedSubview(buildErrorCard())
-        stack.addArrangedSubview(buildConnectionCard())
-        stack.addArrangedSubview(buildPermissionsCard())
-        stack.addArrangedSubview(buildSettingsSection())
-        stack.addArrangedSubview(buildAwdlTip())
-        stack.addArrangedSubview(makeSeparator())
-        stack.addArrangedSubview(buildFooter())
+        rootStack.addArrangedSubview(buildHeader())
+        rootStack.addArrangedSubview(buildErrorCard())
+        rootStack.addArrangedSubview(buildConnectionCard())
+        rootStack.addArrangedSubview(buildPermissionsCard())
+        rootStack.addArrangedSubview(buildSettingsSection())
+        rootStack.addArrangedSubview(buildAwdlTip())
+        rootStack.addArrangedSubview(makeSeparator())
+        rootStack.addArrangedSubview(buildFooter())
 
         self.view = effect
         apply(controller.snapshot())
+    }
+
+    func measureContentSize() -> NSSize {
+        guard isViewLoaded else { return NSSize(width: width, height: 240) }
+        rootStack.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        let fitted = rootStack.fittingSize
+        return NSSize(width: width, height: ceil(fitted.height))
     }
 
     func apply(_ snapshot: HostController.Snapshot) {
@@ -243,11 +253,12 @@ final class PopoverViewController: NSViewController {
         // AWDL tip
         awdlRow.isHidden = !(running && snapshot.awdlActive)
 
-        // Defer size refresh outside any active AppKit layout pass to avoid recursion warnings.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isViewLoaded else { return }
-            self.preferredContentSize = self.view.fittingSize
+        // Resize popover synchronously after toggling hidden sections so no empty gap remains.
+        let size = measureContentSize()
+        if preferredContentSize != size {
+            preferredContentSize = size
         }
+        onPreferredSizeChange?(size)
     }
 
     // MARK: - Sections
@@ -469,6 +480,7 @@ final class PopoverViewController: NSViewController {
         stack.orientation = .vertical
         stack.alignment = .width
         stack.spacing = 7
+        stack.setContentHuggingPriority(.required, for: .vertical)
         return stack
     }
 
@@ -537,6 +549,7 @@ final class PopoverViewController: NSViewController {
         let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: 10, weight: .semibold)
         label.textColor = .tertiaryLabelColor
+        label.alignment = .left
         return label
     }
 
