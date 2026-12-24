@@ -59,6 +59,9 @@ public final class TouchGesturesTest {
         run("lifting one finger while zooming suppresses stray tap and scroll", TouchGesturesTest::liftOneFingerWhileZooming);
         run("pinch zoom keeps working in trackpad mode without sending scroll", TouchGesturesTest::pinchInTrackpadMode);
         run("disabling zoom mid-gesture ends zoom cleanly", TouchGesturesTest::disableZoomMidGesture);
+        run("staggered two-finger scroll never triggers zoom", TouchGesturesTest::staggeredTwoFingerScrollDoesNotZoom);
+        run("uneven parallel two-finger scroll never triggers zoom", TouchGesturesTest::unevenParallelScrollDoesNotZoom);
+        run("close-together two-finger scroll never stalls or zooms", TouchGesturesTest::closeTogetherScrollDoesNotZoomOrBlock);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -665,6 +668,45 @@ public final class TouchGesturesTest {
         f.lift(50, 1);
         f.up(60, 0);
         f.expect("move 400,250", "zoom", "zoomEnd");
+    }
+
+    static void staggeredTwoFingerScrollDoesNotZoom() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(true);
+        // Vertically stacked fingers: finger 0 starts moving up while finger 1 lags briefly.
+        f.down(0, 0, 500, 300);
+        f.add(10, 1, 500, 420); // span = 120
+        f.move(25, 0, 500, 270); // delta span = +30 (> 18), centroid moved -15 -> must NOT zoom!
+        f.moveAll(40, 0, -25);
+        f.lift(80, 1);
+        f.up(90, 0);
+        check(f.sink.zooms.isEmpty(), "staggered scroll must never zoom, got " + f.sink.zooms.size());
+        f.expect("move 500,300", "scroll BEGAN", "scroll CHANGED", "scroll ENDED");
+    }
+
+    static void unevenParallelScrollDoesNotZoom() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(true);
+        // Both fingers slide up in the same direction, one faster than the other.
+        f.down(0, 0, 500, 300);
+        f.add(10, 1, 500, 400); // span = 100
+        f.set(0, 500, 240).set(1, 500, 380).moveEvent(25); // v0 = (0,-60), v1 = (0,-20): same direction
+        f.lift(80, 1);
+        f.up(90, 0);
+        check(f.sink.zooms.isEmpty(), "uneven parallel scroll must never zoom");
+        f.expect("move 500,300", "scroll BEGAN", "scroll ENDED");
+    }
+
+    static void closeTogetherScrollDoesNotZoomOrBlock() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(true);
+        f.down(0, 0, 500, 300);
+        f.add(10, 1, 515, 300); // span = 15 (< 24 min span)
+        f.set(0, 490, 280).set(1, 520, 280).moveEvent(25); // span grew to 30, centroid moved up 20 px
+        f.lift(80, 1);
+        f.up(90, 0);
+        check(f.sink.zooms.isEmpty(), "close-together scroll must never zoom");
+        f.expect("move 500,300", "scroll BEGAN", "scroll ENDED");
     }
 
     static void assertNear(float actual, float expected, float eps, String message) {

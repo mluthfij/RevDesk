@@ -87,6 +87,8 @@ final class TouchGestures {
     static final float PINCH_MIN_SPAN_DP = 24f;
     /** Span change must exceed centroid travel by this factor to win over two-finger scroll. */
     static final float PINCH_DOMINANCE_RATIO = 1.25f;
+    /** Cosine threshold requiring both fingers to move in genuinely opposite directions (not scroll). */
+    static final float PINCH_OPPOSITE_COS = -0.35f;
     /** Tap-then-drag window in trackpad mode (wider than Android's 300 ms to tolerate Wi-Fi display latency). */
     static final long DOUBLE_TAP_MS = 400;
 
@@ -132,6 +134,7 @@ final class TouchGestures {
     private final float maxCentroidJump;
     private final float pinchSlop;
     private final float pinchMinSpan;
+    private final float pinchFingerMin;
     private final long longPressMs;
     private final double minFlingSpeed;
     private final double maxFlingSpeed;
@@ -211,6 +214,7 @@ final class TouchGestures {
         this.maxCentroidJump = MAX_CENTROID_JUMP_DP * density;
         this.pinchSlop = Math.max(touchSlopPx * 1.6f, PINCH_SLOP_DP * density);
         this.pinchMinSpan = PINCH_MIN_SPAN_DP * density;
+        this.pinchFingerMin = Math.max(4f * density, touchSlopPx * 0.65f);
         this.longPressMs = longPressMs;
         minFlingSpeed = MIN_FLING_DP_PER_MS * density;
         maxFlingSpeed = MAX_FLING_DP_PER_MS * density;
@@ -494,23 +498,28 @@ final class TouchGestures {
                     }
                 }
                 // Two fingers pinching (when enabled) zoom locally without scrolling the Mac.
+                // Require both fingers to move in genuinely opposite directions so staggered or
+                // uneven parallel two-finger scrolls never get hijacked as zoom.
                 if (zoomEnabled && maxPointers == 2 && count == 2) {
                     float span = twoFingerSpan(xs, ys);
                     if (span >= pinchMinSpan) {
                         if (startSpan < pinchMinSpan) {
                             startSpan = refSpan = span;
-                            break;
-                        }
-                        float spanDelta = Math.abs(span - startSpan);
-                        float spanStep = Math.abs(span - refSpan);
-                        double centroidTravel = Math.hypot(travelX, travelY);
-                        if (spanStep <= maxCentroidJump * 2f && spanDelta > pinchSlop
-                                && spanDelta > centroidTravel * PINCH_DOMINANCE_RATIO) {
-                            state = ZOOMING;
-                            float scaleFactor = span / refSpan;
-                            refSpan = span;
-                            sink.pinchZoom(scaleFactor, centroidX, centroidY, 0, 0);
-                            break;
+                            rememberStart(ids[0], xs[0], ys[0]);
+                            rememberStart(ids[1], xs[1], ys[1]);
+                        } else {
+                            float spanDelta = Math.abs(span - startSpan);
+                            float spanStep = Math.abs(span - refSpan);
+                            double centroidTravel = Math.hypot(travelX, travelY);
+                            if (spanStep <= maxCentroidJump * 2f && spanDelta > pinchSlop
+                                    && spanDelta > centroidTravel * PINCH_DOMINANCE_RATIO
+                                    && isOppositePinchMotion(ids, xs, ys)) {
+                                state = ZOOMING;
+                                float scaleFactor = span / refSpan;
+                                refSpan = span;
+                                sink.pinchZoom(scaleFactor, centroidX, centroidY, 0, 0);
+                                break;
+                            }
                         }
                     }
                 }
@@ -720,6 +729,21 @@ final class TouchGestures {
 
     private static float twoFingerSpan(float[] xs, float[] ys) {
         return (float) Math.hypot(xs[1] - xs[0], ys[1] - ys[0]);
+    }
+
+    private boolean isOppositePinchMotion(int[] ids, float[] xs, float[] ys) {
+        int id0 = ids[0];
+        int id1 = ids[1];
+        if (id0 < 0 || id0 >= MAX_POINTER_ID || id1 < 0 || id1 >= MAX_POINTER_ID) return false;
+        float v0x = xs[0] - startX[id0];
+        float v0y = ys[0] - startY[id0];
+        float v1x = xs[1] - startX[id1];
+        float v1y = ys[1] - startY[id1];
+        double mag0 = Math.hypot(v0x, v0y);
+        double mag1 = Math.hypot(v1x, v1y);
+        if (mag0 < pinchFingerMin || mag1 < pinchFingerMin) return false;
+        double cos = (v0x * v1x + v0y * v1y) / (mag0 * mag1);
+        return cos < PINCH_OPPOSITE_COS;
     }
 
     /** Adds the centroid's movement to the travel; true if it moved. */

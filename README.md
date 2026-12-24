@@ -188,7 +188,7 @@ aplikasi terbuka.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
   - `cd mac-host && swift test` (74 test);
-  - `bash android-app/test.sh`: 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 44 test pengenal gerakan sentuh (termasuk 7 test zoom cubit), 3 test decoder IMA-ADPCM, 5 test host tersimpan, dan 7 test WebSocket RFC 6455.
+  - `bash android-app/test.sh`: 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, dan 7 test WebSocket RFC 6455.
 
 ## Tuning Wi-Fi
 
