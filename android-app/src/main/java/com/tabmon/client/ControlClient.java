@@ -319,7 +319,7 @@ public final class ControlClient {
                     if (!userStopped) listener.onFatalError(e.reason, e.getMessage());
                     break;
                 } catch (IOException e) {
-                    reason = describe(e);
+                    reason = describe(e, endpoint);
                 } finally {
                     boolean wasAuth = authenticated;
                     authenticated = false;
@@ -600,7 +600,21 @@ public final class ControlClient {
     }
 
     static String describe(IOException e) {
-        if (e instanceof ConnectException) return "Mac menolak koneksi (tabmon-host belum jalan?)";
+        return describe(e, null);
+    }
+
+    static String describe(IOException e, Protocol.Endpoint endpoint) {
+        boolean usbCable = endpoint != null && !endpoint.useWebSocket && Protocol.isLoopbackHost(endpoint.host);
+        if (e instanceof ConnectException) {
+            String detail = e.getMessage() == null ? "" : e.getMessage();
+            if (detail.contains("ENETUNREACH") || detail.contains("Network is unreachable")) {
+                return "jaringan tablet tidak tersambung (Wi-Fi mati?). Nyalakan Wi-Fi, atau pakai Kabel USB";
+            }
+            if (usbCable) {
+                return "Kabel USB belum siap: nyalakan switch Kabel USB di menu TabMon Mac dan pastikan kabel/USB debugging tersambung";
+            }
+            return "Mac menolak koneksi (host TabMon belum jalan?)";
+        }
         if (e instanceof NoRouteToHostException) return "Mac tidak terjangkau di Wi-Fi ini";
         if (e instanceof UnknownHostException) return "alamat Mac tidak dikenal";
         if (e instanceof SocketTimeoutException) return "Mac tidak menjawab";
