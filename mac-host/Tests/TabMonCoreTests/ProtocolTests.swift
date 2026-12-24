@@ -222,7 +222,7 @@ final class PayloadTests: XCTestCase {
     func testUpdateParamsValidation() throws {
         XCTAssertNoThrow(try UpdateParamsPayload.decode(UpdateParamsPayload(fps: 30, bitrateKbps: 1_500).encode()).validated())
         XCTAssertThrowsError(try UpdateParamsPayload(fps: 45, bitrateKbps: 2_500).validated())
-        XCTAssertThrowsError(try UpdateParamsPayload(fps: 60, bitrateKbps: 999).validated())
+        XCTAssertThrowsError(try UpdateParamsPayload(fps: 60, bitrateKbps: 499).validated())
         XCTAssertThrowsError(try UpdateParamsPayload(fps: 60, bitrateKbps: 6_001).validated())
     }
 

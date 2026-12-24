@@ -30,8 +30,8 @@ public enum ProtocolConstants {
     public static let minIdrIntervalNs: UInt64 = 150_000_000
     public static let authMessageSuffix = Data("tabmon-v1".utf8)
 
-    public static let validFps: Set<Int> = [30, 60]
-    public static let bitrateRangeKbps = 1_000...6_000
+    public static let validFps: Set<Int> = [15, 30, 60]
+    public static let bitrateRangeKbps = 500...6_000
     public static let widthRange = 320...2_560
     public static let heightRange = 240...1_600
     public static let defaultWidth = 1_280
@@ -1012,6 +1012,15 @@ public enum PairingCrypto {
 
     public static func isValidPin(_ pin: String) -> Bool {
         pin.utf8.count == 6 && pin.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
+    }
+
+    /// Accepts either a 6-digit ASCII LAN PIN or a passphrase (>= 12 chars, <= 128 UTF-8 bytes, no control chars).
+    public static func isValidSecret(_ secret: String) -> Bool {
+        if isValidPin(secret) { return true }
+        guard secret.count >= 12 else { return false }
+        let bytes = Array(secret.utf8)
+        guard bytes.count <= 128 else { return false }
+        return !bytes.contains { $0 < 0x20 || $0 == 0x7F }
     }
 
     public static func generateNonce32() -> Data { randomBytes(32) }
