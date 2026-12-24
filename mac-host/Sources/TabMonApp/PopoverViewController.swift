@@ -550,6 +550,7 @@ final class PopoverViewController: NSViewController {
         label.font = .systemFont(ofSize: 10, weight: .semibold)
         label.textColor = .tertiaryLabelColor
         label.alignment = .left
+        label.setContentHuggingPriority(.init(1), for: .horizontal)
         return label
     }
 

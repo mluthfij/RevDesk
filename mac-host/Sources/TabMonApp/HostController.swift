@@ -202,12 +202,15 @@ final class HostController {
             self.stop()
         }
 
+        session = newSession
         do {
             try newSession.start()
-            session = newSession
             Log.info("TabMon menu bar host aktif di port \(port) (sentuh: \(inputEnabled ? "aktif" : "mati")).")
             emit()
         } catch {
+            session = nil
+            newSession.onStatus = nil
+            newSession.onFatalError = nil
             lastError = "Gagal memulai host: \(error.localizedDescription)"
             Log.error(lastError ?? "")
             emit()
