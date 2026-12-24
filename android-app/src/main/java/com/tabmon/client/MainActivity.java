@@ -1,6 +1,7 @@
 package com.tabmon.client;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -14,6 +15,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Choreographer;
@@ -60,8 +64,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         UdpVideoReceiver.FrameCallback, H264DecoderRenderer.Callback, DiscoveryClient.Listener {
 
     private static final String PREFS = "tabmon";
-    private static final int[] BITRATES = {1_500, 2_500, 4_000};
+    private static final int[] BITRATES = {500, 1_000, 1_500, 2_500, 4_000};
+    private static final int[] FPS_OPTIONS = {15, 30, 60};
     private static final long UDP_SILENCE_FALLBACK_NS = 3_000_000_000L;
+    private static final long REMOTE_UDP_SILENCE_FALLBACK_NS = 6_000_000_000L;
     private static final int MAX_TOUCH_POINTERS = 10;
 
     /** Network threads get display-level priority; the frame path gets the highest an app may ask for. */
@@ -87,8 +93,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final String decoder;
         /** The tablet's touches should control the Mac. */
         final boolean touch;
+        /** Remote / VPN mode: wider timeouts and WAN-friendly fallback window. */
+        final boolean remoteMode;
 
-        Request(String host, int port, boolean tcp, int fps, int bitrateKbps, String decoder, boolean touch) {
+        Request(String host, int port, boolean tcp, int fps, int bitrateKbps, String decoder, boolean touch, boolean remoteMode) {
             this.host = host;
             this.port = port;
             this.tcp = tcp;
@@ -96,14 +104,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             this.bitrateKbps = bitrateKbps;
             this.decoder = decoder;
             this.touch = touch;
+            this.remoteMode = remoteMode;
         }
 
         Request withTcp() {
-            return new Request(host, port, true, fps, bitrateKbps, decoder, touch);
+            return new Request(host, port, true, fps, bitrateKbps, decoder, touch, remoteMode);
         }
 
         Request withParams(int newFps, int newBitrateKbps) {
-            return new Request(host, port, tcp, newFps, newBitrateKbps, decoder, touch);
+            return new Request(host, port, tcp, newFps, newBitrateKbps, decoder, touch, remoteMode);
         }
     }
 
@@ -128,9 +137,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView status;
     private LinearLayout hostList;
     private TextView hostEmpty;
+    private LinearLayout savedHostsList;
+    private TextView savedHostsEmpty;
     private EditText hostInput;
     private EditText portInput;
+    private TextView publicIpWarning;
+    private TextView pinLabel;
     private EditText pinInput;
+    private CheckBox remoteCheck;
     private RadioGroup transportGroup;
     private RadioGroup fpsGroup;
     private RadioGroup bitrateGroup;
@@ -139,6 +153,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private CheckBox keyboardCheck;
     private CheckBox audioCheck;
     private final List<String> decoderNames = new ArrayList<>();
+    private List<SavedHostsStore.Entry> savedHosts = new ArrayList<>();
 
     private ControlClient control;
     private UdpVideoReceiver receiver;
@@ -205,9 +220,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         status = (TextView) findViewById(R.id.status);
         hostList = (LinearLayout) findViewById(R.id.hostList);
         hostEmpty = (TextView) findViewById(R.id.hostEmpty);
+        savedHostsList = (LinearLayout) findViewById(R.id.savedHostsList);
+        savedHostsEmpty = (TextView) findViewById(R.id.savedHostsEmpty);
         hostInput = (EditText) findViewById(R.id.hostInput);
         portInput = (EditText) findViewById(R.id.portInput);
+        publicIpWarning = (TextView) findViewById(R.id.publicIpWarning);
+        pinLabel = (TextView) findViewById(R.id.pinLabel);
         pinInput = (EditText) findViewById(R.id.pinInput);
+        remoteCheck = (CheckBox) findViewById(R.id.remoteCheck);
         transportGroup = (RadioGroup) findViewById(R.id.transportGroup);
         fpsGroup = (RadioGroup) findViewById(R.id.fpsGroup);
         bitrateGroup = (RadioGroup) findViewById(R.id.bitrateGroup);
@@ -228,7 +248,37 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         setUpDecoderChoices();
         restoreSettings();
+        renderSavedHosts();
+        updatePinInputMode();
+        updatePublicIpWarning();
         gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
+
+        findViewById(R.id.saveHostButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                promptSaveHost();
+            }
+        });
+        hostInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                updatePublicIpWarning();
+            }
+        });
+        remoteCheck.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean remote = remoteCheck.isChecked();
+                if (remote) {
+                    transportGroup.check(R.id.transportTcp);
+                    fpsGroup.check(R.id.fps30);
+                    bitrateGroup.check(R.id.bitrate1000);
+                    audioCheck.setChecked(false);
+                }
+                updatePinInputMode();
+            }
+        });
 
         findViewById(R.id.connectButton).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -290,7 +340,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudFps.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                changeParams(currentFps == 60 ? 30 : 60, currentBitrate);
+                int next = FPS_OPTIONS[0];
+                for (int i = 0; i < FPS_OPTIONS.length; i++) {
+                    if (FPS_OPTIONS[i] == currentFps) next = FPS_OPTIONS[(i + 1) % FPS_OPTIONS.length];
+                }
+                changeParams(next, currentBitrate);
             }
         });
         hudBitrate.setOnClickListener(new View.OnClickListener() {
@@ -388,7 +442,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     // ---- Connect panel ----
 
     private void onConnectClicked() {
-        String host = hostInput.getText().toString().trim();
+        String host = Protocol.normalizeHost(hostInput.getText().toString());
         String pin = pinInput.getText().toString().trim();
         int port;
         try {
@@ -404,11 +458,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             showStatus("Port tidak valid (default " + Protocol.DEFAULT_PORT + ").");
             return;
         }
-        if (!Protocol.isValidPin(pin)) {
-            showStatus("PIN harus 6 digit angka, lihat terminal Mac.");
+        if (!Protocol.isValidSecret(pin)) {
+            showStatus(remoteCheck.isChecked()
+                    ? "Masukkan PIN 6 digit atau passphrase 12–128 karakter tanpa karakter kontrol."
+                    : "PIN harus 6 digit angka, lihat terminal Mac.");
             return;
         }
-        int fps = fpsGroup.getCheckedRadioButtonId() == R.id.fps30 ? 30 : 60;
+        int fpsId = fpsGroup.getCheckedRadioButtonId();
+        int fps = fpsId == R.id.fps15 ? 15 : fpsId == R.id.fps30 ? 30 : 60;
         int bitrate = bitrateFromChoice(bitrateGroup.getCheckedRadioButtonId());
         boolean tcp = transportGroup.getCheckedRadioButtonId() == R.id.transportTcp;
         int decoderIndex = decoderSpinner.getSelectedItemPosition();
@@ -416,19 +473,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         boolean touch = touchCheck.isChecked();
         boolean kbd = keyboardCheck.isChecked();
         boolean audio = audioCheck.isChecked();
+        boolean remote = remoteCheck.isChecked();
         keyboardEnabled = kbd;
         audioEnabled = audio;
 
         prefs.edit().putString("host", host).putInt("port", port).putBoolean("tcp", tcp).putInt("fps", fps)
                 .putInt("bitrate", bitrate).putString("decoder", decoderName).putBoolean("touch", touch)
                 .putBoolean("keyboard_enabled", kbd).putBoolean("audio_enabled", audio)
-                .apply(); // never the PIN
+                .putBoolean("remote_mode", remote)
+                .apply(); // never the PIN or passphrase
         sessionPin = pin;
         announcedInputState = -1;
-        startStreaming(new Request(host, port, tcp, fps, bitrate, decoderName, touch));
+        startStreaming(new Request(host, port, tcp, fps, bitrate, decoderName, touch, remote));
     }
 
     private static int bitrateFromChoice(int id) {
+        if (id == R.id.bitrate500) return 500;
+        if (id == R.id.bitrate1000) return 1_000;
         if (id == R.id.bitrate1500) return 1_500;
         if (id == R.id.bitrate4000) return 4_000;
         return 2_500;
@@ -437,10 +498,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void restoreSettings() {
         hostInput.setText(prefs.getString("host", ""));
         portInput.setText(String.valueOf(prefs.getInt("port", Protocol.DEFAULT_PORT)));
+        remoteCheck.setChecked(prefs.getBoolean("remote_mode", false));
         transportGroup.check(prefs.getBoolean("tcp", false) ? R.id.transportTcp : R.id.transportUdp);
-        fpsGroup.check(prefs.getInt("fps", 60) == 30 ? R.id.fps30 : R.id.fps60);
+        int fps = prefs.getInt("fps", 60);
+        fpsGroup.check(fps == 15 ? R.id.fps15 : fps == 30 ? R.id.fps30 : R.id.fps60);
         int bitrate = prefs.getInt("bitrate", Protocol.DEFAULT_BITRATE_KBPS);
-        bitrateGroup.check(bitrate == 1_500 ? R.id.bitrate1500 : bitrate == 4_000 ? R.id.bitrate4000 : R.id.bitrate2500);
+        bitrateGroup.check(bitrate == 500 ? R.id.bitrate500
+                : bitrate == 1_000 ? R.id.bitrate1000
+                : bitrate == 1_500 ? R.id.bitrate1500
+                : bitrate == 4_000 ? R.id.bitrate4000
+                : R.id.bitrate2500);
         int index = decoderNames.indexOf(prefs.getString("decoder", ""));
         decoderSpinner.setSelection(index < 0 ? 0 : index + 1);
         touchCheck.setChecked(prefs.getBoolean("touch", true));
@@ -449,6 +516,99 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         audioEnabled = prefs.getBoolean("audio_enabled", false);
         audioCheck.setChecked(audioEnabled);
         trackpadMode = prefs.getBoolean("trackpad_mode", true);
+        savedHosts = SavedHostsStore.deserialize(prefs.getString("saved_hosts", ""));
+    }
+
+    private void updatePinInputMode() {
+        boolean remote = remoteCheck.isChecked();
+        pinLabel.setText(remote ? R.string.pin_label_remote : R.string.pin_label);
+        pinInput.setHint(remote ? R.string.pin_hint_remote : R.string.pin_hint);
+        pinInput.setInputType(remote
+                ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                : (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
+    }
+
+    private void updatePublicIpWarning() {
+        String host = Protocol.normalizeHost(hostInput.getText().toString());
+        boolean warn = !host.isEmpty() && !Protocol.isPrivateOrOverlayAddress(host);
+        publicIpWarning.setVisibility(warn ? View.VISIBLE : View.GONE);
+    }
+
+    private void renderSavedHosts() {
+        savedHostsList.removeAllViews();
+        for (final SavedHostsStore.Entry entry : savedHosts) {
+            Button row = new Button(this, null, android.R.attr.borderlessButtonStyle);
+            row.setAllCaps(false);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setText(entry.displayText());
+            row.setTextSize(15);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    hostInput.setText(entry.host);
+                    portInput.setText(String.valueOf(entry.port));
+                    remoteCheck.setChecked(entry.remotePreset);
+                    updatePinInputMode();
+                    pinInput.requestFocus();
+                }
+            });
+            row.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Hapus host tersimpan?")
+                            .setMessage(entry.label + " (" + entry.host + ":" + entry.port + ")")
+                            .setPositiveButton("Hapus", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface dialog, int which) {
+                                    savedHosts = SavedHostsStore.remove(savedHosts, entry.host, entry.port);
+                                    prefs.edit().putString("saved_hosts", SavedHostsStore.serialize(savedHosts)).apply();
+                                    renderSavedHosts();
+                                }
+                            })
+                            .setNegativeButton("Batal", null)
+                            .show();
+                    return true;
+                }
+            });
+            savedHostsList.addView(row);
+        }
+        savedHostsEmpty.setVisibility(savedHosts.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void promptSaveHost() {
+        final String host = Protocol.normalizeHost(hostInput.getText().toString());
+        final int port;
+        try {
+            port = Integer.parseInt(portInput.getText().toString().trim());
+        } catch (NumberFormatException e) {
+            showStatus("Port tidak valid (default " + Protocol.DEFAULT_PORT + ").");
+            return;
+        }
+        if (host.isEmpty() || port < 1 || port > 65_535) {
+            showStatus("Isi IP/hostname dan port yang valid sebelum menyimpan.");
+            return;
+        }
+        final EditText labelField = new EditText(this);
+        labelField.setHint("Label, mis. Mac Rumah (ZeroTier)");
+        labelField.setText(host);
+        labelField.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Simpan host")
+                .setMessage("PIN/passphrase tidak ikut disimpan.")
+                .setView(labelField)
+                .setPositiveButton("Simpan", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        SavedHostsStore.Entry entry = new SavedHostsStore.Entry(
+                                labelField.getText().toString(), host, port, remoteCheck.isChecked());
+                        savedHosts = SavedHostsStore.upsert(savedHosts, entry);
+                        prefs.edit().putString("saved_hosts", SavedHostsStore.serialize(savedHosts)).apply();
+                        renderSavedHosts();
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
     }
 
     private void setUpDecoderChoices() {
@@ -572,7 +732,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         DisplayMetrics metrics = displayMetrics();
         control.connect(r.host, r.port, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
-                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, true, this);
+                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, true, r.remoteMode, this);
         hudLastNs = System.nanoTime();
         hudLastRendered = 0;
         hudLastBytes = 0;
@@ -632,7 +792,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean checkUdpSilence() {
         long configAt = videoConfigAtNs;
         if (request == null || request.tcp || transport != Protocol.TRANSPORT_UDP || configAt == 0) return false;
-        if (System.nanoTime() - configAt < UDP_SILENCE_FALLBACK_NS || receiver.bytesReceived() > udpBytesAtVideoConfig) return false;
+        long silenceLimit = request.remoteMode ? REMOTE_UDP_SILENCE_FALLBACK_NS : UDP_SILENCE_FALLBACK_NS;
+        if (System.nanoTime() - configAt < silenceLimit || receiver.bytesReceived() > udpBytesAtVideoConfig) return false;
         Toast.makeText(this, "Paket UDP tidak sampai ke tablet. Beralih ke TCP.", Toast.LENGTH_LONG).show();
         Request fallback = request.withTcp();
         stopStreaming(null, false);
