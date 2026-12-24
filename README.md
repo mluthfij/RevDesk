@@ -9,7 +9,7 @@ Proyek ini terdiri dari dua bagian:
 | Bagian | Isi |
 |---|---|
 | `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
-| `android-app/` | APK Java ringan (~320 KB, hanya menyertakan `zxing-core-3.5.4.jar` offline untuk scan QR — tanpa Google Play Services): discovery, kontrol TCP/WSS (RFC 6455), penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh & zoom cubit lokal, pemindai QR kamera belakang, host tersimpan & mode Remote/Tunnel |
+| `android-app/` | APK Java ringan (~324 KB, hanya menyertakan `zxing-core-3.5.4.jar` offline untuk scan QR — tanpa Google Play Services): discovery, kontrol TCP/WSS (RFC 6455), penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh & zoom cubit lokal, pemindai QR kamera belakang, tombol cepat Kabel USB, host tersimpan & mode Remote/Tunnel |
 
 Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
 klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
@@ -189,9 +189,14 @@ aplikasi terbuka.
 - **Uji sentuh tanpa menyentuh macOS:** jalankan `tabmon-host --test-pattern`, lalu sambungkan tablet.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
+- **Kabel USB (tanpa Wi-Fi / latensi paling stabil):**
+  1. Nyalakan **USB debugging** di SM-T285 dan colokkan kabel USB ke Mac (pastikan `adb` terpasang di Android SDK / Homebrew).
+  2. Di `TabMon.app`, nyalakan switch **Kabel USB (adb reverse)** (sebelum menekan switch utama) — atau via CLI: `tabmon-host --usb` (tambahkan `--usb-serial <serial>` bila lebih dari 1 perangkat adb terhubung).
+  3. Status **USB** berubah menjadi `Siap · SM-T285 (127.0.0.1:47910)` dan segmen QR **`USB`** otomatis tersedia.
+  4. Di tablet, ketuk tombol **Kabel USB** lalu masukkan PIN (atau ketuk **Scan QR** dan arahkan ke tab `USB`). Transport otomatis dikunci ke **TCP** langsung lewat `adb reverse` (`~1 ms`), sedangkan mode `LAN`, `VPN`, dan `WSS` tetap berfungsi seperti biasa.
 - **Unit test:**
-  - `cd mac-host && swift test` (76 test, termasuk 2 test QR payload);
-  - `bash android-app/test.sh` (100 test): 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, dan 2 test QR payload.
+  - `cd mac-host && swift test` (80 test, termasuk 4 test mode kabel USB);
+  - `bash android-app/test.sh` (100 test): 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, dan 2 test QR payload (`lan`, `remote`, `wss`, `usb`).
 
 ## Tuning Wi-Fi
 
