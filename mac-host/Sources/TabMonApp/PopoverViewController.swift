@@ -27,6 +27,9 @@ final class PopoverViewController: NSViewController {
     private let refreshPinButton = NSButton()
     private let addressValueLabel = NSTextField(labelWithString: "")
     private let copyAddrButton = NSButton()
+    private let vpnRow = NSStackView()
+    private let vpnValueLabel = NSTextField(labelWithString: "")
+    private let copyVpnButton = NSButton()
     private let displayValueLabel = NSTextField(labelWithString: "")
     private let openDisplayButton = NSButton()
     private let streamRow = NSStackView()
@@ -44,6 +47,7 @@ final class PopoverViewController: NSViewController {
     // Settings
     private let touchSwitch = NSSwitch()
     private let hidpiSwitch = NSSwitch()
+    private let remoteSwitch = NSSwitch()
     private let autoStartSwitch = NSSwitch()
     private let awdlRow = NSBox()
 
@@ -137,11 +141,18 @@ final class PopoverViewController: NSViewController {
 
         // Active connection card
         connectionCard.isHidden = !running
-        pinValueLabel.stringValue = formatPin(snapshot.pin)
+        pinValueLabel.stringValue = PairingCrypto.isValidPin(snapshot.pin) ? formatPin(snapshot.pin) : "Passphrase aktif"
         if let first = snapshot.addresses.first {
             addressValueLabel.stringValue = "\(first.address):\(snapshot.port)"
         } else {
             addressValueLabel.stringValue = "Tidak ada Wi-Fi aktif"
+        }
+        if let vpn = snapshot.vpnAddresses.first {
+            vpnRow.isHidden = false
+            let host = vpn.isIPv6 ? "[\(vpn.address)]" : vpn.address
+            vpnValueLabel.stringValue = "\(host):\(snapshot.port) (\(vpn.name))"
+        } else {
+            vpnRow.isHidden = true
         }
         if snapshot.host.displayOnline {
             displayValueLabel.stringValue = compactDisplay(snapshot.host.displayDescription)
@@ -190,6 +201,8 @@ final class PopoverViewController: NSViewController {
         touchSwitch.isEnabled = !running
         hidpiSwitch.state = snapshot.hiDPI ? .on : .off
         hidpiSwitch.isEnabled = !running
+        remoteSwitch.state = snapshot.remoteMode ? .on : .off
+        remoteSwitch.isEnabled = !running
         autoStartSwitch.state = snapshot.autoStart ? .on : .off
 
         // AWDL tip
@@ -279,7 +292,17 @@ final class PopoverViewController: NSViewController {
         addressValueLabel.textColor = .labelColor
         addressValueLabel.isSelectable = true
 
-        let addrRow = makeInfoRow(label: "Alamat", valueView: addressValueLabel, trailing: copyAddrButton)
+        let addrRow = makeInfoRow(label: "LAN", valueView: addressValueLabel, trailing: copyAddrButton)
+
+        configureIconButton(copyVpnButton, icon: "doc.on.doc", label: "Salin alamat VPN", action: #selector(onCopyVpnAddress))
+        vpnValueLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        vpnValueLabel.textColor = .controlAccentColor
+        vpnValueLabel.lineBreakMode = .byTruncatingMiddle
+        vpnValueLabel.isSelectable = true
+        let vRow = makeInfoRow(label: "VPN", valueView: vpnValueLabel, trailing: copyVpnButton)
+        vpnRow.orientation = .horizontal
+        vpnRow.addArrangedSubview(vRow)
+        vRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         displayValueLabel.font = .systemFont(ofSize: 11.5)
         displayValueLabel.textColor = .secondaryLabelColor
@@ -302,7 +325,7 @@ final class PopoverViewController: NSViewController {
         touchStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         let touchRow = makeInfoRow(label: "Sentuh", valueView: touchStatusLabel, trailing: nil)
 
-        let body = NSStackView(views: [pinCaption, pinValueRow, makeSeparator(), addrRow, displayRow, streamRow, touchRow])
+        let body = NSStackView(views: [pinCaption, pinValueRow, makeSeparator(), addrRow, vpnRow, displayRow, streamRow, touchRow])
         body.orientation = .vertical
         body.alignment = .width
         body.spacing = 6
@@ -376,6 +399,11 @@ final class PopoverViewController: NSViewController {
         hidpiSwitch.action = #selector(onToggleHiDPI)
         hidpiSwitch.setAccessibilityLabel("Mode Retina HiDPI")
 
+        remoteSwitch.controlSize = .mini
+        remoteSwitch.target = self
+        remoteSwitch.action = #selector(onToggleRemote)
+        remoteSwitch.setAccessibilityLabel("Mode Remote lintas jaringan")
+
         autoStartSwitch.controlSize = .mini
         autoStartSwitch.target = self
         autoStartSwitch.action = #selector(onToggleAutoStart)
@@ -385,6 +413,7 @@ final class PopoverViewController: NSViewController {
             makeCaption("PENGATURAN"),
             makeSettingRow(title: "Kontrol sentuh (klik, scroll, swipe)", toggle: touchSwitch),
             makeSettingRow(title: "Mode Retina (HiDPI)", toggle: hidpiSwitch),
+            makeSettingRow(title: "Mode Remote (VPN / lintas jaringan)", toggle: remoteSwitch),
             makeSettingRow(title: "Mulai otomatis saat dibuka", toggle: autoStartSwitch),
         ])
         stack.orientation = .vertical
@@ -427,7 +456,7 @@ final class PopoverViewController: NSViewController {
         logButton.image = symbol("doc.text", size: 11, weight: .regular)
         logButton.imagePosition = .imageLeading
 
-        let customPinButton = NSButton(title: "PIN kustom…", target: self, action: #selector(onCustomPin))
+        let customPinButton = NSButton(title: "PIN / Kunci…", target: self, action: #selector(onCustomPin))
         customPinButton.bezelStyle = .inline
         customPinButton.controlSize = .small
 
@@ -580,12 +609,21 @@ final class PopoverViewController: NSViewController {
         flashCopy(copyAddrButton, timer: &addrCopyTimer)
     }
 
+    @objc private func onCopyVpnAddress() {
+        guard let snapshot = latestSnapshot, let vpn = snapshot.vpnAddresses.first else { return }
+        let host = vpn.isIPv6 ? "[\(vpn.address)]" : vpn.address
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("\(host):\(snapshot.port)", forType: .string)
+        flashCopy(copyVpnButton, timer: &addrCopyTimer)
+    }
+
     @objc private func onOpenDisplays() { controller.openDisplaysSettings() }
     @objc private func onGrantScreen() { controller.requestScreenRecording() }
     @objc private func onGrantAccessibility() { controller.requestAccessibility() }
     @objc private func onOpenLocalNetwork() { controller.openLocalNetworkSettings() }
     @objc private func onToggleTouch() { controller.inputEnabled = touchSwitch.state == .on }
     @objc private func onToggleHiDPI() { controller.hiDPI = hidpiSwitch.state == .on }
+    @objc private func onToggleRemote() { controller.remoteMode = remoteSwitch.state == .on }
     @objc private func onToggleAutoStart() { controller.autoStart = autoStartSwitch.state == .on }
 
     @objc private func onCopyAwdlCmd() {
@@ -598,15 +636,14 @@ final class PopoverViewController: NSViewController {
 
     @objc private func onCustomPin() {
         let alert = NSAlert()
-        alert.messageText = "PIN Kustom (hanya di memori)"
-        alert.informativeText = "Masukkan 6 digit angka. PIN tidak disimpan ke disk; kosongkan untuk kembali ke PIN acak."
-        alert.addButton(withTitle: "Pakai PIN")
+        alert.messageText = "PIN / Kunci Pairing (hanya di memori)"
+        alert.informativeText = "Masukkan PIN 6 digit (LAN) atau passphrase 12–128 karakter (Remote). Tidak pernah disimpan ke disk."
+        alert.addButton(withTitle: "Pakai")
         alert.addButton(withTitle: "PIN Acak")
         alert.addButton(withTitle: "Batal")
 
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 160, height: 24))
-        field.placeholderString = "mis. 123456"
-        field.font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.placeholderString = "PIN 6 digit atau passphrase"
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
 
@@ -615,7 +652,7 @@ final class PopoverViewController: NSViewController {
         if response == .alertFirstButtonReturn {
             if !controller.setCustomPin(field.stringValue) {
                 let err = NSAlert()
-                err.messageText = "PIN harus tepat 6 digit angka."
+                err.messageText = "Harus PIN 6 digit angka atau passphrase 12–128 karakter tanpa karakter kontrol."
                 err.runModal()
             }
         } else if response == .alertSecondButtonReturn {

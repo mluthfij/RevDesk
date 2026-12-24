@@ -16,6 +16,7 @@ struct CLIOptions {
     var name: String?
     var testPattern = false
     var inputEnabled = true
+    var remoteMode = false
     var probeDisplay = false
     var probeSeconds = 60.0
     var selftestOutput: String?
@@ -27,11 +28,13 @@ struct CLIOptions {
 
           --port N             port TCP kontrol (default \(ProtocolConstants.defaultPort))
           --width N --height N resolusi layar virtual (default 1280x800, sama dengan panel SM-T285)
-          --fps 30|60          fps default bila tablet tidak meminta (default 60)
-          --bitrate KBPS       bitrate default 1000–6000 (default 2500)
+          --fps 15|30|60       fps default bila tablet tidak meminta (default 60; 30 pada --remote)
+          --bitrate KBPS       bitrate default 500–6000 (default 2500; 1000 pada --remote)
           --hidpi              mode Retina: tampilan "seperti" width/2 x height/2, teks lebih besar & tajam
           --grace-seconds N    lepas layar virtual N detik setelah tablet putus (default: tetap ada selama host jalan)
           --pin NNNNNN         PIN tetap 6 digit (default: acak setiap start)
+          --secret TEKS        kunci pairing >= 12 karakter (atau set env TABMON_SECRET agar tidak tampil di ps)
+          --remote             optimasi lintas jaringan/VPN (timeout 12 dtk, rate limit ketat, default 30 fps / 1000 kbps)
           --name TEKS          nama Bonjour (default: "TabMon @ <nama Mac>")
           --no-input           tablet hanya menampilkan layar; sentuhan tidak mengontrol Mac
           --verbose            log debug
@@ -44,6 +47,8 @@ struct CLIOptions {
 
     static func parse(_ arguments: [String]) throws -> CLIOptions {
         var options = CLIOptions()
+        var fpsExplicit = false
+        var bitrateExplicit = false
         var iterator = arguments.dropFirst().makeIterator()
 
         func value(_ flag: String) throws -> String {
@@ -62,14 +67,25 @@ struct CLIOptions {
             case "--width": options.width = try integer(argument, ProtocolConstants.widthRange)
             case "--height": options.height = try integer(argument, ProtocolConstants.heightRange)
             case "--fps":
-                options.fps = try integer(argument, 30...60)
-                guard ProtocolConstants.validFps.contains(options.fps) else { throw CLIError("--fps harus 30 atau 60") }
-            case "--bitrate": options.bitrateKbps = try integer(argument, ProtocolConstants.bitrateRangeKbps)
+                options.fps = try integer(argument, 15...60)
+                guard ProtocolConstants.validFps.contains(options.fps) else { throw CLIError("--fps harus 15, 30, atau 60") }
+                fpsExplicit = true
+            case "--bitrate":
+                options.bitrateKbps = try integer(argument, ProtocolConstants.bitrateRangeKbps)
+                bitrateExplicit = true
             case "--grace-seconds": options.graceSeconds = try integer(argument, -1...86_400)
             case "--pin":
                 let pin = try value(argument)
                 guard PairingCrypto.isValidPin(pin) else { throw CLIError("--pin harus tepat 6 digit angka") }
                 options.pin = pin
+            case "--secret":
+                let secret = try value(argument)
+                guard PairingCrypto.isValidSecret(secret) else {
+                    throw CLIError("--secret harus PIN 6 digit atau passphrase 12–128 karakter tanpa karakter kontrol")
+                }
+                options.pin = secret
+            case "--remote":
+                options.remoteMode = true
             case "--name": options.name = try value(argument)
             case "--hidpi": options.hiDPI = true
             case "--verbose": options.verbose = true
@@ -84,6 +100,10 @@ struct CLIOptions {
             default:
                 throw CLIError("opsi tidak dikenal: \(argument)")
             }
+        }
+        if options.remoteMode {
+            if !fpsExplicit { options.fps = 30 }
+            if !bitrateExplicit { options.bitrateKbps = 1_000 }
         }
         guard options.width % 2 == 0, options.height % 2 == 0 else { throw CLIError("--width/--height harus genap") }
         if options.hiDPI, options.width % 4 != 0 || options.height % 4 != 0 {
@@ -152,12 +172,27 @@ guard options.testPattern || CGPreflightScreenCaptureAccess() else {
     exit(1)
 }
 
-let pin = options.pin ?? PairingCrypto.generatePin6()
+let envSecret = ProcessInfo.processInfo.environment["TABMON_SECRET"]
+let resolvedSecret: String?
+if let cliPin = options.pin {
+    resolvedSecret = cliPin
+} else if let envSecret, !envSecret.isEmpty {
+    guard PairingCrypto.isValidSecret(envSecret) else {
+        fputs("Error: TABMON_SECRET harus PIN 6 digit atau passphrase 12–128 karakter tanpa karakter kontrol\n", stderr)
+        exit(64)
+    }
+    resolvedSecret = envSecret
+} else {
+    resolvedSecret = nil
+}
+let pin = resolvedSecret ?? PairingCrypto.generatePin6()
+let isCustomPassphrase = !PairingCrypto.isValidPin(pin)
 let serviceName = options.name ?? "TabMon @ \(Host.current().localizedName ?? "Mac")"
 let session = HostSession(config: HostConfiguration(
     port: options.port, width: options.width, height: options.height, defaultFps: options.fps,
     defaultBitrateKbps: options.bitrateKbps, graceSeconds: options.graceSeconds, pin: pin,
-    hiDPI: options.hiDPI, serviceName: serviceName, testPattern: options.testPattern, inputEnabled: options.inputEnabled))
+    hiDPI: options.hiDPI, serviceName: serviceName, testPattern: options.testPattern,
+    inputEnabled: options.inputEnabled, remoteMode: options.remoteMode))
 
 let touchLine: String
 if !options.inputEnabled {
@@ -171,15 +206,21 @@ if !options.inputEnabled {
 }
 
 let addresses = NetworkInfo.lanAddresses()
+let vpnAddresses = NetworkInfo.vpnAddresses()
+let vpnLine = vpnAddresses.isEmpty
+    ? "(tidak ada VPN/ZeroTier/WireGuard aktif)"
+    : vpnAddresses.map { "\($0.isIPv6 ? "[\($0.address)]" : $0.address) (\($0.name))" }.joined(separator: ", ")
 print("""
 
     ┌─ TabMon host (protokol v\(ProtocolConstants.version)) — layar kedua SM-T285 lewat Wi-Fi
-    │  Alamat Mac : \(addresses.isEmpty ? "(tidak ada jaringan LAN aktif)" : addresses.map { "\($0.address) (\($0.name))" }.joined(separator: ", "))
+    │  Alamat LAN : \(addresses.isEmpty ? "(tidak ada jaringan LAN aktif)" : addresses.map { "\($0.address) (\($0.name))" }.joined(separator: ", "))
+    │  Alamat VPN : \(vpnLine)
     │  Port       : \(options.port)   Bonjour: "\(serviceName)"
-    │  PIN        : \(pin)
+    │  Mode       : \(options.remoteMode ? "REMOTE / WAN (timeout 12 dtk, rate limit ketat)" : "LAN")
+    │  Pairing    : \(isCustomPassphrase ? "(passphrase kustom dari --secret/TABMON_SECRET)" : pin)
     │  Layar      : \(options.testPattern ? "TEST PATTERN " : "")\(options.width)x\(options.height)\(options.hiDPI ? " HiDPI" : "") @ 60 Hz, default \(options.fps) fps / \(options.bitrateKbps) kbps
     │  Sentuhan   : \(touchLine)
-    │  Keamanan   : video\(options.inputEnabled ? " dan sentuhan" : "") tidak dienkripsi — pakai hanya di Wi-Fi pribadi yang tepercaya.
+    │  Keamanan   : video/audio\(options.inputEnabled ? " dan sentuhan" : "") tidak dienkripsi oleh TabMon — wajib lewat ZeroTier/WireGuard saat di luar LAN.
     │  Izin macOS : Screen Recording + Local Network\(options.inputEnabled ? " + Accessibility" : "") untuk aplikasi terminal ini.
     └─ Ctrl+C untuk berhenti.
 

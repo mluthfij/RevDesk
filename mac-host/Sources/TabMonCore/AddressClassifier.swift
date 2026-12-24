@@ -80,3 +80,34 @@ public enum AddressClassifier {
         return bytes[15] == 1
     }
 }
+
+/// Transport and auth-limiting thresholds tuned separately for local Wi-Fi and cross-network WAN.
+public struct RemotePolicy: Equatable, Sendable {
+    public let staleAfterNs: UInt64
+    public let handshakeTimeoutNs: UInt64
+    public let maxTcpInflightBytes: Int
+    public let maxTcpAudioInflightBytes: Int
+    public let authMaxFailures: Int
+    public let authCooldownMs: UInt64
+
+    public static func forMode(remote: Bool) -> RemotePolicy {
+        if remote {
+            return RemotePolicy(
+                staleAfterNs: 12_000_000_000,
+                handshakeTimeoutNs: 20_000_000_000,
+                maxTcpInflightBytes: 192 * 1_024,
+                maxTcpAudioInflightBytes: 208 * 1_024,
+                authMaxFailures: 3,
+                authCooldownMs: 120_000
+            )
+        }
+        return RemotePolicy(
+            staleAfterNs: 4_000_000_000,
+            handshakeTimeoutNs: 10_000_000_000,
+            maxTcpInflightBytes: 96 * 1_024,
+            maxTcpAudioInflightBytes: 112 * 1_024,
+            authMaxFailures: 5,
+            authCooldownMs: 30_000
+        )
+    }
+}

@@ -23,11 +23,13 @@ public struct HostConfiguration {
     public var testPattern = false
     /// Let touches on the tablet click, drag and scroll on the Mac (needs Accessibility).
     public var inputEnabled = true
+    /// Wider timeouts, inflight window, and stricter rate limit for cross-network / VPN links.
+    public var remoteMode = false
 
     public init(
         port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
         graceSeconds: Int, pin: String, hiDPI: Bool, serviceName: String,
-        testPattern: Bool = false, inputEnabled: Bool = true
+        testPattern: Bool = false, inputEnabled: Bool = true, remoteMode: Bool = false
     ) {
         self.port = port
         self.width = width
@@ -40,6 +42,7 @@ public struct HostConfiguration {
         self.serviceName = serviceName
         self.testPattern = testPattern
         self.inputEnabled = inputEnabled
+        self.remoteMode = remoteMode
     }
 }
 
@@ -157,7 +160,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             name: "TabMon SM-T285", width: config.width, height: config.height, refreshRate: 60, hiDPI: config.hiDPI)
         server = ControlServer(
             port: config.port, pin: config.pin, serviceName: config.serviceName,
-            txtRecord: ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"])
+            txtRecord: ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"],
+            remoteMode: config.remoteMode)
         injector.onTextInputFocused = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, let sessionId = self.client?.sessionId else { return }

@@ -68,4 +68,22 @@ final class RemoteSupportTests: XCTestCase {
         XCTAssertFalse(AddressClassifier.isPrivateOrOverlay("203.0.113.5"))
         XCTAssertFalse(AddressClassifier.isPrivateOrOverlay("2404:c0:2c23::1"))
     }
+
+    func testRemotePolicyAdjustsTimeoutsInflightAndRateLimits() {
+        let lan = RemotePolicy.forMode(remote: false)
+        XCTAssertEqual(lan.staleAfterNs, 4_000_000_000)
+        XCTAssertEqual(lan.handshakeTimeoutNs, 10_000_000_000)
+        XCTAssertEqual(lan.maxTcpInflightBytes, 96 * 1_024)
+        XCTAssertEqual(lan.maxTcpAudioInflightBytes, 112 * 1_024)
+        XCTAssertEqual(lan.authMaxFailures, 5)
+        XCTAssertEqual(lan.authCooldownMs, 30_000)
+
+        let wan = RemotePolicy.forMode(remote: true)
+        XCTAssertEqual(wan.staleAfterNs, 12_000_000_000)
+        XCTAssertEqual(wan.handshakeTimeoutNs, 20_000_000_000)
+        XCTAssertEqual(wan.maxTcpInflightBytes, 192 * 1_024)
+        XCTAssertEqual(wan.maxTcpAudioInflightBytes, 208 * 1_024)
+        XCTAssertEqual(wan.authMaxFailures, 3)
+        XCTAssertEqual(wan.authCooldownMs, 120_000)
+    }
 }

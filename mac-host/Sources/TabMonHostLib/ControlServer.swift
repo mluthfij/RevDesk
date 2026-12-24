@@ -39,13 +39,7 @@ protocol ControlServerDelegate: AnyObject {
 /// TCP control channel: Bonjour advertising, PIN challenge-response, one active tablet,
 /// heartbeats, IDR / parameter requests, touch input, and (fallback mode) whole video frames.
 final class ControlServer {
-    static let staleAfterNs: UInt64 = 4_000_000_000
-    static let handshakeTimeoutNs: UInt64 = 10_000_000_000
-    /// TCP fallback: once this much video is queued and unacknowledged by the stack, new frames are
-    /// dropped (and a keyframe forced) instead of building a latency backlog.
-    static let maxTcpInflightBytes = 96 * 1_024
-    /// Audio gets a small extra margin over video so a keyframe does not immediately mute it.
-    static let maxTcpAudioInflightBytes = maxTcpInflightBytes + 16 * 1_024
+    private let policy: RemotePolicy
 
     let port: UInt16
     let serviceName: String
@@ -59,7 +53,7 @@ final class ControlServer {
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: ClientConnection] = [:]
     private var active: ClientConnection?
-    private let rateLimiter = AuthRateLimiter()
+    private let rateLimiter: AuthRateLimiter
     private let idrThrottle = IdrThrottle()
     private var heartbeat: DispatchSourceTimer?
 
@@ -73,11 +67,13 @@ final class ControlServer {
         .setAudio,
     ]
 
-    init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String]) {
+    init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String], remoteMode: Bool = false) {
         self.port = port
         self.pin = pin
         self.serviceName = serviceName
         self.txtRecord = txtRecord
+        self.policy = RemotePolicy.forMode(remote: remoteMode)
+        self.rateLimiter = AuthRateLimiter(maxFailures: policy.authMaxFailures, cooldownMs: policy.authCooldownMs)
     }
 
     func start() throws {
@@ -163,7 +159,7 @@ final class ControlServer {
         activeLock.unlock()
         guard let client, client.sessionId == sessionId, client.capabilities.contains(.audio) else { return false }
         let bytes = ControlFrame(type: .tcpAudioFrame, payload: frame).encode()
-        guard client.reserve(bytes.count, limit: Self.maxTcpAudioInflightBytes) else { return false }
+        guard client.reserve(bytes.count, limit: policy.maxTcpAudioInflightBytes) else { return false }
         client.connection.send(content: bytes, completion: .contentProcessed { _ in client.release(bytes.count) })
         return true
     }
@@ -181,7 +177,7 @@ final class ControlServer {
         ).encode()
         payload.append(data)
         let bytes = ControlFrame(type: .tcpVideoFrame, payload: payload).encode()
-        guard client.reserve(bytes.count, limit: Self.maxTcpInflightBytes) else { return false }
+        guard client.reserve(bytes.count, limit: policy.maxTcpInflightBytes) else { return false }
         client.connection.send(content: bytes, completion: .contentProcessed { _ in client.release(bytes.count) })
         return true
     }
@@ -258,7 +254,7 @@ final class ControlServer {
             // Another live tablet keeps the slot. The same address reconnecting (Wi-Fi blip, app
             // restart) may take over at once; it still has to prove the PIN.
             if let active, active !== client, active.ip != client.ip,
-               Self.now() &- active.lastInboundNs < Self.staleAfterNs {
+               Self.now() &- active.lastInboundNs < policy.staleAfterNs {
                 Log.warn("Menolak \(client.ip): sudah ada tablet aktif (\(active.ip)).")
                 return fail(client, .busy)
             }
@@ -400,10 +396,11 @@ final class ControlServer {
 
     private func checkTimeouts() {
         let now = Self.now()
+        let seconds = policy.staleAfterNs / 1_000_000_000
         for client in Array(connections.values) {
             if client === active {
-                if now &- client.lastInboundNs > Self.staleAfterNs { close(client, reason: "timeout (tidak ada heartbeat 4 detik)") }
-            } else if now &- client.createdNs > Self.handshakeTimeoutNs {
+                if now &- client.lastInboundNs > policy.staleAfterNs { close(client, reason: "timeout (tidak ada heartbeat \(seconds) detik)") }
+            } else if now &- client.createdNs > policy.handshakeTimeoutNs {
                 close(client, reason: "handshake timeout")
             }
         }

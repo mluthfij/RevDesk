@@ -12,11 +12,13 @@ final class HostController {
         var pin: String
         var port: UInt16
         var addresses: [NetworkInfo.Interface]
+        var vpnAddresses: [NetworkInfo.ClassifiedAddress]
         var hasScreenRecording: Bool
         var hasAccessibility: Bool
         var awdlActive: Bool
         var inputEnabled: Bool
         var hiDPI: Bool
+        var remoteMode: Bool
         var autoStart: Bool
         var lastError: String?
     }
@@ -25,6 +27,7 @@ final class HostController {
         static let port = "tabmon.port"
         static let inputEnabled = "tabmon.inputEnabled"
         static let hiDPI = "tabmon.hiDPI"
+        static let remoteMode = "tabmon.remoteMode"
         static let autoStart = "tabmon.autoStart"
     }
 
@@ -64,6 +67,14 @@ final class HostController {
         }
     }
 
+    var remoteMode: Bool {
+        get { defaults.bool(forKey: DefaultsKey.remoteMode) }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.remoteMode)
+            emit()
+        }
+    }
+
     var autoStart: Bool {
         get { defaults.bool(forKey: DefaultsKey.autoStart) }
         set {
@@ -89,11 +100,13 @@ final class HostController {
             pin: currentPin,
             port: port,
             addresses: NetworkInfo.lanAddresses(),
+            vpnAddresses: NetworkInfo.vpnAddresses(),
             hasScreenRecording: CGPreflightScreenCaptureAccess(),
             hasAccessibility: InputInjector.isPermitted,
             awdlActive: NetworkInfo.isAwdlActive,
             inputEnabled: inputEnabled,
             hiDPI: hiDPI,
+            remoteMode: remoteMode,
             autoStart: autoStart,
             lastError: lastError
         )
@@ -131,14 +144,15 @@ final class HostController {
             port: port,
             width: ProtocolConstants.defaultWidth,
             height: ProtocolConstants.defaultHeight,
-            defaultFps: ProtocolConstants.defaultFps,
-            defaultBitrateKbps: ProtocolConstants.defaultBitrateKbps,
+            defaultFps: remoteMode ? 30 : ProtocolConstants.defaultFps,
+            defaultBitrateKbps: remoteMode ? 1_000 : ProtocolConstants.defaultBitrateKbps,
             graceSeconds: -1,
             pin: pin,
             hiDPI: hiDPI,
             serviceName: serviceName,
             testPattern: false,
-            inputEnabled: inputEnabled
+            inputEnabled: inputEnabled,
+            remoteMode: remoteMode
         )
 
         let newSession = HostSession(config: config)
@@ -199,7 +213,7 @@ final class HostController {
 
     func setCustomPin(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard PairingCrypto.isValidPin(trimmed) else { return false }
+        guard PairingCrypto.isValidSecret(trimmed) else { return false }
         customPin = trimmed
         currentPin = trimmed
         if isRunning {
