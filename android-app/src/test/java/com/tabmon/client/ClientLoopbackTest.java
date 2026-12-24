@@ -34,6 +34,7 @@ public final class ClientLoopbackTest {
         run("touch input: negotiated in HELLO / AUTH_OK, status updates, pointer and scroll", ClientLoopbackTest::touchInput);
         run("audio: CAP_AUDIO, SET_AUDIO, AUDIO_STATUS, TCP and UDP TA frames", ClientLoopbackTest::audioSession);
         run("remote mode: passphrase auth and WAN connect parameters", ClientLoopbackTest::remotePassphraseSession);
+        run("websocket tunnel: passphrase enforced, full TM round-trip over RFC 6455", ClientLoopbackTest::wsTunnelSession);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -493,6 +494,108 @@ public final class ClientLoopbackTest {
                     host.expect(Protocol.MSG_DISCONNECT);
                     check(!control.isAuthenticated(), "client stopped");
                 }
+            } finally {
+                control.disconnect();
+            }
+        }
+    }
+
+    static void wsTunnelSession() throws Exception {
+        String passphrase = "tabmon-ws-test-2026";
+        ControlClient rejected = new ControlClient(null);
+        boolean threw = false;
+        try {
+            Protocol.Endpoint ep = Protocol.parseEndpoint("ws://127.0.0.1:47911", 443);
+            rejected.connect(ep, "123456", 5555, 1280, 800, 30, 1000, false, true, false, false, new Events());
+        } catch (IllegalArgumentException expected) {
+            threw = true;
+        }
+        check(threw, "6-digit PIN rejected for WebSocket endpoint");
+
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
+            Protocol.Endpoint ep = Protocol.parseEndpoint("ws://127.0.0.1:" + server.getLocalPort() + "/tabmon", 443);
+            Events events = new Events();
+            ControlClient control = new ControlClient(null);
+            control.connect(ep, passphrase, 5555, 1280, 800, 30, 1000, false, true, false, false, events);
+            try (Socket s = server.accept()) {
+                s.setSoTimeout(5_000);
+                WebSocketStreamTest.performServerHandshake(s.getInputStream(), s.getOutputStream());
+                OutputStream wsOut = s.getOutputStream();
+
+                byte[] helloFrame = WebSocketStreamTest.readMaskedClientFrame(s.getInputStream());
+                Protocol.ControlFrameReader reader = new Protocol.ControlFrameReader(
+                        new java.io.ByteArrayInputStream(helloFrame));
+                assertEq(reader.read(), Protocol.MSG_HELLO, "HELLO over WS");
+                byte[] hello = reader.copyPayload();
+                assertEq(Protocol.u16(hello, 0), 0, "udpPort forced to 0 on WS");
+                assertEq(hello[9] & 0xFF, Protocol.TRANSPORT_TCP, "TCP forced on WS");
+
+                byte[] nonce = new byte[32];
+                for (int i = 0; i < 32; i++) nonce[i] = (byte) (i * 5 + 1);
+                WebSocketStreamTest.writeServerFrame(wsOut, true, 0x02,
+                        Protocol.encodeControlFrame(Protocol.MSG_CHALLENGE, nonce));
+
+                byte[] proofFrame = WebSocketStreamTest.readMaskedClientFrame(s.getInputStream());
+                Protocol.ControlFrameReader proofReader = new Protocol.ControlFrameReader(
+                        new java.io.ByteArrayInputStream(proofFrame));
+                assertEq(proofReader.read(), Protocol.MSG_AUTH_PROOF, "AUTH_PROOF over WS");
+                check(Arrays.equals(proofReader.copyPayload(), Protocol.computeAuthProof(passphrase, nonce)),
+                        "passphrase proof verified");
+
+                byte[] ok = new byte[16];
+                Protocol.putU64(ok, 0, SID);
+                Protocol.putU16(ok, 8, 1280);
+                Protocol.putU16(ok, 10, 800);
+                ok[12] = 30;
+                ok[13] = Protocol.TRANSPORT_TCP;
+                ok[14] = Protocol.INPUT_ACTIVE;
+                ok[15] = Protocol.AUDIO_UNAVAILABLE;
+                WebSocketStreamTest.writeServerFrame(wsOut, true, 0x02,
+                        Protocol.encodeControlFrame(Protocol.MSG_AUTH_OK, ok));
+                events.await("auth");
+
+                WebSocketStreamTest.writeServerFrame(wsOut, true, 0x02,
+                        Protocol.encodeControlFrame(Protocol.MSG_VIDEO_CONFIG,
+                                ProtocolAndReassemblerTest.fromHex("00046742c01f000468ce3c80")));
+                events.await("config 4/4");
+
+                byte[] key = keyframe(2_000, 3);
+                WebSocketStreamTest.writeServerFrame(wsOut, true, 0x02,
+                        Protocol.encodeControlFrame(Protocol.MSG_TCP_VIDEO_FRAME, tcpVideo(1, true, key)));
+                assertEq(events.frames.poll(3, TimeUnit.SECONDS), 1L, "WS keyframe delivered");
+                check(Arrays.equals(events.lastFrame, key), "WS keyframe bytes intact");
+
+                control.sendPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, 100, 200);
+                boolean gotPointer = false;
+                boolean gotDisconnect = false;
+                for (int i = 0; i < 10 && !gotPointer; i++) {
+                    byte[] raw = WebSocketStreamTest.readMaskedClientFrame(s.getInputStream());
+                    Protocol.ControlFrameReader r = new Protocol.ControlFrameReader(new java.io.ByteArrayInputStream(raw));
+                    int t = r.read();
+                    if (t == Protocol.MSG_PING) {
+                        WebSocketStreamTest.writeServerFrame(wsOut, true, 0x02,
+                                Protocol.encodeControlFrame(Protocol.MSG_PONG, r.copyPayload()));
+                    } else if (t == Protocol.MSG_INPUT_POINTER) {
+                        gotPointer = true;
+                    }
+                }
+                check(gotPointer, "pointer arrived over WS");
+                events.await("rtt");
+
+                control.disconnect();
+                for (int i = 0; i < 10 && !gotDisconnect; i++) {
+                    int[] op = new int[1];
+                    byte[] raw = WebSocketStreamTest.readMaskedClientFrameWithOp(s.getInputStream(), op);
+                    if (op[0] == 0x08) {
+                        gotDisconnect = true;
+                        break;
+                    }
+                    if (op[0] == 0x02 && raw.length > 0) {
+                        Protocol.ControlFrameReader r = new Protocol.ControlFrameReader(new java.io.ByteArrayInputStream(raw));
+                        if (r.read() == Protocol.MSG_DISCONNECT) gotDisconnect = true;
+                    }
+                }
+                check(gotDisconnect, "DISCONNECT sent over WS");
             } finally {
                 control.disconnect();
             }

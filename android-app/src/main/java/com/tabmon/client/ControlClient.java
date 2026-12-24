@@ -1,7 +1,9 @@
 package com.tabmon.client;
 
+import java.io.Closeable;
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.InetAddress;
@@ -103,13 +105,31 @@ public final class ControlClient {
 
     public void connect(String host, int port, String secret, int udpPort, int reqWidth, int reqHeight, int reqFps,
             int reqBitrateKbps, boolean preferTcp, boolean touchInput, boolean audioCap, boolean remoteMode, Listener listener) {
-        if (!Protocol.isValidSecret(secret)) {
+        Protocol.Endpoint endpoint = Protocol.parseEndpoint(host, port);
+        if (endpoint == null) {
+            throw new IllegalArgumentException("Alamat host atau URL WebSocket tidak valid");
+        }
+        connect(endpoint, secret, udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps, preferTcp, touchInput, audioCap, remoteMode, listener);
+    }
+
+    public void connect(Protocol.Endpoint endpoint, String secret, int udpPort, int reqWidth, int reqHeight, int reqFps,
+            int reqBitrateKbps, boolean preferTcp, boolean touchInput, boolean audioCap, boolean remoteMode, Listener listener) {
+        if (endpoint == null) {
+            throw new IllegalArgumentException("Endpoint tidak boleh kosong");
+        }
+        if (endpoint.useWebSocket) {
+            if (!Protocol.isValidTunnelSecret(secret)) {
+                throw new IllegalArgumentException("Passphrase tunnel harus 12-128 karakter tanpa karakter kontrol");
+            }
+        } else if (!Protocol.isValidSecret(secret)) {
             throw new IllegalArgumentException("Secret must be a 6-digit PIN or 12-128 char passphrase");
         }
         disconnect();
+        boolean forceTcp = endpoint.useWebSocket || preferTcp;
+        boolean forceRemote = endpoint.useWebSocket || remoteMode;
         int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT : 0) | (audioCap ? Protocol.CAP_AUDIO : 0);
-        Connection connection = new Connection(Protocol.normalizeHost(host), port, secret, preferTcp ? 0 : udpPort, reqWidth, reqHeight,
-                reqFps, reqBitrateKbps, preferTcp, caps, remoteMode, listener);
+        Connection connection = new Connection(endpoint, secret, forceTcp ? 0 : udpPort, reqWidth, reqHeight,
+                reqFps, reqBitrateKbps, forceTcp, caps, forceRemote, listener);
         current = connection;
         connection.start();
     }
@@ -185,6 +205,7 @@ public final class ControlClient {
     }
 
     private final class Connection implements Runnable {
+        private final Protocol.Endpoint endpoint;
         private final String host;
         private final int port;
         private final String pin;
@@ -204,7 +225,7 @@ public final class ControlClient {
         private volatile boolean stopped;
         /** Set by disconnect(): from then on the listener hears nothing more from this connection. */
         private volatile boolean userStopped;
-        private volatile Socket socket;
+        private volatile Closeable transportResource;
         private volatile OutputStream out;
         private volatile boolean authenticated;
         private volatile int transport;
@@ -217,10 +238,11 @@ public final class ControlClient {
         private long tcpLastDelivered;
         private boolean tcpAwaitingKeyframe;
 
-        Connection(String host, int port, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
+        Connection(Protocol.Endpoint endpoint, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
                 int reqBitrateKbps, boolean preferTcp, int capabilities, boolean remoteMode, Listener listener) {
-            this.host = host;
-            this.port = port;
+            this.endpoint = endpoint;
+            this.host = endpoint.host;
+            this.port = endpoint.port;
             this.pin = pin;
             this.udpPort = udpPort;
             this.reqWidth = reqWidth;
@@ -317,28 +339,42 @@ public final class ControlClient {
             if (!userStopped) listener.onStateChanged(STATE_STOPPED, "berhenti");
         }
 
-        /** One TCP connection. Returns true if it got as far as AUTH_OK. */
+        /** One TCP or WebSocket connection. Returns true if it got as far as AUTH_OK. */
         private boolean session() throws IOException {
-            notifyState(STATE_CONNECTING, host + ":" + port);
-            Socket s = new Socket();
-            socket = s;
-            if (stopped) throw new IOException("dihentikan");
-            s.setTcpNoDelay(true);
-            try {
-                s.setTrafficClass(0xB8);
-            } catch (IOException ignored) {
-                // DSCP is a hint only
-            }
+            notifyState(STATE_CONNECTING, endpoint.useWebSocket ? endpoint.displayHost() : host + ":" + port);
             int connectTimeout = remoteMode ? REMOTE_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
             long handshakeTimeout = remoteMode ? REMOTE_HANDSHAKE_TIMEOUT_NS : HANDSHAKE_TIMEOUT_NS;
             long deadAfter = remoteMode ? REMOTE_DEAD_AFTER_NS : DEAD_AFTER_NS;
             long pingInterval = remoteMode ? REMOTE_PING_INTERVAL_MS : PING_INTERVAL_MS;
-            s.connect(new InetSocketAddress(host, port), connectTimeout);
-            s.setSoTimeout(READ_TICK_MS);
-            out = s.getOutputStream();
-            Protocol.ControlFrameReader frames = new Protocol.ControlFrameReader(s.getInputStream());
 
-            notifyState(STATE_AUTHENTICATING, "memverifikasi PIN");
+            InputStream inStream;
+            InetAddress peerAddress;
+            if (endpoint.useWebSocket) {
+                WebSocketStream ws = WebSocketStream.connect(endpoint, connectTimeout, READ_TICK_MS);
+                transportResource = ws;
+                if (stopped) throw new IOException("dihentikan");
+                inStream = ws.getInputStream();
+                out = ws.getOutputStream();
+                peerAddress = null;
+            } else {
+                Socket s = new Socket();
+                transportResource = s;
+                if (stopped) throw new IOException("dihentikan");
+                s.setTcpNoDelay(true);
+                try {
+                    s.setTrafficClass(0xB8);
+                } catch (IOException ignored) {
+                    // DSCP is a hint only
+                }
+                s.connect(new InetSocketAddress(host, port), connectTimeout);
+                s.setSoTimeout(READ_TICK_MS);
+                inStream = s.getInputStream();
+                out = s.getOutputStream();
+                peerAddress = s.getInetAddress();
+            }
+            Protocol.ControlFrameReader frames = new Protocol.ControlFrameReader(inStream);
+
+            notifyState(STATE_AUTHENTICATING, endpoint.useWebSocket ? "memverifikasi passphrase" : "memverifikasi PIN");
             write(Protocol.MSG_HELLO, Protocol.encodeHello(udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps,
                     preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities));
             long deadline = System.nanoTime() + handshakeTimeout;
@@ -363,8 +399,8 @@ public final class ControlClient {
             }
             authenticated = true;
             if (stopped) return true;
-            listener.onAuthenticated(ok, s.getInetAddress());
-            notifyState(STATE_CONNECTED, ok.transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP");
+            listener.onAuthenticated(ok, peerAddress);
+            notifyState(STATE_CONNECTED, endpoint.useWebSocket ? "WSS" : (ok.transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP"));
 
             ScheduledFuture<?> pinger = writer.scheduleAtFixedRate(new Runnable() {
                 @Override
@@ -536,11 +572,12 @@ public final class ControlClient {
         }
 
         private void closeSocket() {
-            Socket s = socket;
+            Closeable res = transportResource;
+            transportResource = null;
             out = null;
-            if (s != null) {
+            if (res != null) {
                 try {
-                    s.close();
+                    res.close();
                 } catch (IOException ignored) {
                     // already closed
                 }
