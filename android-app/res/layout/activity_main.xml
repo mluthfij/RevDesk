@@ -79,6 +79,36 @@
                 style="@style/HudButton"
                 android:text="@string/hud_disconnect" />
         </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/hudZoomToggle"
+                style="@style/HudButton"
+                android:text="@string/hud_zoom_on" />
+
+            <Button
+                android:id="@+id/hudZoomOut"
+                style="@style/HudButton"
+                android:minWidth="44dp"
+                android:text="@string/hud_zoom_out" />
+
+            <Button
+                android:id="@+id/hudZoomReset"
+                style="@style/HudButton"
+                android:minWidth="64dp"
+                android:text="@string/hud_zoom_reset" />
+
+            <Button
+                android:id="@+id/hudZoomIn"
+                style="@style/HudButton"
+                android:minWidth="44dp"
+                android:text="@string/hud_zoom_in" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Floating shortcut to open the staged virtual keyboard bar while streaming. -->
@@ -406,6 +436,12 @@
                         style="@style/Choice"
                         android:checked="true"
                         android:text="@string/keyboard_check" />
+
+                    <CheckBox
+                        android:id="@+id/zoomCheck"
+                        style="@style/Choice"
+                        android:checked="true"
+                        android:text="@string/zoom_check" />
 
                     <TextView
                         style="@style/SectionLabel"

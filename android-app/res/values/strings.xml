@@ -39,6 +39,7 @@
     <string name="touch_label">Sentuh</string>
     <string name="touch_check">Sentuh layar mengontrol Mac</string>
     <string name="keyboard_check">Aktifkan tombol keyboard virtual</string>
+    <string name="zoom_check">Aktifkan zoom cubit (di layar tablet)</string>
     <string name="audio_label">Audio</string>
     <string name="audio_check">Putar audio Mac di tablet</string>
     <string name="usage_hint">Ketuk tiga jari membuka info, ganti mode (Trackpad / Sentuh), dan toggle keyboard virtual atau audio. Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja, ketuk = klik, ketuk-lalu-geser = drag. Mode Sentuh: sentuhan langsung di posisi layar.</string>
@@ -49,6 +50,11 @@
     <string name="hud_kbd_off">Keyboard: Mati</string>
     <string name="hud_audio_on">Audio: Aktif</string>
     <string name="hud_audio_off">Audio: Mati</string>
+    <string name="hud_zoom_on">Zoom: Aktif</string>
+    <string name="hud_zoom_off">Zoom: Mati</string>
+    <string name="hud_zoom_out">−</string>
+    <string name="hud_zoom_in">+</string>
+    <string name="hud_zoom_reset">1,0×</string>
     <string name="kbd_fab">⌨</string>
     <string name="kbd_hint">Ketik teks untuk dikirim ke Mac…</string>
     <string name="kbd_send">Kirim</string>

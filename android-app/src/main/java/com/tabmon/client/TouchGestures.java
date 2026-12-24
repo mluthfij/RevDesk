@@ -65,6 +65,12 @@ final class TouchGestures {
 
         /** Trackpad tap-and-drag just locked the left button: subtle haptic feedback. */
         void dragStarted();
+
+        /** Two-finger local pinch zoom update (view pixels); ignored unless zoom is enabled. */
+        default void pinchZoom(float scaleFactor, float focusX, float focusY, float panDx, float panDy) {}
+
+        /** Two-finger pinch zoom finished (finger lifted, cancelled, or disabled mid-gesture). */
+        default void pinchZoomEnd() {}
     }
 
     /** Longest multi-finger touch, first finger down to last finger up, that still counts as a tap. */
@@ -75,6 +81,12 @@ final class TouchGestures {
     static final long MULTI_START_GRACE_MS = 35;
     /** Reject single-sample digitizer teleport spikes (e.g. merged/swapped slots on older touch panels). */
     static final float MAX_CENTROID_JUMP_DP = 180f;
+    /** Minimum change in two-finger spacing before pinch zoom activates (avoids scroll misfires). */
+    static final float PINCH_SLOP_DP = 18f;
+    /** Ignore spacing smaller than this so near-touching fingers never cause division spikes. */
+    static final float PINCH_MIN_SPAN_DP = 24f;
+    /** Span change must exceed centroid travel by this factor to win over two-finger scroll. */
+    static final float PINCH_DOMINANCE_RATIO = 1.25f;
     /** Tap-then-drag window in trackpad mode (wider than Android's 300 ms to tolerate Wi-Fi display latency). */
     static final long DOUBLE_TAP_MS = 400;
 
@@ -106,6 +118,8 @@ final class TouchGestures {
     private static final int MOVING_REL = 6;
     /** Trackpad mode: tap-then-drag moves the cursor with the left button held. */
     private static final int DRAGGING_REL = 7;
+    /** Local tablet pinch zoom / two-finger pan (never sends scroll to the Mac). */
+    private static final int ZOOMING = 8;
 
     private static final int MAX_POINTER_ID = 32;
     private static final int SAMPLES = 20;
@@ -116,12 +130,15 @@ final class TouchGestures {
     private final float swipeThreshold;
     private final float tapDragRadius;
     private final float maxCentroidJump;
+    private final float pinchSlop;
+    private final float pinchMinSpan;
     private final long longPressMs;
     private final double minFlingSpeed;
     private final double maxFlingSpeed;
     private final double stopSpeed;
 
     private int mode = MODE_TRACKPAD;
+    private boolean zoomEnabled;
     private float viewWidth = 1;
     private float viewHeight = 1;
 
@@ -157,6 +174,8 @@ final class TouchGestures {
     private float centroidY;
     private float refX;
     private float refY;
+    private float startSpan;
+    private float refSpan;
     /** Finger travel since the second finger landed, then the glide's, in view pixels. */
     private double travelX;
     private double travelY;
@@ -190,6 +209,8 @@ final class TouchGestures {
         this.swipeThreshold = Math.max(touchSlopPx * 3f, SWIPE_DP * density);
         this.tapDragRadius = Math.max(touchSlopPx * 4f, 36f * density);
         this.maxCentroidJump = MAX_CENTROID_JUMP_DP * density;
+        this.pinchSlop = Math.max(touchSlopPx * 1.6f, PINCH_SLOP_DP * density);
+        this.pinchMinSpan = PINCH_MIN_SPAN_DP * density;
         this.longPressMs = longPressMs;
         minFlingSpeed = MIN_FLING_DP_PER_MS * density;
         maxFlingSpeed = MAX_FLING_DP_PER_MS * density;
@@ -205,6 +226,15 @@ final class TouchGestures {
         cancel();
         this.mode = newMode;
         lastTapTime = -1;
+    }
+
+    void setZoomEnabled(boolean enabled) {
+        if (this.zoomEnabled == enabled) return;
+        this.zoomEnabled = enabled;
+        if (!enabled && state == ZOOMING) {
+            sink.pinchZoomEnd();
+            state = IGNORING;
+        }
     }
 
     /** The touched view's size: positions are reported as fractions of it. */
@@ -348,9 +378,20 @@ final class TouchGestures {
                 int previousMax = maxPointers;
                 maxPointers = Math.max(maxPointers, count);
                 resetCentroid(count, xs, ys, -1);
+                if (count == 2) {
+                    resetSpan(xs, ys);
+                } else {
+                    startSpan = refSpan = 0;
+                }
                 if (maxPointers > previousMax && (!fingersMoved || maxPointers == 3)) {
                     tapX = centroidX;
                     tapY = centroidY;
+                }
+                break;
+            case ZOOMING:
+                if (count >= 3) {
+                    sink.pinchZoomEnd();
+                    enterMulti(count, ids, xs, ys, true);
                 }
                 break;
             default:
@@ -366,6 +407,11 @@ final class TouchGestures {
         sentX = sentY = 0;
         for (int i = 0; i < count; i++) rememberStart(ids[i], xs[i], ys[i]);
         resetCentroid(count, xs, ys, -1);
+        if (count == 2) {
+            resetSpan(xs, ys);
+        } else {
+            startSpan = refSpan = 0;
+        }
         tapX = centroidX;
         tapY = centroidY;
     }
@@ -447,6 +493,27 @@ final class TouchGestures {
                         break;
                     }
                 }
+                // Two fingers pinching (when enabled) zoom locally without scrolling the Mac.
+                if (zoomEnabled && maxPointers == 2 && count == 2) {
+                    float span = twoFingerSpan(xs, ys);
+                    if (span >= pinchMinSpan) {
+                        if (startSpan < pinchMinSpan) {
+                            startSpan = refSpan = span;
+                            break;
+                        }
+                        float spanDelta = Math.abs(span - startSpan);
+                        float spanStep = Math.abs(span - refSpan);
+                        double centroidTravel = Math.hypot(travelX, travelY);
+                        if (spanStep <= maxCentroidJump * 2f && spanDelta > pinchSlop
+                                && spanDelta > centroidTravel * PINCH_DOMINANCE_RATIO) {
+                            state = ZOOMING;
+                            float scaleFactor = span / refSpan;
+                            refSpan = span;
+                            sink.pinchZoom(scaleFactor, centroidX, centroidY, 0, 0);
+                            break;
+                        }
+                    }
+                }
                 // Two fingers moving together scroll; apart or together (a pinch) they do not.
                 if (maxPointers == 2 && count >= 2 && Math.hypot(travelX, travelY) > scrollSlop) {
                     state = SCROLLING;
@@ -460,6 +527,26 @@ final class TouchGestures {
                 if (track(count, xs, ys)) {
                     addSample(time);
                     emitScroll(Protocol.SCROLL_CHANGED);
+                }
+                break;
+            case ZOOMING:
+                if (count == 2) {
+                    float prevX = refX;
+                    float prevY = refY;
+                    if (!centroid(count, xs, ys, -1)) break;
+                    float panDx = centroidX - prevX;
+                    float panDy = centroidY - prevY;
+                    float span = twoFingerSpan(xs, ys);
+                    if (Math.hypot(panDx, panDy) > maxCentroidJump || span < pinchMinSpan) break;
+                    float spanStep = Math.abs(span - refSpan);
+                    if (spanStep > maxCentroidJump * 2f) break;
+                    float scaleFactor = refSpan >= pinchMinSpan ? span / refSpan : 1f;
+                    refX = centroidX;
+                    refY = centroidY;
+                    refSpan = span;
+                    if (Math.abs(scaleFactor - 1f) > 0.002f || Math.hypot(panDx, panDy) > 0.5f) {
+                        sink.pinchZoom(scaleFactor, centroidX, centroidY, panDx, panDy);
+                    }
                 }
                 break;
             default:
@@ -485,6 +572,11 @@ final class TouchGestures {
             case MULTI:
             case SCROLLING:
                 resetCentroid(count, xs, ys, index); // the rest carry on without a jump
+                break;
+            case ZOOMING:
+                // Avoid a stray click/scroll from the remaining finger when a pinch ends.
+                sink.pinchZoomEnd();
+                state = IGNORING;
                 break;
             default:
                 break;
@@ -536,6 +628,9 @@ final class TouchGestures {
                 emitScroll(Protocol.SCROLL_ENDED);
                 if (releaseVelocity(time)) startGlide(time);
                 break;
+            case ZOOMING:
+                sink.pinchZoomEnd();
+                break;
             default:
                 break;
         }
@@ -551,6 +646,8 @@ final class TouchGestures {
             sink.pointer(Protocol.POINTER_UP_HERE, Protocol.BUTTON_LEFT, 0, 0);
         } else if (state == SCROLLING) {
             emitScroll(Protocol.SCROLL_ENDED);
+        } else if (state == ZOOMING) {
+            sink.pinchZoomEnd();
         }
         tapDragArmed = false;
         state = IDLE;
@@ -614,6 +711,15 @@ final class TouchGestures {
         if (!centroid(count, xs, ys, skip)) return;
         refX = centroidX;
         refY = centroidY;
+    }
+
+    private void resetSpan(float[] xs, float[] ys) {
+        float span = twoFingerSpan(xs, ys);
+        startSpan = refSpan = span >= pinchMinSpan ? span : 0;
+    }
+
+    private static float twoFingerSpan(float[] xs, float[] ys) {
+        return (float) Math.hypot(xs[1] - xs[0], ys[1] - ys[0]);
     }
 
     /** Adds the centroid's movement to the travel; true if it moved. */

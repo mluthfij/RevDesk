@@ -52,6 +52,13 @@ public final class TouchGesturesTest {
         run("single-sample centroid teleport spike is ignored", TouchGesturesTest::centroidJumpSpikeIgnored);
         run("third finger joining scroll switches cleanly to swipe", TouchGesturesTest::thirdFingerUpgradesScrollToSwipe);
         run("second finger during trackpad drag is ignored", TouchGesturesTest::secondFingerDuringTrackpadDrag);
+        run("pinch zoom in and out emit scale and pan when enabled", TouchGesturesTest::pinchZoomInAndOut);
+        run("pinch zoom disabled ignores pinch without scrolling", TouchGesturesTest::pinchDisabledIgnored);
+        run("two-finger scroll dominates over small span jitter", TouchGesturesTest::scrollBeatsSmallSpanJitter);
+        run("pinch ignores too-close fingers and digitizer jump spikes", TouchGesturesTest::pinchFiltersTinySpanAndSpikes);
+        run("lifting one finger while zooming suppresses stray tap and scroll", TouchGesturesTest::liftOneFingerWhileZooming);
+        run("pinch zoom keeps working in trackpad mode without sending scroll", TouchGesturesTest::pinchInTrackpadMode);
+        run("disabling zoom mid-gesture ends zoom cleanly", TouchGesturesTest::disableZoomMidGesture);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -561,12 +568,119 @@ public final class TouchGesturesTest {
         f.expect("downHere L", "upHere L", "dragHaptic", "downDragHere L", "moveRel 30,0", "moveRel 30,0", "upHere L");
     }
 
+    static void pinchZoomInAndOut() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(true);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 600, 250); // span = 200, focus = (500, 250)
+        f.set(0, 392, 250).set(1, 608, 250).moveEvent(20); // span = 216 (+16 px < 18 px, 8% exact): tiny jitter
+        f.set(0, 350, 250).set(1, 650, 250).moveEvent(30); // span = 300 (+100 px): zoom in 1.5x
+        f.set(0, 320, 260).set(1, 620, 260).moveEvent(40); // span = 300, focus shifted (-30, +10): pan
+        f.set(0, 400, 260).set(1, 550, 260).moveEvent(50); // span = 150: zoom out 0.5x
+        f.lift(60, 1);
+        f.up(70, 0);
+        check(f.sink.scrolls.isEmpty(), "zoom never emits scroll");
+        check(f.sink.zooms.size() == 3, "expected 3 zoom updates, got " + f.sink.zooms.size());
+        assertNear(f.sink.zooms.get(0)[0], 1.5f, 0.01f, "first zoom factor");
+        assertNear(f.sink.zooms.get(0)[1], 500f, 1f, "first focusX");
+        assertNear(f.sink.zooms.get(0)[2], 250f, 1f, "first focusY");
+        assertNear(f.sink.zooms.get(1)[0], 1.0f, 0.01f, "pan-only scale");
+        assertNear(f.sink.zooms.get(1)[3], -30f, 1f, "pan dx");
+        assertNear(f.sink.zooms.get(1)[4], 10f, 1f, "pan dy");
+        assertNear(f.sink.zooms.get(2)[0], 0.5f, 0.01f, "zoom out factor");
+        check(f.sink.zoomEnded == 1, "zoom ended once");
+    }
+
+    static void pinchDisabledIgnored() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(false);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 600, 250);
+        f.set(0, 300, 250).set(1, 700, 250).moveEvent(30);
+        f.lift(90, 1);
+        f.up(100, 0);
+        f.expect("move 400,250");
+        check(f.sink.zooms.isEmpty(), "no zoom when disabled");
+    }
+
+    static void scrollBeatsSmallSpanJitter() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(true);
+        f.down(0, 0, 400, 200);
+        f.add(10, 1, 600, 200); // span = 200
+        f.set(0, 391, 225).set(1, 609, 225).moveEvent(25); // centroid moved 25 px, span grew 18 px
+        f.lift(80, 1);
+        f.up(90, 0);
+        check(f.sink.zooms.isEmpty(), "scroll should win over small span jitter");
+        f.expect("move 400,200", "scroll BEGAN", "scroll ENDED");
+    }
+
+    static void pinchFiltersTinySpanAndSpikes() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(true);
+        f.down(0, 0, 500, 250);
+        f.add(10, 1, 515, 250); // span = 15 < 24 dp minimum
+        f.set(0, 495, 250).set(1, 520, 250).moveEvent(20); // span = 25 (barely above min): becomes ref
+        f.set(0, 400, 250).set(1, 600, 250).moveEvent(30); // span jumped 175 px -> ok (<180)
+        f.set(0, 200, 250).set(1, 800, 250).moveEvent(40); // span jumped 400 px -> rejected spike
+        f.lift(50, 1);
+        f.up(60, 0);
+        check(f.sink.zooms.size() == 1, "tiny initial span ignored and jump spike filtered, got " + f.sink.zooms.size());
+    }
+
+    static void liftOneFingerWhileZooming() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(true);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 600, 250);
+        f.set(0, 320, 250).set(1, 680, 250).moveEvent(30);
+        f.lift(40, 1);
+        f.move(50, 0, 100, 100); // remaining finger moves wildly after lift
+        f.up(60, 0);
+        check(f.sink.scrolls.isEmpty(), "no stray scroll after lift");
+        check(f.sink.zoomEnded == 1, "zoom ended cleanly on lift");
+        f.expect("move 400,250", "zoom", "zoomEnd");
+    }
+
+    static void pinchInTrackpadMode() {
+        Fixture f = new Fixture(TouchGestures.MODE_TRACKPAD);
+        f.gestures.setZoomEnabled(true);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 600, 250);
+        f.set(0, 300, 250).set(1, 700, 250).moveEvent(30);
+        f.lift(60, 1);
+        f.up(70, 0);
+        f.expect("zoom", "zoomEnd");
+        check(f.sink.scrolls.isEmpty(), "no scroll in trackpad zoom");
+    }
+
+    static void disableZoomMidGesture() {
+        Fixture f = new Fixture();
+        f.gestures.setZoomEnabled(true);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 600, 250);
+        f.set(0, 300, 250).set(1, 700, 250).moveEvent(30);
+        f.gestures.setZoomEnabled(false);
+        f.set(0, 200, 250).set(1, 800, 250).moveEvent(40);
+        f.lift(50, 1);
+        f.up(60, 0);
+        f.expect("move 400,250", "zoom", "zoomEnd");
+    }
+
+    static void assertNear(float actual, float expected, float eps, String message) {
+        if (Math.abs(actual - expected) > eps) {
+            fail(message + ": expected <" + expected + "> +- " + eps + " but was <" + actual + ">");
+        }
+    }
+
     // ---- Fixture ----
 
     static final class Recorder implements TouchGestures.Sink {
         final List<String> log = new ArrayList<>();
         final List<int[]> scrolls = new ArrayList<>();
         final List<int[]> relMoves = new ArrayList<>();
+        final List<float[]> zooms = new ArrayList<>();
+        int zoomEnded;
 
         @Override
         public void pointer(int action, int button, int x, int y) {
@@ -613,6 +727,18 @@ public final class TouchGesturesTest {
         @Override
         public void dragStarted() {
             log.add("dragHaptic");
+        }
+
+        @Override
+        public void pinchZoom(float scaleFactor, float focusX, float focusY, float panDx, float panDy) {
+            zooms.add(new float[] {scaleFactor, focusX, focusY, panDx, panDy});
+            log.add("zoom");
+        }
+
+        @Override
+        public void pinchZoomEnd() {
+            zoomEnded++;
+            log.add("zoomEnd");
         }
     }
 

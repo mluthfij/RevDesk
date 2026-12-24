@@ -69,6 +69,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final long UDP_SILENCE_FALLBACK_NS = 3_000_000_000L;
     private static final long REMOTE_UDP_SILENCE_FALLBACK_NS = 6_000_000_000L;
     private static final int MAX_TOUCH_POINTERS = 10;
+    private static final float ZOOM_MIN = 1.0f;
+    private static final float ZOOM_MAX = 4.0f;
+    private static final float ZOOM_SNAP = 1.03f;
+    private static final float ZOOM_STEP = 0.5f;
 
     /** Network threads get display-level priority; the frame path gets the highest an app may ask for. */
     private static final ThreadConfigurator PRIORITIES = new ThreadConfigurator() {
@@ -130,6 +134,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Button hudMode;
     private Button hudKeyboard;
     private Button hudAudio;
+    private Button hudZoomToggle;
+    private Button hudZoomOut;
+    private Button hudZoomReset;
+    private Button hudZoomIn;
     private Button hudFps;
     private Button hudBitrate;
     private Button kbdFab;
@@ -155,6 +163,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Spinner decoderSpinner;
     private CheckBox touchCheck;
     private CheckBox keyboardCheck;
+    private CheckBox zoomCheck;
     private CheckBox audioCheck;
     private final List<String> decoderNames = new ArrayList<>();
     private List<SavedHostsStore.Entry> savedHosts = new ArrayList<>();
@@ -176,7 +185,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean firstFrameShown;
     private boolean trackpadMode = true;
     private boolean keyboardEnabled = true;
+    private boolean zoomEnabled = true;
     private boolean audioEnabled;
+    private float zoomScale = 1.0f;
+    private float zoomPanX;
+    private float zoomPanY;
     private boolean kbdOpen;
     private boolean wasWsEndpoint;
     private String sessionPin;
@@ -218,6 +231,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudMode = (Button) findViewById(R.id.hudMode);
         hudKeyboard = (Button) findViewById(R.id.hudKeyboard);
         hudAudio = (Button) findViewById(R.id.hudAudio);
+        hudZoomToggle = (Button) findViewById(R.id.hudZoomToggle);
+        hudZoomOut = (Button) findViewById(R.id.hudZoomOut);
+        hudZoomReset = (Button) findViewById(R.id.hudZoomReset);
+        hudZoomIn = (Button) findViewById(R.id.hudZoomIn);
         hudFps = (Button) findViewById(R.id.hudFps);
         hudBitrate = (Button) findViewById(R.id.hudBitrate);
         kbdFab = (Button) findViewById(R.id.kbdFab);
@@ -241,6 +258,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         decoderSpinner = (Spinner) findViewById(R.id.decoderSpinner);
         touchCheck = (CheckBox) findViewById(R.id.touchCheck);
         keyboardCheck = (CheckBox) findViewById(R.id.keyboardCheck);
+        zoomCheck = (CheckBox) findViewById(R.id.zoomCheck);
         audioCheck = (CheckBox) findViewById(R.id.audioCheck);
 
         video.getHolder().addCallback(this);
@@ -258,6 +276,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         renderSavedHosts();
         syncEndpointMode(false);
         gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
+        gestures.setZoomEnabled(zoomEnabled);
 
         findViewById(R.id.saveHostButton).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -337,6 +356,35 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 updateHud();
             }
         });
+        hudZoomToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setZoomEnabled(!zoomEnabled);
+                Toast.makeText(MainActivity.this,
+                        zoomEnabled ? "Zoom cubit aktif (cubit 2 jari untuk zoom)."
+                                : "Zoom dimatikan, layar kembali ke 1,0×.",
+                        Toast.LENGTH_SHORT).show();
+                updateHud();
+            }
+        });
+        hudZoomOut.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stepZoom(-ZOOM_STEP);
+            }
+        });
+        hudZoomReset.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                resetZoom();
+            }
+        });
+        hudZoomIn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stepZoom(ZOOM_STEP);
+            }
+        });
         kbdFab.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -376,17 +424,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 return true;
             }
         });
-        // Reached only by touches the video leaves alone: with touch control off or unavailable.
+        // All touches go through the stationary root container so zoom transforms on `video`
+        // never shift MotionEvent coordinates mid-gesture (zero feedback oscillation).
         root.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
+                if (touchControlsMac()) return onVideoTouch(v, event);
                 return hudGestures.onTouchEvent(event);
-            }
-        });
-        video.setOnTouchListener(new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                return onVideoTouch(v, event);
             }
         });
         root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
@@ -492,15 +536,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String decoderName = decoderIndex > 0 && decoderIndex <= decoderNames.size() ? decoderNames.get(decoderIndex - 1) : "";
         boolean touch = touchCheck.isChecked();
         boolean kbd = keyboardCheck.isChecked();
+        boolean zoom = zoomCheck.isChecked();
         boolean audio = audioCheck.isChecked();
         boolean remote = endpoint.useWebSocket || remoteCheck.isChecked();
         keyboardEnabled = kbd;
+        zoomEnabled = zoom;
+        gestures.setZoomEnabled(zoom);
         audioEnabled = audio;
 
         String savedHost = endpoint.displayHost();
         prefs.edit().putString("host", savedHost).putInt("port", endpoint.port).putBoolean("tcp", tcp).putInt("fps", fps)
                 .putInt("bitrate", bitrate).putString("decoder", decoderName).putBoolean("touch", touch)
-                .putBoolean("keyboard_enabled", kbd).putBoolean("audio_enabled", audio)
+                .putBoolean("keyboard_enabled", kbd).putBoolean("zoom_enabled", zoom).putBoolean("audio_enabled", audio)
                 .putBoolean("remote_mode", remote)
                 .apply(); // never the PIN or passphrase
         sessionPin = pin;
@@ -534,6 +581,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         touchCheck.setChecked(prefs.getBoolean("touch", true));
         keyboardEnabled = prefs.getBoolean("keyboard_enabled", true);
         keyboardCheck.setChecked(keyboardEnabled);
+        zoomEnabled = prefs.getBoolean("zoom_enabled", true);
+        zoomCheck.setChecked(zoomEnabled);
         audioEnabled = prefs.getBoolean("audio_enabled", false);
         audioCheck.setChecked(audioEnabled);
         trackpadMode = prefs.getBoolean("trackpad_mode", true);
@@ -820,6 +869,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         inputState = Protocol.INPUT_UNAVAILABLE;
         audioState = Protocol.AUDIO_UNAVAILABLE;
         audioPlayer.stop();
+        resetZoom();
         kbdFab.setVisibility(View.GONE);
         ui.removeCallbacks(hudTicker);
         control.disconnect();
@@ -900,6 +950,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudKeyboard.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
         hudAudio.setText(audioEnabled ? R.string.hud_audio_on : R.string.hud_audio_off);
         hudAudio.setVisibility(audioSupported() ? View.VISIBLE : View.GONE);
+        hudZoomToggle.setText(zoomEnabled ? R.string.hud_zoom_on : R.string.hud_zoom_off);
+        hudZoomOut.setEnabled(zoomEnabled && zoomScale > ZOOM_MIN);
+        hudZoomIn.setEnabled(zoomEnabled && zoomScale < ZOOM_MAX);
+        hudZoomReset.setText(String.format(Locale.US, "%.1f×", zoomScale).replace('.', ','));
+        hudZoomReset.setEnabled(zoomScale > ZOOM_MIN);
         updateKeyboardControlsVisibility();
         hudFps.setText(currentFps + " fps");
         hudBitrate.setText(String.format(Locale.US, "%.1f Mbps", currentBitrate / 1000.0));
@@ -976,7 +1031,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final TouchGestures.Sink touchSink = new TouchGestures.Sink() {
         @Override
         public void pointer(int action, int button, int x, int y) {
-            control.sendPointer(action, button, x, y);
+            if (action == Protocol.POINTER_DOWN || action == Protocol.POINTER_UP || action == Protocol.POINTER_MOVE) {
+                control.sendPointer(action, button, mapScreenWireX(x), mapScreenWireY(y));
+            } else {
+                control.sendPointer(action, button, x, y);
+            }
         }
 
         @Override
@@ -1008,7 +1067,107 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         public void dragStarted() {
             video.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         }
+
+        @Override
+        public void pinchZoom(float scaleFactor, float focusX, float focusY, float panDx, float panDy) {
+            if (!zoomEnabled) return;
+            applyPinchZoom(scaleFactor, focusX, focusY, panDx, panDy);
+        }
+
+        @Override
+        public void pinchZoomEnd() {
+            if (zoomScale < ZOOM_SNAP) resetZoom();
+        }
     };
+
+    private void setZoomEnabled(boolean enabled) {
+        zoomEnabled = enabled;
+        prefs.edit().putBoolean("zoom_enabled", enabled).apply();
+        gestures.setZoomEnabled(enabled);
+        if (!enabled) resetZoom();
+    }
+
+    private void stepZoom(float delta) {
+        if (!zoomEnabled) return;
+        float next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomScale + delta));
+        if (next < ZOOM_SNAP) {
+            resetZoom();
+            return;
+        }
+        zoomScale = next;
+        applyZoomTransform();
+        updateHud();
+    }
+
+    private void resetZoom() {
+        zoomScale = ZOOM_MIN;
+        zoomPanX = 0f;
+        zoomPanY = 0f;
+        applyZoomTransform();
+        if (streaming && hud.getVisibility() == View.VISIBLE) updateHud();
+    }
+
+    private int mapScreenWireX(int screenWireX) {
+        if (zoomScale <= ZOOM_MIN) return screenWireX;
+        float rootW = Math.max(1, root.getWidth());
+        float baseW = Math.max(1, video.getWidth());
+        float screenX = screenWireX / (float) Protocol.INPUT_FULL_SCALE * rootW;
+        float videoX = (screenX - rootW / 2f - zoomPanX) / zoomScale + baseW / 2f;
+        return Protocol.toInputPosition(videoX, baseW);
+    }
+
+    private int mapScreenWireY(int screenWireY) {
+        if (zoomScale <= ZOOM_MIN) return screenWireY;
+        float rootH = Math.max(1, root.getHeight());
+        float baseH = Math.max(1, video.getHeight());
+        float screenY = screenWireY / (float) Protocol.INPUT_FULL_SCALE * rootH;
+        float videoY = (screenY - rootH / 2f - zoomPanY) / zoomScale + baseH / 2f;
+        return Protocol.toInputPosition(videoY, baseH);
+    }
+
+    private void applyPinchZoom(float scaleFactor, float focusX, float focusY, float panDx, float panDy) {
+        float rootW = Math.max(1, root.getWidth());
+        float rootH = Math.max(1, root.getHeight());
+        float oldScale = zoomScale;
+        float newScale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, oldScale * scaleFactor));
+        if (newScale < ZOOM_SNAP && scaleFactor < 1f) {
+            zoomScale = ZOOM_MIN;
+            zoomPanX = 0f;
+            zoomPanY = 0f;
+        } else {
+            // Focus and pan are already in stationary `root` screen pixels.
+            float fx = focusX - rootW / 2f - zoomPanX;
+            float fy = focusY - rootH / 2f - zoomPanY;
+            float ratio = newScale / oldScale;
+            zoomPanX = zoomPanX + panDx - fx * (ratio - 1f);
+            zoomPanY = zoomPanY + panDy - fy * (ratio - 1f);
+            zoomScale = newScale;
+        }
+        applyZoomTransform();
+        if (hud.getVisibility() == View.VISIBLE) {
+            hudZoomReset.setText(String.format(Locale.US, "%.1f×", zoomScale).replace('.', ','));
+            hudZoomReset.setEnabled(zoomScale > ZOOM_MIN);
+            hudZoomOut.setEnabled(zoomEnabled && zoomScale > ZOOM_MIN);
+            hudZoomIn.setEnabled(zoomEnabled && zoomScale < ZOOM_MAX);
+        }
+    }
+
+    private void applyZoomTransform() {
+        float baseW = video.getWidth();
+        float baseH = video.getHeight();
+        float rootW = root.getWidth();
+        float rootH = root.getHeight();
+        float maxPanX = Math.max(0f, (baseW * zoomScale - rootW) / 2f);
+        float maxPanY = Math.max(0f, (baseH * zoomScale - rootH) / 2f);
+        zoomPanX = Math.max(-maxPanX, Math.min(maxPanX, zoomPanX));
+        zoomPanY = Math.max(-maxPanY, Math.min(maxPanY, zoomPanY));
+        video.setPivotX(baseW / 2f);
+        video.setPivotY(baseH / 2f);
+        video.setScaleX(zoomScale);
+        video.setScaleY(zoomScale);
+        video.setTranslationX(zoomPanX);
+        video.setTranslationY(zoomPanY);
+    }
 
     private void applyInputState(int state) {
         if (!streaming) return;
@@ -1323,6 +1482,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             params.gravity = Gravity.CENTER;
             video.setLayoutParams(params);
         }
+        applyZoomTransform();
     }
 
     // ---- Platform helpers ----
