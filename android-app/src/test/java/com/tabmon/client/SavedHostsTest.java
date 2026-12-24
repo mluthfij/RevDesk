@@ -15,6 +15,7 @@ public final class SavedHostsTest {
         run("upsert deduplicates by host and port and moves latest to top", SavedHostsTest::upsertAndCap);
         run("remove deletes exact host and port only", SavedHostsTest::removeEntry);
         run("corrupt lines are skipped cleanly", SavedHostsTest::corruptInput);
+        run("round-trip preserves wss tunnel URLs cleanly", SavedHostsTest::wssRoundTrip);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -71,6 +72,18 @@ public final class SavedHostsTest {
         List<SavedHostsStore.Entry> parsed = SavedHostsStore.deserialize("badline\n\n1|2|notaport|0\nLabel\t10.147.0.5\t47910\t1\n");
         assertEq(parsed.size(), 1, "only valid line parsed");
         assertEq(parsed.get(0).host, "10.147.0.5", "valid host");
+    }
+
+    static void wssRoundTrip() {
+        List<SavedHostsStore.Entry> list = new ArrayList<>();
+        list.add(new SavedHostsStore.Entry("Starbucks", "wss://tabmon.example.com", 443, true));
+        String serialized = SavedHostsStore.serialize(list);
+        List<SavedHostsStore.Entry> parsed = SavedHostsStore.deserialize(serialized);
+        assertEq(parsed.size(), 1, "one wss entry");
+        assertEq(parsed.get(0).host, "wss://tabmon.example.com", "wss preserved");
+        assertEq(parsed.get(0).port, 443, "port 443");
+        check(parsed.get(0).remotePreset, "remotePreset true");
+        assertEq(parsed.get(0).displayText(), "Starbucks\nwss://tabmon.example.com · Remote", "no ipv6 brackets around wss");
     }
 
     interface TestBody { void run(); }

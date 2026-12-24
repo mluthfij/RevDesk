@@ -36,6 +36,7 @@ public final class Protocol {
     public static final int MAX_FRAME_BYTES = MAX_FRAGMENTS * MAX_UDP_PAYLOAD; // 1_200_128
     public static final int TCP_VIDEO_HEADER_SIZE = 13;
     public static final int MAX_TCP_VIDEO_PAYLOAD = TCP_VIDEO_HEADER_SIZE + MAX_FRAME_BYTES;
+    public static final int MAX_WS_MESSAGE_BYTES = 2 * 1_024 * 1_024;
 
     public static final int DEFAULT_PORT = 47_910;
     /** DNS-SD type as NsdManager expects it (with the trailing dot). */
@@ -621,6 +622,128 @@ public final class Protocol {
             if (u < 0x20 || u == 0x7F) return false;
         }
         return true;
+    }
+
+    /** Parsed host/IP or WebSocket URL (`wss://...`, or loopback-only `ws://...`). */
+    public static final class Endpoint {
+        public final String host;
+        public final int port;
+        public final String path;
+        public final boolean useWebSocket;
+        public final boolean secure;
+
+        public Endpoint(String host, int port, String path, boolean useWebSocket, boolean secure) {
+            this.host = host;
+            this.port = port;
+            this.path = path == null || path.isEmpty() ? "/" : path;
+            this.useWebSocket = useWebSocket;
+            this.secure = secure;
+        }
+
+        public String displayHost() {
+            if (!useWebSocket) {
+                return host.indexOf(':') >= 0 ? "[" + host + "]" : host;
+            }
+            String scheme = secure ? "wss" : "ws";
+            String hostText = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
+            int defaultPort = secure ? 443 : 80;
+            String portText = port == defaultPort ? "" : ":" + port;
+            String pathText = "/".equals(path) ? "" : path;
+            return scheme + "://" + hostText + portText + pathText;
+        }
+    }
+
+    public static boolean isLoopbackHost(String rawHost) {
+        String host = normalizeHost(rawHost).toLowerCase(java.util.Locale.US);
+        return "127.0.0.1".equals(host) || "::1".equals(host) || "localhost".equals(host);
+    }
+
+    /** Tunnel traffic crosses the public internet via Cloudflare: reject 6-digit PINs. */
+    public static boolean isValidTunnelSecret(String secret) {
+        return !isValidPin(secret) && isValidSecret(secret);
+    }
+
+    /**
+     * Parses either a plain host/IP (`192.168.1.7`, `[fd00::1]`, `macbook.local`) or a WebSocket
+     * URL (`wss://...`, or `ws://...` strictly for loopback development/tests). Returns null when
+     * malformed, unsupported scheme, or non-loopback `ws://`.
+     */
+    public static Endpoint parseEndpoint(String raw, int defaultPort) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return null;
+
+        int schemeSep = trimmed.indexOf("://");
+        if (schemeSep < 0) {
+            String host = normalizeHost(trimmed);
+            if (host.isEmpty() || defaultPort < 1 || defaultPort > 65_535) return null;
+            return new Endpoint(host, defaultPort, "/", false, false);
+        }
+
+        String scheme = trimmed.substring(0, schemeSep).toLowerCase(java.util.Locale.US);
+        if (!"wss".equals(scheme) && !"ws".equals(scheme)) return null;
+        boolean secure = "wss".equals(scheme);
+
+        String rest = trimmed.substring(schemeSep + 3);
+        int pathStart = rest.length();
+        int slash = rest.indexOf('/');
+        int query = rest.indexOf('?');
+        int hash = rest.indexOf('#');
+        if (slash >= 0 && slash < pathStart) pathStart = slash;
+        if (query >= 0 && query < pathStart) pathStart = query;
+        if (hash >= 0 && hash < pathStart) pathStart = hash;
+
+        String authority = rest.substring(0, pathStart);
+        if (authority.isEmpty() || authority.indexOf('@') >= 0) return null;
+
+        String pathAndQuery = rest.substring(pathStart);
+        int fragIdx = pathAndQuery.indexOf('#');
+        if (fragIdx >= 0) pathAndQuery = pathAndQuery.substring(0, fragIdx);
+        String path;
+        if (pathAndQuery.isEmpty()) {
+            path = "/";
+        } else if (pathAndQuery.startsWith("?")) {
+            path = "/" + pathAndQuery;
+        } else {
+            path = pathAndQuery;
+        }
+
+        String host;
+        int port = secure ? 443 : 80;
+        if (authority.startsWith("[")) {
+            int closeBracket = authority.indexOf(']');
+            if (closeBracket <= 1) return null;
+            host = authority.substring(1, closeBracket);
+            if (closeBracket + 1 < authority.length()) {
+                if (authority.charAt(closeBracket + 1) != ':') return null;
+                port = parsePort(authority.substring(closeBracket + 2));
+                if (port < 1) return null;
+            }
+        } else {
+            int colon = authority.lastIndexOf(':');
+            if (colon >= 0) {
+                if (authority.indexOf(':') != colon) return null; // unbracketed IPv6 literal
+                host = authority.substring(0, colon);
+                port = parsePort(authority.substring(colon + 1));
+                if (port < 1) return null;
+            } else {
+                host = authority;
+            }
+        }
+
+        if (host.isEmpty()) return null;
+        if (!secure && !isLoopbackHost(host)) return null;
+        return new Endpoint(host, port, path, true, secure);
+    }
+
+    private static int parsePort(String raw) {
+        if (raw == null || raw.isEmpty()) return -1;
+        try {
+            int port = Integer.parseInt(raw);
+            return (port >= 1 && port <= 65_535) ? port : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     /** Trims whitespace and strips surrounding brackets from IPv6 literals (`[fd00::1]` -> `fd00::1`). */

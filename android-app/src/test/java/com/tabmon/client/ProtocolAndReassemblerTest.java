@@ -54,6 +54,7 @@ public final class ProtocolAndReassemblerTest {
         run("hmac proof matches shared vectors", ProtocolAndReassemblerTest::hmacVectors);
         run("pin validation", ProtocolAndReassemblerTest::pinValidation);
         run("remote secret, host normalization, and private/overlay checks", ProtocolAndReassemblerTest::remoteValidation);
+        run("wss endpoint parsing and tunnel secret validation", ProtocolAndReassemblerTest::tunnelEndpointValidation);
         run("reader survives byte-by-byte reads and timeouts", ProtocolAndReassemblerTest::readerPartialReads);
         run("reader rejects corrupt headers before buffering", ProtocolAndReassemblerTest::readerRejectsCorrupt);
         run("reader bounds tcp video frames separately", ProtocolAndReassemblerTest::readerVideoBound);
@@ -255,6 +256,54 @@ public final class ProtocolAndReassemblerTest {
         check(!Protocol.isPrivateOrOverlayAddress("2404:c0:2c23::1"), "public ipv6 flagged");
 
         assertEq(Protocol.MIN_BITRATE_KBPS, 500, "min bitrate 500 kbps");
+    }
+
+    static void tunnelEndpointValidation() {
+        Protocol.Endpoint lan = Protocol.parseEndpoint("192.168.1.7", 47910);
+        check(lan != null && !lan.useWebSocket, "lan not ws");
+        assertEq(lan.host, "192.168.1.7", "lan host");
+        assertEq(lan.port, 47910, "lan port");
+
+        Protocol.Endpoint v6 = Protocol.parseEndpoint("[fd00::1]", 47910);
+        check(v6 != null && !v6.useWebSocket, "ipv6 not ws");
+        assertEq(v6.host, "fd00::1", "ipv6 host");
+
+        Protocol.Endpoint wss = Protocol.parseEndpoint("  WSS://tabmon.example.com  ", 47910);
+        check(wss != null && wss.useWebSocket && wss.secure, "wss parsed");
+        assertEq(wss.host, "tabmon.example.com", "wss host");
+        assertEq(wss.port, 443, "wss default port");
+        assertEq(wss.path, "/", "wss default path");
+        assertEq(wss.displayHost(), "wss://tabmon.example.com", "wss display");
+
+        Protocol.Endpoint custom = Protocol.parseEndpoint("wss://sub.domain.test:8443/ws/tabmon?v=1", 47910);
+        check(custom != null && custom.useWebSocket && custom.secure, "custom wss");
+        assertEq(custom.host, "sub.domain.test", "custom host");
+        assertEq(custom.port, 8443, "custom port");
+        assertEq(custom.path, "/ws/tabmon?v=1", "custom path");
+        assertEq(custom.displayHost(), "wss://sub.domain.test:8443/ws/tabmon?v=1", "custom display");
+
+        Protocol.Endpoint loopV4 = Protocol.parseEndpoint("ws://127.0.0.1:47911", 47910);
+        check(loopV4 != null && loopV4.useWebSocket && !loopV4.secure, "loopback ws ok");
+        assertEq(loopV4.host, "127.0.0.1", "loopback host");
+        assertEq(loopV4.port, 47911, "loopback port");
+
+        Protocol.Endpoint loopV6 = Protocol.parseEndpoint("ws://[::1]:47911/x", 47910);
+        check(loopV6 != null && loopV6.useWebSocket && !loopV6.secure, "loopback ipv6 ok");
+        assertEq(loopV6.host, "::1", "loopback ipv6 host");
+        assertEq(loopV6.port, 47911, "loopback ipv6 port");
+        assertEq(loopV6.path, "/x", "loopback ipv6 path");
+
+        check(Protocol.parseEndpoint("ws://localhost:47911", 47910) != null, "localhost ws ok");
+        check(Protocol.parseEndpoint("ws://example.com", 47910) == null, "public ws rejected");
+        check(Protocol.parseEndpoint("ws://1.2.3.4:47911", 47910) == null, "public ip ws rejected");
+        check(Protocol.parseEndpoint("http://tabmon.example.com", 47910) == null, "http rejected");
+        check(Protocol.parseEndpoint("wss://user:pass@tabmon.example.com", 47910) == null, "userinfo rejected");
+        check(Protocol.parseEndpoint("wss://tabmon.example.com:99999", 47910) == null, "port range rejected");
+
+        check(!Protocol.isValidTunnelSecret("123456"), "6-digit pin rejected for tunnel");
+        check(!Protocol.isValidTunnelSecret("short-pass"), "short pass rejected");
+        check(Protocol.isValidTunnelSecret("tabmon-cafe-2026"), "strong passphrase accepted");
+        assertEq(Protocol.MAX_WS_MESSAGE_BYTES, 2 * 1_024 * 1_024, "2MB cap");
     }
 
     // ---- ControlFrameReader ----

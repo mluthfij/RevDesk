@@ -28,9 +28,17 @@ public final class SavedHostsStore {
         }
 
         public String displayText() {
-            String hostText = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
+            String lower = host.toLowerCase(java.util.Locale.US);
+            String endpointText;
+            if (lower.startsWith("wss://") || lower.startsWith("ws://")) {
+                Protocol.Endpoint parsed = Protocol.parseEndpoint(host, port);
+                endpointText = parsed != null ? parsed.displayHost() : host;
+            } else {
+                String hostText = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
+                endpointText = hostText + ":" + port;
+            }
             String tag = remotePreset ? " · Remote" : "";
-            return label + "\n" + hostText + ":" + port + tag;
+            return label + "\n" + endpointText + tag;
         }
     }
 
