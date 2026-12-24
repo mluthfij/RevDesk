@@ -8,12 +8,17 @@ struct ClientRequest {
     let host: NWEndpoint.Host
     let ip: String
     let viaTunnel: Bool
+    /// Present only for tablets that support remembered pairing (CAP_PAIRING).
+    var identity: HelloIdentity?
+    /// Set once authenticated: "USB", "LAN", "VPN" or "WSS".
+    var connectionKind: String = ""
 
-    init(hello: HelloPayload, host: NWEndpoint.Host, ip: String, viaTunnel: Bool = false) {
+    init(hello: HelloPayload, host: NWEndpoint.Host, ip: String, viaTunnel: Bool = false, identity: HelloIdentity? = nil) {
         self.hello = hello
         self.host = host
         self.ip = ip
         self.viaTunnel = viaTunnel
+        self.identity = identity
     }
 }
 
@@ -61,6 +66,8 @@ final class ControlServer {
 
     let queue = DispatchQueue(label: "tabmon.control", qos: .userInteractive)
     private let pin: String
+    /// Remembered tablets; nil disables pairing (PIN-only, like older hosts).
+    let pairing: PairedDeviceStore?
     private var listener: NWListener?
     private var wsListener: NWListener?
     private var connections: [ObjectIdentifier: ClientConnection] = [:]
@@ -81,7 +88,8 @@ final class ControlServer {
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
-         remoteMode: Bool = false, tunnelPort: UInt16? = nil) {
+         remoteMode: Bool = false, tunnelPort: UInt16? = nil, pairing: PairedDeviceStore? = nil) {
+        self.pairing = pairing
         if tunnelPort != nil {
             precondition(TunnelConfig.isValidTunnelSecret(pin), "Tunnel mode requires a 12-128 char passphrase")
         }
@@ -374,17 +382,50 @@ final class ControlServer {
                 return fail(client, .busy)
             }
             let nonce = PairingCrypto.generateNonce32()
+            let identity = (pairing != nil && hello.capabilities.contains(.pairing))
+                ? HelloIdentity.decode(helloPayload: frame.payload) : nil
             client.state = .awaitingProof(
                 nonce: nonce,
-                request: ClientRequest(hello: hello, host: client.host, ip: client.ip, viaTunnel: client.isWebSocket))
-            send(ControlFrame(type: .challenge, payload: nonce), to: client)
-
-        case (.awaitingProof(let nonce, let request), .authProof):
-            guard PairingCrypto.verifyProof(pin: pin, nonce: nonce, proof: frame.payload) else {
-                activeLimiter.recordFailure(ip: client.ip, nowMs: Self.nowMs())
-                Log.warn("Kunci pairing salah dari \(client.ip).")
-                return fail(client, .badPin)
+                request: ClientRequest(hello: hello, host: client.host, ip: client.ip, viaTunnel: client.isWebSocket,
+                                       identity: identity))
+            if let identity, let pairing {
+                let challenge = PairingChallenge(
+                    nonce: nonce, knownDevice: pairing.key(for: identity.deviceId) != nil, hostId: pairing.hostId)
+                send(ControlFrame(type: .challenge, payload: challenge.encode()), to: client)
+            } else {
+                send(ControlFrame(type: .challenge, payload: nonce), to: client)
             }
+
+        case (.awaitingProof(let nonce, var request), .authProof):
+            var pairingStatus: PairingStatus?
+            if let identity = request.identity, let pairing {
+                if let key = pairing.key(for: identity.deviceId),
+                   DevicePairing.verifyProof(deviceKey: key, nonce: nonce, proof: frame.payload) {
+                    pairingStatus = .paired
+                } else if PairingCrypto.verifyProof(pin: pin, nonce: nonce, proof: frame.payload) {
+                    if pairing.autoApprove {
+                        let key = DevicePairing.deriveDeviceKey(
+                            secret: pin, nonce: nonce, deviceId: identity.deviceId, hostId: pairing.hostId)
+                        pairing.remember(deviceId: identity.deviceId, name: identity.name, key: key)
+                        Log.info("Perangkat baru disimpan: \(identity.name).")
+                        pairingStatus = .newlyPaired
+                    } else {
+                        pairingStatus = .notSaved
+                    }
+                }
+                if pairingStatus == nil {
+                    activeLimiter.recordFailure(ip: client.ip, nowMs: Self.nowMs())
+                    Log.warn("Kunci pairing salah dari \(client.ip) (\(identity.name)).")
+                    return fail(client, .badPin)
+                }
+            } else {
+                guard PairingCrypto.verifyProof(pin: pin, nonce: nonce, proof: frame.payload) else {
+                    activeLimiter.recordFailure(ip: client.ip, nowMs: Self.nowMs())
+                    Log.warn("Kunci pairing salah dari \(client.ip).")
+                    return fail(client, .badPin)
+                }
+            }
+            request.connectionKind = Self.connectionKind(ip: client.ip, viaTunnel: client.isWebSocket)
             activeLimiter.recordSuccess(ip: client.ip)
             if let previous = active, previous !== client {
                 close(previous, reason: "digantikan koneksi baru")
@@ -395,13 +436,22 @@ final class ControlServer {
             client.state = .authenticated(sessionId: sessionId)
             client.sessionId = sessionId
             client.capabilities = request.hello.capabilities
+            client.deviceIdHex = request.identity.map { DevicePairing.hex($0.deviceId) }
             setActive(client)
             idrThrottle.reset()
             let ok = AuthOkPayload(
                 sessionId: sessionId, width: UInt16(stream.width), height: UInt16(stream.height),
                 fps: UInt8(stream.fps), transport: stream.transport, inputState: stream.inputState,
                 audioState: stream.audioState)
-            send(ControlFrame(type: .authOk, payload: ok.encode()), to: client)
+            var okPayload = ok.encode()
+            if let pairingStatus, let pairing {
+                okPayload.append(AuthOkPairing(status: pairingStatus, hostId: pairing.hostId, hostName: serviceName).encode())
+            }
+            send(ControlFrame(type: .authOk, payload: okPayload), to: client)
+            if let identity = request.identity, pairingStatus != .notSaved {
+                pairing?.markSeen(deviceId: identity.deviceId,
+                                  connection: "\(request.connectionKind) · \(stream.transport == .udp ? "UDP" : "TCP")")
+            }
             Log.info("Tablet \(client.ip) terautentikasi: \(stream.width)x\(stream.height) @ \(stream.fps) fps, \(stream.bitrateKbps) kbps, \(stream.transport == .udp ? "UDP" : "TCP")")
             delegate.controlServer(self, didAuthenticate: request, sessionId: sessionId, stream: stream)
 
@@ -512,6 +562,31 @@ final class ControlServer {
         }
     }
 
+    /// Drops the live session of a device that was just removed from the remembered list.
+    func revoke(deviceIdHex: String) {
+        queue.async { [self] in
+            guard let active, let id = active.deviceIdHex, id == deviceIdHex else { return }
+            close(active, reason: "perangkat dihapus dari daftar")
+        }
+    }
+
+    /// How the tablet reached this host, for the device list.
+    static func connectionKind(ip: String, viaTunnel: Bool) -> String {
+        if viaTunnel { return "WSS" }
+        switch AddressClassifier.classify(interface: nil, address: ip) {
+        case .loopback: return "USB"
+        case .vpn: return "VPN"
+        case .lan:
+            // ZeroTier/WireGuard often use 10.x: same /24 as a local VPN interface means VPN.
+            let prefix = ip.split(separator: ".").prefix(3).joined(separator: ".")
+            if NetworkInfo.vpnAddresses().contains(where: { $0.address.split(separator: ".").prefix(3).joined(separator: ".") == prefix }) {
+                return "VPN"
+            }
+            return "LAN"
+        default: return "Internet"
+        }
+    }
+
     private func setActive(_ client: ClientConnection?) {
         active = client
         activeLock.lock()
@@ -565,6 +640,7 @@ private final class ClientConnection {
     var state: State = .awaitingHello
     var sessionId: UInt64?
     var capabilities: ClientCapabilities = []
+    var deviceIdHex: String?
     var buffer = Data()
     var lastInboundNs = ControlServer.now()
     var closed = false

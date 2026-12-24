@@ -35,6 +35,8 @@ public struct HostConfiguration {
     public var usbEnabled = false
     /// Optional Android device serial when multiple devices are connected via USB.
     public var usbSerial: String?
+    /// Remembered tablets (pairing without PIN). nil keeps the host PIN-only.
+    public var pairedDevices: PairedDeviceStore?
 
     public init(
         port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
@@ -80,6 +82,10 @@ public struct HostStatus: Equatable, Sendable {
     public var localNetworkBlocked: Bool = false
     public var tunnelState: CloudflareTunnelManager.State = .stopped
     public var usbState: UsbBridgeManager.State = .stopped
+    /// Hex id of the remembered tablet that is connected right now, if any.
+    public var activeDeviceId: String?
+    /// "USB", "LAN", "VPN" or "WSS" for the connected tablet.
+    public var activeConnection: String?
 
     public init() {}
 }
@@ -188,7 +194,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             port: config.port, pin: config.pin, serviceName: config.serviceName,
             txtRecord: ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"],
             remoteMode: config.remoteMode || config.tunnelMode != .off,
-            tunnelPort: resolvedTunnelPort)
+            tunnelPort: resolvedTunnelPort,
+            pairing: config.pairedDevices)
         injector.onTextInputFocused = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, let sessionId = self.client?.sessionId else { return }
@@ -265,10 +272,18 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         usbBridge.start(port: config.port, preferredSerial: config.usbSerial)
     }
 
+    /// Forget a remembered tablet; its live session (if any) ends too.
+    public func removePairedDevice(id: String) {
+        config.pairedDevices?.remove(id: id)
+        server.revoke(deviceIdHex: id)
+    }
+
     public func shutdown(completion: @escaping () -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         status.running = false
         status.clientIP = nil
+        status.activeDeviceId = nil
+        status.activeConnection = nil
         status.displayOnline = false
         status.inputState = .unavailable
         status.tunnelState = .stopped
@@ -342,6 +357,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         audioQueue.async { self.audioEncoder.reset() }
         client = ActiveClient(sessionId: sessionId, request: request, stream: stream)
         status.clientIP = request.ip
+        status.activeDeviceId = request.identity.map { DevicePairing.hex($0.deviceId) }
+        status.activeConnection = request.connectionKind
         status.transport = stream.transport
         status.targetFps = stream.fps
         status.bitrateKbps = stream.bitrateKbps
@@ -367,6 +384,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         audioRequested = false
         audioQueue.async { self.audioEncoder.reset() }
         status.clientIP = nil
+        status.activeDeviceId = nil
+        status.activeConnection = nil
         status.transport = nil
         status.actualFps = 0
         status.actualKbps = 0
