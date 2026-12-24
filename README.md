@@ -9,7 +9,7 @@ Proyek ini terdiri dari dua bagian:
 | Bagian | Isi |
 |---|---|
 | `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
-| `android-app/` | APK Java ringan (~84 KB, tanpa library pihak ketiga): discovery, kontrol TCP, penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh, host tersimpan & mode Remote |
+| `android-app/` | APK Java ringan (~92 KB, tanpa library pihak ketiga): discovery, kontrol TCP/WSS (RFC 6455), penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh, host tersimpan & mode Remote/Tunnel |
 
 Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
 klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
@@ -185,8 +185,8 @@ aplikasi terbuka.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
-  - `cd mac-host && swift test` (70 test);
-  - `bash android-app/test.sh`: 26 test protokol/reassembler, 8 test loopback klien, 37 test pengenal gerakan sentuh, 3 test decoder IMA-ADPCM, dan 4 test host tersimpan.
+  - `cd mac-host && swift test` (74 test);
+  - `bash android-app/test.sh`: 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 37 test pengenal gerakan sentuh, 3 test decoder IMA-ADPCM, 5 test host tersimpan, dan 7 test WebSocket RFC 6455.
 
 ## Tuning Wi-Fi
 
@@ -217,6 +217,17 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   4. Jalankan host dengan `--remote` (dan opsional `TABMON_SECRET="passphrase-panjang-12+-karakter"` atau tombol **PIN / Kunci…** di `TabMon.app`).
   5. Di tablet, centang **Mode Remote (VPN / lintas jaringan)**, masukkan IP ZeroTier Mac, simpan ke **Host tersimpan**, masukkan secret, lalu hubungkan.
 - **Alternatif lebih baru (jika punya IP publik/IPv6 rumah atau VPS kecil):** gunakan **WireGuard resmi**, karena masih mendukung penuh **Android 7.0 (API 24+)** dan terus mendapat update keamanan. *(Tailscale & NetBird resmi saat ini wajib Android 8.0 / API 26+.)*
+- **Cloudflare Tunnel (`WSS :443`, untuk Wi-Fi publik ketat yang memblokir VPN/UDP seperti `STARBUCKS WIFI`):**
+  1. Pasang `cloudflared` di Mac: `brew install cloudflared`. *(Tablet SM-T285 tidak perlu aplikasi VPN apa pun.)*
+  2. **Quick Tunnel** (tanpa akun/domain Cloudflare; URL berubah setiap start):
+     - Di `TabMon.app`: matikan switch utama → nyalakan **Cloudflare Tunnel (WSS :443)** → nyalakan lagi switch utama. Salin **URL `wss://…trycloudflare.com`** dan passphrase 16 karakter yang tampil di popover.
+     - Atau via CLI: `.build/release/tabmon-host --tunnel` (tambahkan `TABMON_SECRET="passphrase-12+-karakter"` bila ingin passphrase tetap).
+  3. **Named Tunnel** (domain sendiri di Cloudflare; URL tetap untuk *Host tersimpan*):
+     - Via token: `export CLOUDFLARED_TUNNEL_TOKEN="..."` lalu jalankan `tabmon-host --tunnel-token-env` (atau buka `TabMon.app` dengan env tersebut). Token diteruskan lewat env `TUNNEL_TOKEN` ke child process, tidak pernah lewat argumen CLI atau `UserDefaults`.
+     - Via config lokal (`~/.cloudflared/config.yml`): `tabmon-host --tunnel-name <nama-tunnel>`.
+     - Via `cloudflared` manual terpisah: `tabmon-host --tunnel-url wss://tabmon.domainanda.com`.
+  4. Di **SM-T285**, isi URL `wss://...` langsung di kolom alamat (aplikasi otomatis mengunci transport ke **TCP + TLS**, `Mode Remote`, default `30 fps / 1 Mbps`, audio mati, dan meminta **Passphrase Tunnel ≥ 12 karakter**).
+  5. **Catatan keamanan & *fair use*:** listener WebSocket hanya mengikat `127.0.0.1:47911` (tanpa Bonjour), PIN 6 digit ditolak, `ws://` non-loopback ditolak, dan *keepalive* `PING` dikirim tiap 2 detik (aman di bawah timeout 100 detik Cloudflare). Jaga bitrate ringan (`0,5–1 Mbps`) sesuai kebijakan *fair use* Cloudflare dan patuhi kebijakan Wi-Fi yang digunakan.
 - **Ekspektasi latensi antar negara:** umumnya **120–300 ms** (RTT internet + ~45 ms decode SM-T285); cocok untuk terminal, dokumen, dashboard, dan kontrol ringan pada **15–30 fps / 0,5–1 Mbps**.
 
 ## Checklist verifikasi di SM-T285
@@ -247,6 +258,10 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - tablet tersambung lewat **Host tersimpan** memakai passphrase ≥ 12 karakter di `15/30 fps` & `0,5–1 Mbps`, dan reconnect pulih saat jaringan tablet dimatikan-nyalakan;
   - memasukkan IP publik polos (mis. `1.1.1.1`) memunculkan banner peringatan kuning di tablet;
   - mode LAN lama (mDNS + PIN 6 digit) tetap normal tanpa regresi.
+- [ ] **Cloudflare Tunnel (`WSS :443`):**
+  - nyalakan Quick Tunnel di Mac (hotspot), sambungkan SM-T285 di Wi-Fi ketat (`STARBUCKS WIFI`, ZeroTier mati) ke `wss://*.trycloudflare.com` dengan passphrase ≥ 12 karakter;
+  - verifikasi HUD menampilkan `WSS`, video jalan di `15/30 fps` & `0,5–1 Mbps`, sentuhan berfungsi, audio opsional jalan, dan reconnect pulih saat Wi-Fi dimatikan-nyalakan;
+  - verifikasi `ws://example.com` dan PIN 6 digit ditolak saat memakai tunnel, dan mode LAN (`47910` + UDP) tetap normal.
 - [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
 - [ ] **Sentuh** (setelah izin Accessibility):
   - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;

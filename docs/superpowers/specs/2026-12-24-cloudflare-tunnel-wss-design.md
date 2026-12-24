@@ -1,7 +1,7 @@
 # Desain Sistem: Mode Cloudflare Tunnel (`WSS :443`) TabMon
 
 Tanggal: 2026-12-24
-Status: Draft menunggu review pengguna
+Status: Diimplementasikan (2026-12-24), menunggu instalasi `cloudflared` dan uji lapangan di `STARBUCKS WIFI`
 Relasi: Melengkapi [2026-12-23-sm-t285-second-monitor-design.md](2026-12-23-sm-t285-second-monitor-design.md), [2026-12-24-audio-streaming-design.md](2026-12-24-audio-streaming-design.md), dan [2026-12-24-remote-cross-network-design.md](2026-12-24-remote-cross-network-design.md)
 Target Perangkat:
 - **Host:** MacBook Pro M1 Pro (`arm64`, macOS 27.2.1, Apple Swift 6.4.4)
