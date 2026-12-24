@@ -72,6 +72,8 @@ public final class Protocol {
     public static final int MSG_INPUT_TEXT = 0x12;
     /** Special key press (Return / Backspace / Tab / Escape), tablet → host. */
     public static final int MSG_INPUT_KEY = 0x13;
+    /** Host → tablet: a text input gained focus after a tablet click, open virtual keyboard bar. */
+    public static final int MSG_SHOW_KEYBOARD = 0x14;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -241,7 +243,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_INPUT_KEY) {
+                if (type < MSG_HELLO || type > MSG_SHOW_KEYBOARD) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);

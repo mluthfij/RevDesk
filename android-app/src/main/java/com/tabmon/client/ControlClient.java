@@ -43,6 +43,9 @@ public final class ControlClient {
         /** The host's touch input state changed mid-session (e.g. Accessibility was granted). */
         void onInputState(int inputState);
 
+        /** The host detected a focused text input after a tablet click. */
+        default void onShowKeyboard() {}
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -375,6 +378,9 @@ public final class ControlClient {
                 case Protocol.MSG_INPUT_STATUS:
                     int inputState = Protocol.decodeInputStatus(payload, length);
                     if (!stopped) listener.onInputState(inputState);
+                    return true;
+                case Protocol.MSG_SHOW_KEYBOARD:
+                    if (!stopped) listener.onShowKeyboard();
                     return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host berhenti");

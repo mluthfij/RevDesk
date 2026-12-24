@@ -872,6 +872,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     @Override
+    public void onShowKeyboard() {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (streaming && touchControlsMac() && keyboardEnabled && !kbdOpen) {
+                    openKeyboardBar();
+                }
+            }
+        });
+    }
+
+    @Override
     public void onVideoConfig(Protocol.VideoConfig config) {
         udpBytesAtVideoConfig = receiver.bytesReceived();
         videoConfigAtNs = System.nanoTime();

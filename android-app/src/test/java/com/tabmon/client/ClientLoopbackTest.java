@@ -130,6 +130,8 @@ public final class ClientLoopbackTest {
 
         @Override public void onInputState(int inputState) { log.add("input " + inputState); }
 
+        @Override public void onShowKeyboard() { log.add("showKeyboard"); }
+
         @Override public void onVideoConfig(Protocol.VideoConfig config) { log.add("config " + config.sps.length + "/" + config.pps.length); }
 
         @Override public void onTcpVideoFrame(byte[] data, int offset, int length, long frameSeq, long ptsUs, boolean keyframe) {
@@ -295,6 +297,8 @@ public final class ClientLoopbackTest {
 
                 host.send(Protocol.MSG_INPUT_STATUS, new byte[] {Protocol.INPUT_ACTIVE});
                 events.await("input " + Protocol.INPUT_ACTIVE);
+                host.send(Protocol.MSG_SHOW_KEYBOARD, new byte[0]);
+                events.await("showKeyboard");
 
                 control.sendPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_RIGHT, 0x8000, 0x4000);
                 byte[] pointer = host.expect(Protocol.MSG_INPUT_POINTER);

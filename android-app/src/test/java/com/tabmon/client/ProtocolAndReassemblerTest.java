@@ -155,6 +155,8 @@ public final class ProtocolAndReassemblerTest {
         assertHex(Protocol.encodeInputKey(Protocol.KEY_RETURN), INPUT_KEY_HEX, "input key");
         assertHex(Protocol.encodeControlFrame(Protocol.MSG_INPUT_KEY, fromHex(INPUT_KEY_HEX)),
                 "544d011300000001" + INPUT_KEY_HEX, "input key frame");
+        assertHex(Protocol.encodeControlFrame(Protocol.MSG_SHOW_KEYBOARD, null),
+                "544d011400000000", "show keyboard frame");
         StringBuilder longEmoji = new StringBuilder();
         for (int i = 0; i < 1_100; i++) longEmoji.append("😀"); // 4400 UTF-8 bytes > 4096
         byte[] capped = Protocol.encodeInputText(longEmoji.toString(), false);
@@ -255,7 +257,7 @@ public final class ProtocolAndReassemblerTest {
         expectWireErrorKind(oversized, Protocol.WireFormatException.TOO_LARGE, "oversized control frame");
         expectWireErrorKind(fromHex("00"), Protocol.WireFormatException.INVALID_MAGIC, "bad first magic byte alone");
         expectWireErrorKind(fromHex("544d0209" + "00000000"), Protocol.WireFormatException.UNSUPPORTED_VERSION, "version 2");
-        expectWireErrorKind(fromHex("544d0114" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x14");
+        expectWireErrorKind(fromHex("544d0115" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x15");
         expectWireErrorKind(fromHex("544d0100" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x00");
         expectWireErrorKind(fromHex("544d0109" + "80000000"), Protocol.WireFormatException.TOO_LARGE, "negative as int");
     }
