@@ -21,6 +21,7 @@ final class HostController {
         var hiDPI: Bool
         var remoteMode: Bool
         var tunnelEnabled: Bool
+        var usbEnabled: Bool
         var autoStart: Bool
         var lastError: String?
     }
@@ -31,6 +32,7 @@ final class HostController {
         static let hiDPI = "tabmon.hiDPI"
         static let remoteMode = "tabmon.remoteMode"
         static let tunnelEnabled = "tabmon.tunnelEnabled"
+        static let usbEnabled = "tabmon.usbEnabled"
         static let autoStart = "tabmon.autoStart"
     }
 
@@ -86,6 +88,14 @@ final class HostController {
         }
     }
 
+    var usbEnabled: Bool {
+        get { defaults.bool(forKey: DefaultsKey.usbEnabled) }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.usbEnabled)
+            emit()
+        }
+    }
+
     var autoStart: Bool {
         get { defaults.bool(forKey: DefaultsKey.autoStart) }
         set {
@@ -120,6 +130,7 @@ final class HostController {
             hiDPI: hiDPI,
             remoteMode: remoteMode,
             tunnelEnabled: tunnelEnabled,
+            usbEnabled: usbEnabled,
             autoStart: autoStart,
             lastError: lastError
         )
@@ -187,7 +198,8 @@ final class HostController {
             remoteMode: effectiveRemote,
             tunnelMode: tunnelMode,
             tunnelPort: useTunnel ? TunnelConfig.defaultTunnelPort(for: port) : nil,
-            tunnelToken: useTunnel ? envToken : nil
+            tunnelToken: useTunnel ? envToken : nil,
+            usbEnabled: usbEnabled
         )
 
         let newSession = HostSession(config: config)

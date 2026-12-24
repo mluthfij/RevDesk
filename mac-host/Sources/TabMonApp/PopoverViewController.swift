@@ -42,6 +42,8 @@ final class PopoverViewController: NSViewController {
     private let wssRow = NSStackView()
     private let wssValueLabel = NSTextField(labelWithString: "")
     private let copyWssButton = NSButton()
+    private let usbRow = NSStackView()
+    private let usbValueLabel = NSTextField(labelWithString: "")
     private let displayValueLabel = NSTextField(labelWithString: "")
     private let openDisplayButton = NSButton()
     private let streamRow = NSStackView()
@@ -61,6 +63,7 @@ final class PopoverViewController: NSViewController {
     private let hidpiSwitch = NSSwitch()
     private let remoteSwitch = NSSwitch()
     private let tunnelSwitch = NSSwitch()
+    private let usbSwitch = NSSwitch()
     private let autoStartSwitch = NSSwitch()
     private let awdlRow = NSBox()
 
@@ -208,6 +211,31 @@ final class PopoverViewController: NSViewController {
             wssValueLabel.textColor = .systemRed
             copyWssButton.isHidden = true
         }
+        switch snapshot.host.usbState {
+        case .stopped:
+            usbRow.isHidden = true
+        case .waitingDevice:
+            usbRow.isHidden = false
+            usbValueLabel.stringValue = "Menunggu kabel USB tablet…"
+            usbValueLabel.textColor = .systemOrange
+        case .unauthorized:
+            usbRow.isHidden = false
+            usbValueLabel.stringValue = "Izinkan USB debugging di tablet"
+            usbValueLabel.textColor = .systemOrange
+        case .multipleDevices:
+            usbRow.isHidden = false
+            usbValueLabel.stringValue = "Lebih dari 1 perangkat adb"
+            usbValueLabel.textColor = .systemOrange
+        case .ready(let serial, let model):
+            usbRow.isHidden = false
+            let label = model?.replacingOccurrences(of: "_", with: "-") ?? serial
+            usbValueLabel.stringValue = "Siap · \(label) (127.0.0.1:\(snapshot.port))"
+            usbValueLabel.textColor = .systemGreen
+        case .failed(let message):
+            usbRow.isHidden = false
+            usbValueLabel.stringValue = message
+            usbValueLabel.textColor = .systemRed
+        }
         if snapshot.host.displayOnline {
             displayValueLabel.stringValue = compactDisplay(snapshot.host.displayDescription)
             openDisplayButton.isHidden = true
@@ -259,6 +287,8 @@ final class PopoverViewController: NSViewController {
         remoteSwitch.isEnabled = !running
         tunnelSwitch.state = snapshot.tunnelEnabled ? .on : .off
         tunnelSwitch.isEnabled = !running
+        usbSwitch.state = snapshot.usbEnabled ? .on : .off
+        usbSwitch.isEnabled = !running
         autoStartSwitch.state = snapshot.autoStart ? .on : .off
 
         if !running {
@@ -420,6 +450,13 @@ final class PopoverViewController: NSViewController {
         wssRow.addArrangedSubview(wRow)
         wRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        usbValueLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        usbValueLabel.lineBreakMode = .byTruncatingMiddle
+        let uRow = makeInfoRow(label: "USB", valueView: usbValueLabel, trailing: nil)
+        usbRow.orientation = .horizontal
+        usbRow.addArrangedSubview(uRow)
+        uRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
         displayValueLabel.font = .systemFont(ofSize: 11.5)
         displayValueLabel.textColor = .secondaryLabelColor
         displayValueLabel.lineBreakMode = .byTruncatingTail
@@ -441,7 +478,7 @@ final class PopoverViewController: NSViewController {
         touchStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         let touchRow = makeInfoRow(label: "Sentuh", valueView: touchStatusLabel, trailing: nil)
 
-        let body = NSStackView(views: [pinCaption, pinValueRow, qrCard, makeSeparator(), addrRow, vpnRow, wssRow, displayRow, streamRow, touchRow])
+        let body = NSStackView(views: [pinCaption, pinValueRow, qrCard, makeSeparator(), addrRow, vpnRow, wssRow, usbRow, displayRow, streamRow, touchRow])
         body.orientation = .vertical
         body.alignment = .width
         body.spacing = 6
@@ -525,6 +562,11 @@ final class PopoverViewController: NSViewController {
         tunnelSwitch.action = #selector(onToggleTunnel)
         tunnelSwitch.setAccessibilityLabel("Cloudflare Tunnel WSS port 443")
 
+        usbSwitch.controlSize = .mini
+        usbSwitch.target = self
+        usbSwitch.action = #selector(onToggleUsb)
+        usbSwitch.setAccessibilityLabel("Kabel USB adb reverse")
+
         autoStartSwitch.controlSize = .mini
         autoStartSwitch.target = self
         autoStartSwitch.action = #selector(onToggleAutoStart)
@@ -536,6 +578,7 @@ final class PopoverViewController: NSViewController {
             makeSettingRow(title: "Mode Retina (HiDPI)", toggle: hidpiSwitch),
             makeSettingRow(title: "Mode Remote (VPN / lintas jaringan)", toggle: remoteSwitch),
             makeSettingRow(title: "Cloudflare Tunnel (WSS :443)", toggle: tunnelSwitch),
+            makeSettingRow(title: "Kabel USB (adb reverse)", toggle: usbSwitch),
             makeSettingRow(title: "Mulai otomatis saat dibuka", toggle: autoStartSwitch),
         ])
         stack.orientation = .vertical
@@ -762,6 +805,12 @@ final class PopoverViewController: NSViewController {
             let p = QrPayload(mode: .wss, host: endpoint.urlString, port: endpoint.port, secret: snapshot.pin)
             choices.append(("WSS", p, endpoint.host))
         }
+        if case .ready(_, let model) = snapshot.host.usbState,
+           QrPayload(mode: .usb, host: "127.0.0.1", port: snapshot.port, secret: snapshot.pin).encodeURI() != nil {
+            let p = QrPayload(mode: .usb, host: "127.0.0.1", port: snapshot.port, secret: snapshot.pin)
+            let label = model?.replacingOccurrences(of: "_", with: "-") ?? "USB"
+            choices.append(("USB", p, "\(label) · 127.0.0.1:\(snapshot.port)"))
+        }
         qrChoices = choices
         qrToggleButton.isEnabled = snapshot.host.running && !choices.isEmpty
         if !snapshot.host.running || !qrVisible || choices.isEmpty {
@@ -831,6 +880,7 @@ final class PopoverViewController: NSViewController {
     @objc private func onToggleHiDPI() { controller.hiDPI = hidpiSwitch.state == .on }
     @objc private func onToggleRemote() { controller.remoteMode = remoteSwitch.state == .on }
     @objc private func onToggleTunnel() { controller.tunnelEnabled = tunnelSwitch.state == .on }
+    @objc private func onToggleUsb() { controller.usbEnabled = usbSwitch.state == .on }
     @objc private func onToggleAutoStart() { controller.autoStart = autoStartSwitch.state == .on }
 
     @objc private func onCopyAwdlCmd() {
