@@ -84,6 +84,26 @@ public final class ControlClient {
 
     private final ThreadConfigurator threadConfigurator;
     private volatile Connection current;
+    private volatile PairingKeys pairingKeys;
+
+    /** Device keys for remembered Macs. Called on the control thread. */
+    public interface PairingKeys {
+        byte[] deviceId();
+        String deviceName();
+        /** Stored key for this Mac, or null. */
+        byte[] keyFor(byte[] hostId);
+        /** The Mac saved this tablet after a correct PIN; store the derived key. */
+        void onPaired(byte[] hostId, String hostName, byte[] deviceKey);
+        /** The Mac no longer knows this tablet (removed there): drop the local key. */
+        void onForgotten(byte[] hostId);
+        /** Authenticated with a pairing-aware Mac (status: DevicePairing.STATUS_*). */
+        void onAuthenticatedWith(byte[] hostId, String hostName, int status);
+    }
+
+    /** Enables remembered pairing (CAP_PAIRING). With it, connect() may pass an empty secret. */
+    public void setPairingKeys(PairingKeys keys) {
+        pairingKeys = keys;
+    }
 
     public ControlClient(ThreadConfigurator threadConfigurator) {
         this.threadConfigurator = threadConfigurator == null ? ThreadConfigurator.NONE : threadConfigurator;
@@ -117,7 +137,10 @@ public final class ControlClient {
         if (endpoint == null) {
             throw new IllegalArgumentException("Endpoint tidak boleh kosong");
         }
-        if (endpoint.useWebSocket) {
+        boolean keyOnly = pairingKeys != null && (secret == null || secret.isEmpty());
+        if (keyOnly) {
+            secret = "";
+        } else if (endpoint.useWebSocket) {
             if (!Protocol.isValidTunnelSecret(secret)) {
                 throw new IllegalArgumentException("Passphrase tunnel harus 12-128 karakter tanpa karakter kontrol");
             }
@@ -127,7 +150,8 @@ public final class ControlClient {
         disconnect();
         boolean forceTcp = endpoint.useWebSocket || preferTcp;
         boolean forceRemote = endpoint.useWebSocket || remoteMode;
-        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT : 0) | (audioCap ? Protocol.CAP_AUDIO : 0);
+        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT : 0) | (audioCap ? Protocol.CAP_AUDIO : 0)
+                | (pairingKeys != null ? DevicePairing.CAP_PAIRING : 0);
         Connection connection = new Connection(endpoint, secret, forceTcp ? 0 : udpPort, reqWidth, reqHeight,
                 reqFps, reqBitrateKbps, forceTcp, caps, forceRemote, listener);
         current = connection;
@@ -381,21 +405,62 @@ public final class ControlClient {
             Protocol.ControlFrameReader frames = new Protocol.ControlFrameReader(inStream);
 
             notifyState(STATE_AUTHENTICATING, endpoint.useWebSocket ? "memverifikasi passphrase" : "memverifikasi PIN");
-            write(Protocol.MSG_HELLO, Protocol.encodeHello(udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps,
-                    preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities));
+            PairingKeys keys = (capabilities & DevicePairing.CAP_PAIRING) != 0 ? pairingKeys : null;
+            byte[] hello = Protocol.encodeHello(udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps,
+                    preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities);
+            if (keys != null) hello = DevicePairing.appendIdentity(hello, keys.deviceId(), keys.deviceName());
+            write(Protocol.MSG_HELLO, hello);
             long deadline = System.nanoTime() + handshakeTimeout;
             int type = readBefore(frames, deadline);
             if (type == Protocol.MSG_AUTH_FAIL) throw authFailure(frames);
-            if (type != Protocol.MSG_CHALLENGE || frames.payloadLength() != 32) {
+            int challengeLength = frames.payloadLength();
+            if (type != Protocol.MSG_CHALLENGE
+                    || !(challengeLength == 32 || (keys != null && challengeLength >= 32 + 1 + DevicePairing.ID_SIZE))) {
                 throw new Protocol.WireFormatException(Protocol.WireFormatException.INVALID_VALUE, "expected CHALLENGE");
             }
-            write(Protocol.MSG_AUTH_PROOF, Protocol.computeAuthProof(pin, frames.copyPayload()));
+            byte[] challengePayload = frames.copyPayload();
+            DevicePairing.Challenge challenge = keys != null ? DevicePairing.parseChallenge(challengePayload) : null;
+            byte[] nonce = challenge != null ? challenge.nonce : challengePayload;
+            boolean usedDeviceKey = false;
+            byte[] proof;
+            byte[] storedKey = challenge != null ? keys.keyFor(challenge.hostId) : null;
+            if (challenge != null && challenge.knownDevice && storedKey != null) {
+                proof = DevicePairing.computeProof(storedKey, nonce);
+                usedDeviceKey = true;
+            } else {
+                if (challenge != null && storedKey != null) keys.onForgotten(challenge.hostId); // removed on the Mac
+                if (pin.isEmpty()) {
+                    throw new FatalAuthException(Protocol.AUTH_FAIL_BAD_PIN, storedKey != null
+                            ? "Mac ini sudah menghapus tablet dari daftar perangkat. Masukkan PIN untuk memasangkan ulang."
+                            : "Tablet belum terpasang dengan Mac ini. Masukkan PIN sekali untuk memasangkan.");
+                }
+                proof = Protocol.computeAuthProof(pin, nonce);
+            }
+            write(Protocol.MSG_AUTH_PROOF, proof);
             type = readBefore(frames, deadline);
-            if (type == Protocol.MSG_AUTH_FAIL) throw authFailure(frames);
+            if (type == Protocol.MSG_AUTH_FAIL) {
+                IOException failure = authFailure(frames);
+                if (usedDeviceKey && failure instanceof FatalAuthException
+                        && ((FatalAuthException) failure).reason == Protocol.AUTH_FAIL_BAD_PIN) {
+                    keys.onForgotten(challenge.hostId);
+                    throw new FatalAuthException(Protocol.AUTH_FAIL_BAD_PIN,
+                            "Kunci pairing tidak cocok lagi. Masukkan PIN untuk memasangkan ulang.");
+                }
+                throw failure;
+            }
             if (type != Protocol.MSG_AUTH_OK) {
                 throw new Protocol.WireFormatException(Protocol.WireFormatException.INVALID_VALUE, "expected AUTH_OK");
             }
             Protocol.AuthOk ok = Protocol.decodeAuthOk(frames.payload(), frames.payloadLength());
+            DevicePairing.AuthOkPairing paired = challenge != null
+                    ? DevicePairing.parseAuthOk(frames.payload(), frames.payloadLength()) : null;
+            if (paired != null) {
+                if (paired.status == DevicePairing.STATUS_NEWLY_PAIRED && !usedDeviceKey && !pin.isEmpty()) {
+                    keys.onPaired(paired.hostId, paired.hostName,
+                            DevicePairing.deriveDeviceKey(pin, nonce, keys.deviceId(), paired.hostId));
+                }
+                keys.onAuthenticatedWith(paired.hostId, paired.hostName, paired.status);
+            }
             transport = ok.transport;
             tcpLastSeq = -1;
             tcpLastDelivered = -1;

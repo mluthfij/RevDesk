@@ -1,0 +1,145 @@
+package com.tabmon.client;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * Macs this tablet is paired with (device key per Mac), kept in app-private SharedPreferences as
+ * one line per Mac. No android.* imports, so it is unit-tested on the desktop JVM.
+ */
+public final class PairedMacsStore {
+    public static final int MAX_ENTRIES = 8;
+
+    public static final class Entry {
+        public final String hostIdHex;
+        public final String name;
+        public final String keyHex;
+        public final long pairedAtMs;
+        public final long lastUsedMs;
+        /** Last endpoint that worked: host (IP, 127.0.0.1 or wss:// URL) and port. */
+        public final String lastHost;
+        public final int lastPort;
+        /** "USB", "LAN", "VPN" or "WSS". */
+        public final String lastKind;
+        public final boolean remotePreset;
+
+        public Entry(String hostIdHex, String name, String keyHex, long pairedAtMs, long lastUsedMs,
+                String lastHost, int lastPort, String lastKind, boolean remotePreset) {
+            this.hostIdHex = hostIdHex;
+            this.name = name == null || name.trim().isEmpty() ? "Mac" : name.trim();
+            this.keyHex = keyHex;
+            this.pairedAtMs = pairedAtMs;
+            this.lastUsedMs = lastUsedMs;
+            this.lastHost = lastHost == null ? "" : lastHost;
+            this.lastPort = lastPort;
+            this.lastKind = lastKind == null ? "" : lastKind;
+            this.remotePreset = remotePreset;
+        }
+
+        public Entry withLastEndpoint(String host, int port, String kind, boolean remote, long nowMs) {
+            return new Entry(hostIdHex, name, keyHex, pairedAtMs, nowMs, host, port, kind, remote);
+        }
+
+        public Entry withName(String newName) {
+            return new Entry(hostIdHex, newName, keyHex, pairedAtMs, lastUsedMs, lastHost, lastPort, lastKind, remotePreset);
+        }
+    }
+
+    private PairedMacsStore() {}
+
+    /** "USB" for loopback (adb reverse), "WSS" for tunnels, "VPN" for overlay ranges, else "LAN". */
+    public static String kindOf(Protocol.Endpoint endpoint, boolean remoteMode) {
+        if (endpoint == null) return "";
+        if (endpoint.useWebSocket) return "WSS";
+        if (Protocol.isLoopbackHost(endpoint.host)) return "USB";
+        String h = endpoint.host;
+        if (h.startsWith("100.")) {
+            String[] parts = h.split("\\.");
+            try {
+                int b = Integer.parseInt(parts[1]);
+                if (b >= 64 && b <= 127) return "VPN";
+            } catch (RuntimeException ignored) {
+                // not an IPv4 literal
+            }
+        }
+        if ((h.contains(":") && h.toLowerCase(java.util.Locale.US).startsWith("fd")) || remoteMode) return "VPN";
+        return "LAN";
+    }
+
+    public static Entry find(List<Entry> entries, String hostIdHex) {
+        for (Entry e : entries) if (e.hostIdHex.equals(hostIdHex)) return e;
+        return null;
+    }
+
+    /** Most recently used first. */
+    public static List<Entry> sorted(List<Entry> entries) {
+        List<Entry> copy = new ArrayList<>(entries);
+        Collections.sort(copy, new Comparator<Entry>() {
+            @Override
+            public int compare(Entry a, Entry b) {
+                return Long.compare(Math.max(b.lastUsedMs, b.pairedAtMs), Math.max(a.lastUsedMs, a.pairedAtMs));
+            }
+        });
+        return copy;
+    }
+
+    public static List<Entry> upsert(List<Entry> entries, Entry entry) {
+        List<Entry> out = new ArrayList<>();
+        out.add(entry);
+        for (Entry e : sorted(entries)) {
+            if (!e.hostIdHex.equals(entry.hostIdHex) && out.size() < MAX_ENTRIES) out.add(e);
+        }
+        return out;
+    }
+
+    public static List<Entry> remove(List<Entry> entries, String hostIdHex) {
+        List<Entry> out = new ArrayList<>();
+        for (Entry e : entries) if (!e.hostIdHex.equals(hostIdHex)) out.add(e);
+        return out;
+    }
+
+    public static String serialize(List<Entry> entries) {
+        StringBuilder sb = new StringBuilder();
+        for (Entry e : entries) {
+            sb.append(e.hostIdHex).append('\t')
+                    .append(DevicePairing.hex(e.name.getBytes(StandardCharsets.UTF_8))).append('\t')
+                    .append(e.keyHex).append('\t')
+                    .append(e.pairedAtMs).append('\t')
+                    .append(e.lastUsedMs).append('\t')
+                    .append(DevicePairing.hex(e.lastHost.getBytes(StandardCharsets.UTF_8))).append('\t')
+                    .append(e.lastPort).append('\t')
+                    .append(e.lastKind).append('\t')
+                    .append(e.remotePreset ? '1' : '0').append('\n');
+        }
+        return sb.toString();
+    }
+
+    public static List<Entry> parse(String raw) {
+        List<Entry> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (String line : raw.split("\n")) {
+            String[] f = line.split("\t", -1);
+            if (f.length < 9) continue;
+            try {
+                byte[] id = DevicePairing.unhex(f[0]);
+                byte[] key = DevicePairing.unhex(f[2]);
+                byte[] name = DevicePairing.unhex(f[1]);
+                byte[] host = DevicePairing.unhex(f[5]);
+                if (id == null || id.length != DevicePairing.ID_SIZE || key == null || key.length != 32
+                        || name == null || host == null) {
+                    continue;
+                }
+                out.add(new Entry(f[0], new String(name, StandardCharsets.UTF_8), f[2], Long.parseLong(f[3]),
+                        Long.parseLong(f[4]), new String(host, StandardCharsets.UTF_8), Integer.parseInt(f[6]),
+                        f[7], "1".equals(f[8])));
+            } catch (RuntimeException ignored) {
+                // skip a corrupt line
+            }
+            if (out.size() >= MAX_ENTRIES) break;
+        }
+        return out;
+    }
+}
