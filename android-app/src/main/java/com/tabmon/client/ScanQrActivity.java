@@ -4,15 +4,17 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.Surface;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -23,7 +25,7 @@ import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
 import com.google.zxing.MultiFormatReader;
 import com.google.zxing.NotFoundException;
-import com.google.zxing.PlanarYUVLuminanceSource;
+import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.Result;
 import com.google.zxing.common.HybridBinarizer;
 import java.io.IOException;
@@ -37,14 +39,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Lightweight offline QR scanner powered by zxing-core (no Google Play Services required).
- * Uses the legacy Camera API because it is more reliable on the SM-T285's API 25 Spreadtrum HAL
- * than Camera2 LEGACY mode. Never logs or persists scanned QR contents.
+ *
+ * <p>The SM-T285 LineageOS 14.1 Spreadtrum camera HAL crashes {@code cameraserver}
+ * (SIGSEGV in {@code SprdCameraHardware::sendPreviewFrameToApp}) as soon as an app asks for
+ * preview frames through {@code Camera.setPreviewCallback*}: the preview then freezes on its
+ * first frame. This scanner therefore never requests HAL preview callbacks. The camera renders
+ * into a {@link TextureView} and frames are read back from the GPU with
+ * {@link TextureView#getBitmap(Bitmap)} a few times per second for decoding.
+ * Never logs or persists scanned QR contents.
  */
 @SuppressWarnings("deprecation")
-public final class ScanQrActivity extends Activity implements SurfaceHolder.Callback, android.hardware.Camera.PreviewCallback {
+public final class ScanQrActivity extends Activity implements TextureView.SurfaceTextureListener {
     public static final String EXTRA_QR_TEXT = "qr_text";
     private static final int REQ_CAMERA = 101;
     private static final long AUTOFOCUS_INTERVAL_MS = 2_000L;
+    private static final long SCAN_INTERVAL_MS = 200L;
+    /** Read-back width: enough pixels per QR module, small enough for a Cortex-A7 decode. */
+    private static final int SCAN_MAX_WIDTH = 800;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService decoder = Executors.newSingleThreadExecutor();
@@ -52,15 +63,18 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
     private final AtomicBoolean finished = new AtomicBoolean(false);
     private final MultiFormatReader reader = new MultiFormatReader();
 
-    private SurfaceView preview;
+    private TextureView preview;
     private TextView hint;
     private android.hardware.Camera camera;
     private int cameraId = -1;
-    private volatile int previewWidth;
-    private volatile int previewHeight;
+    private int previewWidth;
+    private int previewHeight;
+    private int displayDegrees;
     private boolean surfaceReady;
     private boolean permissionRequested;
     private boolean continuousFocus;
+    private Bitmap scanBitmap;
+    private int[] scanPixels;
 
     private final Runnable focusTick = new Runnable() {
         @Override
@@ -72,6 +86,15 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
                 // ignore transient focus failures on older HALs
             }
             ui.postDelayed(this, AUTOFOCUS_INTERVAL_MS);
+        }
+    };
+
+    private final Runnable scanTick = new Runnable() {
+        @Override
+        public void run() {
+            if (camera == null || finished.get()) return;
+            grabAndDecode();
+            ui.postDelayed(this, SCAN_INTERVAL_MS);
         }
     };
 
@@ -88,8 +111,8 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        preview = new SurfaceView(this);
-        preview.getHolder().addCallback(this);
+        preview = new TextureView(this);
+        preview.setSurfaceTextureListener(this);
         root.addView(preview, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -173,7 +196,7 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
     }
 
     @Override
-    public void surfaceCreated(SurfaceHolder holder) {
+    public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
         surfaceReady = true;
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             openCamera();
@@ -181,18 +204,28 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
     }
 
     @Override
-    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (camera != null) updateDisplayOrientation();
+    public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
+        if (camera != null) {
+            updateDisplayOrientation();
+            updatePreviewTransform();
+        }
+        scanBitmap = null;
     }
 
     @Override
-    public void surfaceDestroyed(SurfaceHolder holder) {
+    public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
         surfaceReady = false;
         closeCamera();
+        return true;
+    }
+
+    @Override
+    public void onSurfaceTextureUpdated(SurfaceTexture surface) {
+        // frames are sampled by scanTick
     }
 
     private void openCamera() {
-        if (camera != null || finished.get()) return;
+        if (camera != null || finished.get() || !preview.isAvailable()) return;
         int id = findRearCamera();
         if (id < 0) {
             hint.setText(R.string.qr_no_camera);
@@ -207,11 +240,11 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
             List<String> focusModes = params.getSupportedFocusModes();
             continuousFocus = false;
             if (focusModes != null) {
-                if (focusModes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO)) {
-                    params.setFocusMode(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
-                    continuousFocus = true;
-                } else if (focusModes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+                if (focusModes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
                     params.setFocusMode(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+                    continuousFocus = true;
+                } else if (focusModes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO)) {
+                    params.setFocusMode(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
                     continuousFocus = true;
                 } else if (focusModes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_AUTO)) {
                     params.setFocusMode(android.hardware.Camera.Parameters.FOCUS_MODE_AUTO);
@@ -223,10 +256,12 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
             previewHeight = actual != null ? actual.height : 0;
             camera = cam;
             updateDisplayOrientation();
-            cam.setPreviewDisplay(preview.getHolder());
-            cam.setPreviewCallback(this);
+            updatePreviewTransform();
+            // No setPreviewCallback*: that path crashes the SM-T285 camera HAL (see class doc).
+            cam.setPreviewTexture(preview.getSurfaceTexture());
             cam.startPreview();
             if (!continuousFocus) ui.postDelayed(focusTick, AUTOFOCUS_INTERVAL_MS);
+            ui.postDelayed(scanTick, SCAN_INTERVAL_MS * 3);
         } catch (IOException | RuntimeException e) {
             closeCamera();
             hint.setText(R.string.qr_camera_error);
@@ -235,13 +270,11 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
 
     private void closeCamera() {
         ui.removeCallbacks(focusTick);
+        ui.removeCallbacks(scanTick);
         android.hardware.Camera cam = camera;
         camera = null;
-        previewWidth = 0;
-        previewHeight = 0;
         if (cam != null) {
             try {
-                cam.setPreviewCallback(null);
                 cam.stopPreview();
             } catch (RuntimeException ignored) {
                 // already stopped
@@ -275,6 +308,7 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
         } else {
             result = (info.orientation - degrees + 360) % 360;
         }
+        displayDegrees = result;
         try {
             camera.setDisplayOrientation(result);
         } catch (RuntimeException ignored) {
@@ -282,13 +316,27 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
+    /** Center-crops the preview into the view instead of stretching 4:3 onto the 16:10 panel. */
+    private void updatePreviewTransform() {
+        int viewW = preview.getWidth();
+        int viewH = preview.getHeight();
+        if (viewW <= 0 || viewH <= 0 || previewWidth <= 0 || previewHeight <= 0) return;
+        boolean swapped = displayDegrees == 90 || displayDegrees == 270;
+        float bufW = swapped ? previewHeight : previewWidth;
+        float bufH = swapped ? previewWidth : previewHeight;
+        float scale = Math.max(viewW / bufW, viewH / bufH);
+        Matrix m = new Matrix();
+        m.setScale(bufW * scale / viewW, bufH * scale / viewH, viewW / 2f, viewH / 2f);
+        preview.setTransform(m);
+    }
+
     private static android.hardware.Camera.Size choosePreviewSize(List<android.hardware.Camera.Size> sizes) {
         if (sizes == null || sizes.isEmpty()) return null;
         android.hardware.Camera.Size best = sizes.get(0);
         int bestScore = Integer.MAX_VALUE;
         for (android.hardware.Camera.Size s : sizes) {
-            // Target ~960x720 / 640x480 for crisp QR modules with fast decoding on Cortex-A7.
-            int diff = Math.abs(s.width - 960) + Math.abs(s.height - 540);
+            // ~1280x720 keeps QR modules crisp; frames are downscaled again on read-back.
+            int diff = Math.abs(s.width - 1280) + Math.abs(s.height - 720);
             if (s.width >= 640 && s.width <= 1280 && diff < bestScore) {
                 bestScore = diff;
                 best = s;
@@ -297,48 +345,73 @@ public final class ScanQrActivity extends Activity implements SurfaceHolder.Call
         return best;
     }
 
-    @Override
-    public void onPreviewFrame(final byte[] data, android.hardware.Camera cam) {
-        final int width = previewWidth;
-        final int height = previewHeight;
-        if (data == null || width <= 0 || height <= 0 || data.length < width * height) return;
-        if (finished.get() || !decoding.compareAndSet(false, true)) return;
-        final byte[] copy = data.clone();
-        decoder.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(
-                            copy, width, height, 0, 0, width, height, false);
-                    BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
-                    Result result = reader.decodeWithState(bitmap);
-                    final String text = result.getText();
-                    if (QrPayload.decodeURI(text) != null && finished.compareAndSet(false, true)) {
-                        ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                closeCamera();
-                                Intent intent = new Intent();
-                                intent.putExtra(EXTRA_QR_TEXT, text);
-                                setResult(RESULT_OK, intent);
-                                finish();
-                            }
-                        });
-                    } else if (text != null && !text.isEmpty() && !finished.get()) {
-                        ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (!finished.get()) hint.setText(R.string.qr_invalid);
-                            }
-                        });
-                    }
-                } catch (NotFoundException | RuntimeException ignored) {
-                    // keep scanning next frame
-                } finally {
-                    reader.reset();
-                    decoding.set(false);
+    /** Runs on the UI thread: GPU read-back of the current preview, decoded off-thread. */
+    private void grabAndDecode() {
+        if (!preview.isAvailable() || !decoding.compareAndSet(false, true)) return;
+        int viewW = preview.getWidth();
+        int viewH = preview.getHeight();
+        if (viewW <= 0 || viewH <= 0) {
+            decoding.set(false);
+            return;
+        }
+        if (scanBitmap == null) {
+            int w = Math.min(SCAN_MAX_WIDTH, viewW);
+            int h = Math.max(1, Math.round(viewH * (w / (float) viewW)));
+            scanBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            scanPixels = new int[w * h];
+        }
+        final int width = scanBitmap.getWidth();
+        final int height = scanBitmap.getHeight();
+        final int[] pixels = scanPixels;
+        try {
+            preview.getBitmap(scanBitmap);
+            scanBitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+        } catch (RuntimeException e) {
+            decoding.set(false);
+            return;
+        }
+        try {
+            decoder.execute(new Runnable() {
+                @Override
+                public void run() {
+                    decode(pixels, width, height);
                 }
+            });
+        } catch (RuntimeException e) {
+            decoding.set(false);
+        }
+    }
+
+    private void decode(int[] pixels, int width, int height) {
+        try {
+            RGBLuminanceSource source = new RGBLuminanceSource(width, height, pixels);
+            BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
+            Result result = reader.decodeWithState(bitmap);
+            final String text = result.getText();
+            if (QrPayload.decodeURI(text) != null && finished.compareAndSet(false, true)) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        closeCamera();
+                        Intent intent = new Intent();
+                        intent.putExtra(EXTRA_QR_TEXT, text);
+                        setResult(RESULT_OK, intent);
+                        finish();
+                    }
+                });
+            } else if (text != null && !text.isEmpty() && !finished.get()) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!finished.get()) hint.setText(R.string.qr_invalid);
+                    }
+                });
             }
-        });
+        } catch (NotFoundException | RuntimeException ignored) {
+            // keep scanning next frame
+        } finally {
+            reader.reset();
+            decoding.set(false);
+        }
     }
 }
