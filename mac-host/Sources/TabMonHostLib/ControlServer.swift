@@ -48,6 +48,7 @@ protocol ControlServerDelegate: AnyObject {
 /// heartbeats, IDR / parameter requests, touch input, and (fallback mode) whole video frames.
 final class ControlServer {
     private let policy: RemotePolicy
+    private let loopbackPolicy = RemotePolicy.forLoopbackTcp()
     private let tunnelPolicy = RemotePolicy.forMode(remote: true)
 
     let port: UInt16
@@ -214,7 +215,7 @@ final class ControlServer {
         activeLock.unlock()
         guard let client, client.sessionId == sessionId, client.capabilities.contains(.audio) else { return false }
         let bytes = ControlFrame(type: .tcpAudioFrame, payload: frame).encode()
-        let activePolicy = client.isWebSocket ? tunnelPolicy : policy
+        let activePolicy = effectivePolicy(for: client)
         guard client.reserve(bytes.count, limit: activePolicy.maxTcpAudioInflightBytes) else { return false }
         sendBytes(bytes, to: client) { _ in client.release(bytes.count) }
         return true
@@ -233,10 +234,16 @@ final class ControlServer {
         ).encode()
         payload.append(data)
         let bytes = ControlFrame(type: .tcpVideoFrame, payload: payload).encode()
-        let activePolicy = client.isWebSocket ? tunnelPolicy : policy
+        let activePolicy = effectivePolicy(for: client)
         guard client.reserve(bytes.count, limit: activePolicy.maxTcpInflightBytes) else { return false }
         sendBytes(bytes, to: client) { _ in client.release(bytes.count) }
         return true
+    }
+
+    private func effectivePolicy(for client: ClientConnection) -> RemotePolicy {
+        if client.isWebSocket { return tunnelPolicy }
+        if AddressClassifier.isLoopbackHost(client.ip) { return loopbackPolicy }
+        return policy
     }
 
     // MARK: - Connections

@@ -20,6 +20,8 @@ struct CLIOptions {
     var tunnelMode: TunnelMode = .off
     var tunnelPort: UInt16?
     var tunnelUrl: String?
+    var usbEnabled = false
+    var usbSerial: String?
     var probeDisplay = false
     var probeSeconds = 60.0
     var selftestOutput: String?
@@ -43,6 +45,8 @@ struct CLIOptions {
           --tunnel-token-env   jalankan Cloudflare Named Tunnel memakai env CLOUDFLARED_TUNNEL_TOKEN
           --tunnel-port N      port WebSocket loopback lokal untuk cloudflared (default: port + 1)
           --tunnel-url URL     tampilkan URL wss:// manual bila cloudflared dijalankan terpisah
+          --usb                aktifkan jembatan kabel USB (adb reverse tcp:<port> tcp:<port>)
+          --usb-serial SERIAL  pilih serial adb tertentu bila lebih dari 1 perangkat terhubung
           --name TEKS          nama Bonjour (default: "TabMon @ <nama Mac>")
           --no-input           tablet hanya menampilkan layar; sentuhan tidak mengontrol Mac
           --verbose            log debug
@@ -113,6 +117,11 @@ struct CLIOptions {
                 guard options.tunnelMode == .off else { throw CLIError("pilih satu mode tunnel saja") }
                 options.tunnelMode = .manual(url: endpoint.urlString)
                 options.tunnelUrl = endpoint.urlString
+            case "--usb":
+                options.usbEnabled = true
+            case "--usb-serial":
+                options.usbSerial = try value(argument)
+                options.usbEnabled = true
             case "--name": options.name = try value(argument)
             case "--hidpi": options.hiDPI = true
             case "--verbose": options.verbose = true
@@ -243,7 +252,8 @@ let session = HostSession(config: HostConfiguration(
     defaultBitrateKbps: options.bitrateKbps, graceSeconds: options.graceSeconds, pin: pin,
     hiDPI: options.hiDPI, serviceName: serviceName, testPattern: options.testPattern,
     inputEnabled: options.inputEnabled, remoteMode: options.remoteMode,
-    tunnelMode: options.tunnelMode, tunnelPort: resolvedTunnelPort, tunnelToken: tunnelToken))
+    tunnelMode: options.tunnelMode, tunnelPort: resolvedTunnelPort, tunnelToken: tunnelToken,
+    usbEnabled: options.usbEnabled, usbSerial: options.usbSerial))
 
 let touchLine: String
 if !options.inputEnabled {
@@ -269,6 +279,9 @@ case .namedToken: tunnelLine = "Cloudflare Named Tunnel (token env) -> 127.0.0.1
 case .namedConfig(let name): tunnelLine = "Cloudflare Named Tunnel '\(name)' -> 127.0.0.1:\(resolvedTunnelPort ?? 0)"
 case .manual(let url): tunnelLine = "\(url) -> 127.0.0.1:\(resolvedTunnelPort ?? 0)"
 }
+let usbLine = options.usbEnabled
+    ? "aktif (adb reverse tcp:\(options.port) -> 127.0.0.1:\(options.port)\(options.usbSerial.map { ", serial \($0)" } ?? ""))"
+    : "(mati)"
 let pairingLine = isCustomPassphrase ? "(passphrase kustom dari --secret/TABMON_SECRET)" : pin
 let securityLine = tunnelActive
     ? "jalur tunnel WSS dienkripsi TLS Cloudflare; LAN langsung tetap tanpa enkripsi."
@@ -279,6 +292,7 @@ print("""
     │  Alamat LAN : \(addresses.isEmpty ? "(tidak ada jaringan LAN aktif)" : addresses.map { "\($0.address) (\($0.name))" }.joined(separator: ", "))
     │  Alamat VPN : \(vpnLine)
     │  Tunnel WSS : \(tunnelLine)
+    │  Kabel USB  : \(usbLine)
     │  Port       : \(options.port)   Bonjour: "\(serviceName)"
     │  Mode       : \(tunnelActive ? "TUNNEL WSS / WAN (TCP-only, timeout 12 dtk, rate limit ketat)" : (options.remoteMode ? "REMOTE / WAN (timeout 12 dtk, rate limit ketat)" : "LAN"))
     │  Pairing    : \(pairingLine)

@@ -31,12 +31,17 @@ public struct HostConfiguration {
     public var tunnelPort: UInt16?
     /// Named Tunnel token passed only in memory to `cloudflared`'s `TUNNEL_TOKEN` environment.
     public var tunnelToken: String?
+    /// Optional USB cable bridge (`adb reverse tcp:<port> tcp:<port>`) alongside existing listeners.
+    public var usbEnabled = false
+    /// Optional Android device serial when multiple devices are connected via USB.
+    public var usbSerial: String?
 
     public init(
         port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
         graceSeconds: Int, pin: String, hiDPI: Bool, serviceName: String,
         testPattern: Bool = false, inputEnabled: Bool = true, remoteMode: Bool = false,
-        tunnelMode: TunnelMode = .off, tunnelPort: UInt16? = nil, tunnelToken: String? = nil
+        tunnelMode: TunnelMode = .off, tunnelPort: UInt16? = nil, tunnelToken: String? = nil,
+        usbEnabled: Bool = false, usbSerial: String? = nil
     ) {
         self.port = port
         self.width = width
@@ -53,6 +58,8 @@ public struct HostConfiguration {
         self.tunnelMode = tunnelMode
         self.tunnelPort = tunnelPort
         self.tunnelToken = tunnelToken
+        self.usbEnabled = usbEnabled
+        self.usbSerial = usbSerial
     }
 }
 
@@ -72,6 +79,7 @@ public struct HostStatus: Equatable, Sendable {
     public var inputState: InputState = .unavailable
     public var localNetworkBlocked: Bool = false
     public var tunnelState: CloudflareTunnelManager.State = .stopped
+    public var usbState: UsbBridgeManager.State = .stopped
 
     public init() {}
 }
@@ -103,6 +111,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let display: VirtualDisplayManager
     private let server: ControlServer
     private let tunnel = CloudflareTunnelManager()
+    private let usbBridge = UsbBridgeManager()
     private let activeTunnelPort: UInt16?
     private let udpSender = UdpVideoSender()
     private let videoQueue = DispatchQueue(label: "tabmon.video", qos: .userInteractive)
@@ -207,6 +216,15 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             }
             tunnel.start(mode: config.tunnelMode, localPort: wsPort, token: config.tunnelToken)
         }
+        if config.usbEnabled {
+            usbBridge.onState = { [weak self] state in
+                guard let self else { return }
+                self.status.usbState = state
+                if case .failed(let message) = state { Log.error(message) }
+                self.emitStatus()
+            }
+            usbBridge.start(port: config.port, preferredSerial: config.usbSerial)
+        }
         status.running = true
         status.displayDescription = config.testPattern ? "Mode uji (tanpa layar virtual)" : "Menunggu layar virtual…"
         emitStatus()
@@ -234,7 +252,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.displayOnline = false
         status.inputState = .unavailable
         status.tunnelState = .stopped
+        status.usbState = .stopped
         emitStatus()
+        usbBridge.stop()
         tunnel.stop()
         server.stop()
         stopPermissionPolling()
