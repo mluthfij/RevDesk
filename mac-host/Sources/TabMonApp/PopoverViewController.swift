@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import Foundation
 import TabMonCore
 import TabMonHostLib
@@ -28,6 +29,11 @@ final class PopoverViewController: NSViewController {
     private let pinValueLabel = NSTextField(labelWithString: "")
     private let copyPinButton = NSButton()
     private let refreshPinButton = NSButton()
+    private let qrToggleButton = NSButton()
+    private let qrCard = NSBox()
+    private let qrSegment = NSSegmentedControl()
+    private let qrImageView = NSImageView()
+    private let qrCaptionLabel = NSTextField(labelWithString: "")
     private let addressValueLabel = NSTextField(labelWithString: "")
     private let copyAddrButton = NSButton()
     private let vpnRow = NSStackView()
@@ -60,6 +66,11 @@ final class PopoverViewController: NSViewController {
 
     // Footer
     private var latestSnapshot: HostController.Snapshot?
+    private var qrVisible = false
+    private var qrChoices: [(title: String, payload: QrPayload, caption: String)] = []
+    private var selectedQrIndex = 0
+    private var lastQrText: String?
+    private let ciContext = CIContext(options: nil)
     private var pinCopyTimer: Timer?
     private var addrCopyTimer: Timer?
 
@@ -250,6 +261,14 @@ final class PopoverViewController: NSViewController {
         tunnelSwitch.isEnabled = !running
         autoStartSwitch.state = snapshot.autoStart ? .on : .off
 
+        if !running {
+            qrVisible = false
+            qrChoices = []
+            lastQrText = nil
+            qrImageView.image = nil
+        }
+        updateQrCard(snapshot)
+
         // AWDL tip
         awdlRow.isHidden = !(running && snapshot.awdlActive)
 
@@ -327,11 +346,53 @@ final class PopoverViewController: NSViewController {
 
         configureIconButton(copyPinButton, icon: "doc.on.doc", label: "Salin PIN", action: #selector(onCopyPin))
         configureIconButton(refreshPinButton, icon: "arrow.clockwise", label: "Buat PIN baru", action: #selector(onRefreshPin))
+        configureIconButton(qrToggleButton, icon: "qrcode", label: "Tampilkan QR pairing", action: #selector(onToggleQr))
 
-        let pinValueRow = NSStackView(views: [pinValueLabel, NSView(), copyPinButton, refreshPinButton])
+        let pinValueRow = NSStackView(views: [pinValueLabel, NSView(), qrToggleButton, copyPinButton, refreshPinButton])
         pinValueRow.orientation = .horizontal
         pinValueRow.alignment = .centerY
         pinValueRow.spacing = 6
+
+        configureCard(qrCard, fill: .white)
+        qrCard.isHidden = true
+        qrSegment.segmentStyle = .rounded
+        qrSegment.controlSize = .small
+        qrSegment.target = self
+        qrSegment.action = #selector(onSelectQrSegment)
+
+        qrImageView.imageScaling = .scaleProportionallyUpOrDown
+        qrImageView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            qrImageView.widthAnchor.constraint(equalToConstant: 176),
+            qrImageView.heightAnchor.constraint(equalToConstant: 176),
+        ])
+
+        qrCaptionLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        qrCaptionLabel.textColor = .darkGray
+        qrCaptionLabel.alignment = .center
+        qrCaptionLabel.lineBreakMode = .byTruncatingMiddle
+
+        let qrWarning = NSTextField(labelWithString: "Jangan bagikan QR ini — memuat kunci aktif.")
+        qrWarning.font = .systemFont(ofSize: 9.5)
+        qrWarning.textColor = .gray
+        qrWarning.alignment = .center
+
+        let qrStack = NSStackView(views: [qrSegment, qrImageView, qrCaptionLabel, qrWarning])
+        qrStack.orientation = .vertical
+        qrStack.alignment = .centerX
+        qrStack.spacing = 6
+        qrStack.detachesHiddenViews = true
+        qrStack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 8, right: 12)
+        qrStack.translatesAutoresizingMaskIntoConstraints = false
+        if let qrContent = qrCard.contentView {
+            qrContent.addSubview(qrStack)
+            NSLayoutConstraint.activate([
+                qrStack.topAnchor.constraint(equalTo: qrContent.topAnchor),
+                qrStack.leadingAnchor.constraint(equalTo: qrContent.leadingAnchor),
+                qrStack.trailingAnchor.constraint(equalTo: qrContent.trailingAnchor),
+                qrStack.bottomAnchor.constraint(equalTo: qrContent.bottomAnchor),
+            ])
+        }
 
         configureIconButton(copyAddrButton, icon: "doc.on.doc", label: "Salin alamat Mac", action: #selector(onCopyAddress))
         addressValueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
@@ -380,7 +441,7 @@ final class PopoverViewController: NSViewController {
         touchStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         let touchRow = makeInfoRow(label: "Sentuh", valueView: touchStatusLabel, trailing: nil)
 
-        let body = NSStackView(views: [pinCaption, pinValueRow, makeSeparator(), addrRow, vpnRow, wssRow, displayRow, streamRow, touchRow])
+        let body = NSStackView(views: [pinCaption, pinValueRow, qrCard, makeSeparator(), addrRow, vpnRow, wssRow, displayRow, streamRow, touchRow])
         body.orientation = .vertical
         body.alignment = .width
         body.spacing = 6
@@ -665,6 +726,80 @@ final class PopoverViewController: NSViewController {
     }
 
     @objc private func onRefreshPin() { controller.regeneratePin() }
+
+    @objc private func onToggleQr() {
+        qrVisible.toggle()
+        qrToggleButton.contentTintColor = qrVisible ? .controlAccentColor : .secondaryLabelColor
+        if let snapshot = latestSnapshot {
+            apply(snapshot)
+        }
+    }
+
+    @objc private func onSelectQrSegment() {
+        selectedQrIndex = qrSegment.selectedSegment
+        if let snapshot = latestSnapshot {
+            updateQrCard(snapshot)
+        }
+    }
+
+    private func updateQrCard(_ snapshot: HostController.Snapshot) {
+        var choices: [(title: String, payload: QrPayload, caption: String)] = []
+        if let lan = snapshot.addresses.first,
+           QrPayload(mode: .lan, host: lan.address, port: snapshot.port, secret: snapshot.pin).encodeURI() != nil {
+            let p = QrPayload(mode: .lan, host: lan.address, port: snapshot.port, secret: snapshot.pin)
+            choices.append(("LAN", p, "LAN · \(lan.address):\(snapshot.port)"))
+        }
+        if let vpn = snapshot.vpnAddresses.first,
+           QrPayload(mode: .remote, host: vpn.address, port: snapshot.port, secret: snapshot.pin).encodeURI() != nil {
+            let display = vpn.isIPv6 ? "[\(vpn.address)]" : vpn.address
+            let p = QrPayload(mode: .remote, host: vpn.address, port: snapshot.port, secret: snapshot.pin)
+            choices.append(("VPN", p, "VPN · \(display):\(snapshot.port)"))
+        }
+        if case .ready(let wssUrl) = snapshot.host.tunnelState,
+           wssUrl.hasPrefix("wss://"),
+           let endpoint = TunnelConfig.parseTunnelUrl(wssUrl),
+           QrPayload(mode: .wss, host: endpoint.urlString, port: endpoint.port, secret: snapshot.pin).encodeURI() != nil {
+            let p = QrPayload(mode: .wss, host: endpoint.urlString, port: endpoint.port, secret: snapshot.pin)
+            choices.append(("WSS", p, endpoint.host))
+        }
+        qrChoices = choices
+        qrToggleButton.isEnabled = snapshot.host.running && !choices.isEmpty
+        if !snapshot.host.running || !qrVisible || choices.isEmpty {
+            qrCard.isHidden = true
+            return
+        }
+        qrCard.isHidden = false
+        if selectedQrIndex >= choices.count {
+            selectedQrIndex = choices.count - 1
+        }
+        qrSegment.segmentCount = choices.count
+        for (idx, item) in choices.enumerated() {
+            qrSegment.setLabel(item.title, forSegment: idx)
+        }
+        qrSegment.selectedSegment = selectedQrIndex
+        qrSegment.isHidden = choices.count <= 1
+
+        let active = choices[selectedQrIndex]
+        qrCaptionLabel.stringValue = active.caption
+        guard let uri = active.payload.encodeURI() else { return }
+        if uri != lastQrText {
+            lastQrText = uri
+            qrImageView.image = renderQrImage(for: uri, size: 352)
+        }
+    }
+
+    private func renderQrImage(for text: String, size: CGFloat) -> NSImage? {
+        guard let data = text.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator")
+        else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scale = max(1, floor(size / output.extent.width))
+        let transformed = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cgImage = ciContext.createCGImage(transformed, from: transformed.extent) else { return nil }
+        return NSImage(cgImage: cgImage, size: NSSize(width: size / 2, height: size / 2))
+    }
 
     @objc private func onCopyAddress() {
         guard let snapshot = latestSnapshot, let first = snapshot.addresses.first else { return }
