@@ -46,6 +46,7 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveText text: InputTextPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetAudioEnabled enabled: Bool)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didSetInputLock locked: Bool)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
 }
 
@@ -84,7 +85,7 @@ final class ControlServer {
     private static let fromClient: Set<ControlMessageType> = [
         .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
         .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey,
-        .setAudio,
+        .setAudio, .setInputLock,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
@@ -212,6 +213,16 @@ final class ControlServer {
         queue.async { [self] in
             guard let active, active.sessionId == sessionId, active.capabilities.contains(.audio) else { return }
             send(ControlFrame(type: .audioStatus, payload: AudioStatusPayload(state: state).encode()), to: active)
+        }
+    }
+
+    /// Tells the tablet whether the Mac's own keyboard and trackpad are locked (only tablets
+    /// declaring CAP_INPUT_LOCK: older ones reject unknown message types).
+    func sendInputLockStatus(_ state: InputLockState, reason: InputLockReason, sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilities.contains(.inputLock) else { return }
+            let payload = InputLockStatusPayload(state: state, reason: reason).encode()
+            send(ControlFrame(type: .inputLockStatus, payload: payload), to: active)
         }
     }
 
@@ -505,6 +516,12 @@ final class ControlServer {
             let toggle = try SetAudioPayload.decode(frame.payload)
             if client.capabilities.contains(.audio) {
                 delegate?.controlServer(self, sessionId: sessionId, didSetAudioEnabled: toggle.enabled)
+            }
+
+        case (.authenticated(let sessionId), .setInputLock):
+            let toggle = try SetInputLockPayload.decode(frame.payload)
+            if client.capabilities.contains(.inputLock) {
+                delegate?.controlServer(self, sessionId: sessionId, didSetInputLock: toggle.locked)
             }
 
         case (.authenticated, .ping):

@@ -79,6 +79,8 @@ public struct HostStatus: Equatable, Sendable {
     public var encodeMs: Double = 0
     public var abortedFrames: Int = 0
     public var inputState: InputState = .unavailable
+    /// Whether the Mac's own keyboard and trackpad are locked while the tablet drives the Mac.
+    public var inputLock: InputLockState = .unavailable
     public var localNetworkBlocked: Bool = false
     public var tunnelState: CloudflareTunnelManager.State = .stopped
     public var usbState: UsbBridgeManager.State = .stopped
@@ -124,6 +126,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let audioQueue = DispatchQueue(label: "tabmon.audio", qos: .userInteractive)
     private let audioEncoder = AudioEncoder()
     private let injector: InputInjector
+    private let inputLock = LocalInputLock()
 
     // Main-queue state.
     private var displayOnline = false
@@ -196,6 +199,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             remoteMode: config.remoteMode || config.tunnelMode != .off,
             tunnelPort: resolvedTunnelPort,
             pairing: config.pairedDevices)
+        inputLock.onChange = { [weak self] state, reason in self?.inputLockChanged(state, reason: reason) }
         injector.onTextInputFocused = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, let sessionId = self.client?.sessionId else { return }
@@ -288,6 +292,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.inputState = .unavailable
         status.tunnelState = .stopped
         status.usbState = .stopped
+        inputLock.release(.inputUnavailable, note: "host dimatikan")
+        status.inputLock = .unavailable
         emitStatus()
         usbBridge.stop()
         tunnel.stop()
@@ -355,6 +361,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         graceWorkItem = nil
         audioRequested = false
         audioQueue.async { self.audioEncoder.reset() }
+        // A lock belongs to the tablet that asked for it; a new tablet starts unlocked.
+        inputLock.release(.inputUnavailable, note: "tablet baru tersambung")
         client = ActiveClient(sessionId: sessionId, request: request, stream: stream)
         status.clientIP = request.ip
         status.activeDeviceId = request.identity.map { DevicePairing.hex($0.deviceId) }
@@ -391,6 +399,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.actualKbps = 0
         status.encodeMs = 0
         status.inputState = .unavailable
+        // Never leave the Mac locked with nobody able to drive it.
+        inputLock.release(.inputUnavailable, note: "tablet terputus")
+        status.inputLock = .unavailable
         emitStatus()
         setTarget(nil)
         stopPermissionPolling()
@@ -506,6 +517,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         stopPermissionPolling()
         status.inputState = state
         emitStatus()
+        updateInputLockAvailability(sessionId: sessionId)
         switch state {
         case .active:
             injector.setMode(.post)
@@ -545,6 +557,67 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func stopPermissionPolling() {
         permissionTimer?.cancel()
         permissionTimer = nil
+    }
+
+    // MARK: - Local input lock (main queue)
+
+    /// Unlocks the Mac's keyboard and trackpad from the menu bar popover.
+    public func unlockLocalInput() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        inputLock.release(.menuBar)
+    }
+
+    /// A lock is offered only while the tablet's touches reach macOS (or are simulated in
+    /// --test-pattern): otherwise locking would leave nobody in control of the Mac.
+    private func updateInputLockAvailability(sessionId: UInt64) {
+        guard let client, client.sessionId == sessionId, client.request.hello.capabilities.contains(.inputLock) else { return }
+        if client.stream.inputState.acceptsInput {
+            if !inputLock.state.isLocked {
+                status.inputLock = .unlocked
+                emitStatus()
+                server.sendInputLockStatus(.unlocked, reason: .none, sessionId: sessionId)
+            }
+        } else {
+            inputLock.release(.inputUnavailable)
+            status.inputLock = .unavailable
+            emitStatus()
+            server.sendInputLockStatus(.unavailable, reason: .inputUnavailable, sessionId: sessionId)
+        }
+    }
+
+    private func setInputLock(_ locked: Bool, sessionId: UInt64) {
+        guard let client, client.sessionId == sessionId else { return }
+        guard locked else {
+            inputLock.release(.tablet)
+            if !inputLock.state.isLocked {
+                // Idempotent: confirm the state even when it was already unlocked.
+                server.sendInputLockStatus(status.inputLock, reason: .tablet, sessionId: sessionId)
+            }
+            return
+        }
+        let inputState = client.stream.inputState
+        guard inputState.acceptsInput else {
+            Log.warn("Tablet meminta kunci Mac, tetapi sentuhan tablet belum mengontrol Mac: permintaan ditolak.")
+            server.sendInputLockStatus(.unavailable, reason: .inputUnavailable, sessionId: sessionId)
+            return
+        }
+        if inputLock.state.isLocked {
+            server.sendInputLockStatus(inputLock.state, reason: .tablet, sessionId: sessionId)
+            return
+        }
+        if !inputLock.engage(simulated: inputState == .dryRun) {
+            server.sendInputLockStatus(.unlocked, reason: .tapFailed, sessionId: sessionId)
+        }
+    }
+
+    private func inputLockChanged(_ state: InputLockState, reason: InputLockReason) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let client else { return }  // the session-end paths set status themselves
+        status.inputLock = state
+        emitStatus()
+        if client.request.hello.capabilities.contains(.inputLock) {
+            server.sendInputLockStatus(state, reason: reason, sessionId: client.sessionId)
+        }
     }
 
     // MARK: - Power
@@ -882,6 +955,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetAudioEnabled enabled: Bool) {
         DispatchQueue.main.async { self.updateAudioEnabled(enabled, sessionId: sessionId) }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didSetInputLock locked: Bool) {
+        DispatchQueue.main.async { self.setInputLock(locked, sessionId: sessionId) }
     }
 
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {
