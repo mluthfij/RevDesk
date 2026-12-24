@@ -588,8 +588,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func setInputLock(_ locked: Bool, sessionId: UInt64) {
         guard let client, client.sessionId == sessionId else { return }
         guard locked else {
-            inputLock.release(.tablet)
-            if !inputLock.state.isLocked {
+            if inputLock.state.isLocked {
+                inputLock.release(.tablet)  // reports the change through onChange
+            } else {
                 // Idempotent: confirm the state even when it was already unlocked.
                 server.sendInputLockStatus(status.inputLock, reason: .tablet, sessionId: sessionId)
             }
