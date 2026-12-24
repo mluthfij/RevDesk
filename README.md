@@ -9,7 +9,7 @@ Proyek ini terdiri dari dua bagian:
 | Bagian | Isi |
 |---|---|
 | `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
-| `android-app/` | APK Java ringan (~92 KB, tanpa library pihak ketiga): discovery, kontrol TCP/WSS (RFC 6455), penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh, host tersimpan & mode Remote/Tunnel |
+| `android-app/` | APK Java ringan (~96 KB, tanpa library pihak ketiga): discovery, kontrol TCP/WSS (RFC 6455), penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh & zoom cubit lokal, host tersimpan & mode Remote/Tunnel |
 
 Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
 klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
@@ -157,6 +157,7 @@ aplikasi terbuka.
 | Ketuk lalu segera geser (tap-drag) | Drag tombol kiri dari posisi kursor saat ini | — (gunakan geser 1 jari langsung) |
 | Tahan diam (~0,5 dtk) / ketuk 2 jari | Klik kanan di posisi kursor saat ini | Klik kanan di titik sentuh / tengah jari |
 | Geser 2 jari | Scroll di posisi kursor saat ini (tanpa memindahkan kursor) | Scroll di bawah kedua jari |
+| Cubit 2 jari | **Zoom lokal** layar tablet (`1,0×–4,0×`) & geser area (*pan*) tanpa mengganggu Mac; bisa dimatikan di panel sambung / HUD | Sama |
 | Geser 3 jari atas / bawah | **Mission Control** (`Ctrl+↑`) / **App Exposé** (`Ctrl+↓`) | Sama |
 | Geser 3 jari kiri / kanan | Pindah Space kanan (`Ctrl+→`) / kiri (`Ctrl+←`) | Sama |
 | Ketuk 3 jari | Tampilkan/sembunyikan HUD & tombol ganti **Mode: Trackpad / Sentuh** | Sama |
@@ -164,7 +165,8 @@ aplikasi terbuka.
 - Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
 - Posisi sentuhan dipetakan ke layar "TabMon SM-T285". Dalam mode Mirror, posisi dipetakan ke layar yang dicerminkan.
 - Sampel sentuhan dikirim begitu datang dari panel sentuh, tanpa menunggu frame layar berikutnya.
-- Belum didukung: pinch-zoom dan klik tengah.
+- Belum didukung: klik tengah.
+- **Zoom lokal (`1,0×–4,0×`):** aktif/mati lewat checkbox **Aktifkan zoom cubit (di layar tablet)** di panel sambung atau baris ke-2 HUD 3 jari (**`Zoom: Aktif / Mati`**, **`−`**, **`1,0×`** untuk reset, **`+`**). Mematikan zoom otomatis mengembalikan layar ke `1,0×`. (Catatan: gestur cubit berjalan saat kontrol sentuh aktif; tombol `−` / `1,0×` / `+` di HUD tetap bisa dipakai.)
 - **Keyboard virtual (khusus layar tablet):** aktifkan/matikan lewat tombol **Keyboard: Aktif / Mati** di HUD (ketuk 3 jari) atau centang di panel sambung. Saat aktif, **mengklik kolom input teks di Mac** (melalui deteksi *Accessibility* tanpa membaca isi teks) **otomatis memunculkan** *compose bar* + keyboard di tablet — tersedia juga tombol **`⌨`** di pojok kanan bawah untuk membukanya manual. Ketik di kotak pratinjau di atas keyboard (layar Mac di atasnya tetap terlihat utuh) → ketuk **Kirim** untuk mengetik teks ke kolom aktif di Mac (tersedia juga tombol `⌫` dan `↵`). Teks langsung dikosongkan setelah dikirim atau saat ditutup.
 - Mematikan kontrol sentuh: hapus centang **Sentuh layar mengontrol Mac** di tablet, atau jalankan host dengan `--no-input`.
 
@@ -186,7 +188,7 @@ aplikasi terbuka.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Unit test:**
   - `cd mac-host && swift test` (74 test);
-  - `bash android-app/test.sh`: 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 37 test pengenal gerakan sentuh, 3 test decoder IMA-ADPCM, 5 test host tersimpan, dan 7 test WebSocket RFC 6455.
+  - `bash android-app/test.sh`: 27 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 44 test pengenal gerakan sentuh (termasuk 7 test zoom cubit), 3 test decoder IMA-ADPCM, 5 test host tersimpan, dan 7 test WebSocket RFC 6455.
 
 ## Tuning Wi-Fi
 
