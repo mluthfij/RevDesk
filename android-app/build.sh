@@ -18,11 +18,13 @@ R8_JAR="${R8_JAR:-$SDK/cmdline-tools/latest/lib/r8.jar}"
 KEYSTORE="${KEYSTORE:-$HOME/.android/debug.keystore}"
 KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
 KEY_PASS="${KEY_PASS:-android}"
+ZXING_JAR="libs/zxing-core-3.5.4.jar"
 
 for tool in aapt2 zipalign apksigner; do
   [[ -x "$BUILD_TOOLS/$tool" ]] || { echo "Tidak ditemukan: $BUILD_TOOLS/$tool" >&2; exit 1; }
 done
 [[ -f "$ANDROID_JAR" ]] || { echo "Tidak ditemukan: $ANDROID_JAR" >&2; exit 1; }
+[[ -f "$ZXING_JAR" ]] || { echo "Tidak ditemukan: $ZXING_JAR" >&2; exit 1; }
 command -v javac >/dev/null || { echo "javac tidak ditemukan (set JAVA_HOME)" >&2; exit 1; }
 if [[ -f "$R8_JAR" ]]; then
   D8=(java -cp "$R8_JAR" com.android.tools.r8.D8)
@@ -42,12 +44,12 @@ echo "[1/6] aapt2: resources"
 
 echo "[2/6] javac --release 8"
 find src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-javac --release 8 -encoding UTF-8 -Xlint:all -Xlint:-options -Werror -cp "$ANDROID_JAR" \
+javac --release 8 -encoding UTF-8 -Xlint:all -Xlint:-options -Werror -cp "$ANDROID_JAR:$ZXING_JAR" \
   -d "$OUT/classes" @"$OUT/sources.txt"
 
 echo "[3/6] d8"
 jar cf "$OUT/classes.jar" -C "$OUT/classes" .
-"${D8[@]}" --release --min-api 23 --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT/classes.jar"
+"${D8[@]}" --release --min-api 23 --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT/classes.jar" "$ZXING_JAR"
 
 echo "[4/6] package"
 (cd "$OUT/dex" && zip -q -X ../unsigned.apk classes.dex)

@@ -26,12 +26,14 @@ mkdir -p "$OUT"
   "$SRC/TouchGestures.java" \
   "$SRC/ImaAdpcmDecoder.java" \
   "$SRC/SavedHostsStore.java" \
+  "$SRC/QrPayload.java" \
   src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
   src/test/java/com/tabmon/client/ClientLoopbackTest.java \
   src/test/java/com/tabmon/client/TouchGesturesTest.java \
   src/test/java/com/tabmon/client/ImaAdpcmDecoderTest.java \
   src/test/java/com/tabmon/client/SavedHostsTest.java \
-  src/test/java/com/tabmon/client/WebSocketStreamTest.java
+  src/test/java/com/tabmon/client/WebSocketStreamTest.java \
+  src/test/java/com/tabmon/client/QrPayloadTest.java
 
 "$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
@@ -39,3 +41,4 @@ mkdir -p "$OUT"
 "$JAVA" -cp "$OUT" com.tabmon.client.ImaAdpcmDecoderTest
 "$JAVA" -cp "$OUT" com.tabmon.client.SavedHostsTest
 "$JAVA" -cp "$OUT" com.tabmon.client.WebSocketStreamTest
+"$JAVA" -cp "$OUT" com.tabmon.client.QrPayloadTest

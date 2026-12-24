@@ -1,0 +1,115 @@
+package com.tabmon.client;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Pure Java parser for TabMon QR pairing URIs (byte-for-byte parity with mac-host QrPayload.swift).
+ * Format: {@code tabmon://connect?mode=<lan|remote|wss>&host=<host-or-wss-url>&port=<port>&secret=<secret>}.
+ */
+public final class QrPayload {
+    public static final String MODE_LAN = "lan";
+    public static final String MODE_REMOTE = "remote";
+    public static final String MODE_WSS = "wss";
+
+    public final String mode;
+    public final String host;
+    public final int port;
+    public final String secret;
+    public final boolean remoteMode;
+    public final Protocol.Endpoint endpoint;
+
+    private QrPayload(String mode, String host, int port, String secret, boolean remoteMode, Protocol.Endpoint endpoint) {
+        this.mode = mode;
+        this.host = host;
+        this.port = port;
+        this.secret = secret;
+        this.remoteMode = remoteMode;
+        this.endpoint = endpoint;
+    }
+
+    public static QrPayload decodeURI(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.length() < 18 || !trimmed.toLowerCase(Locale.US).startsWith("tabmon://connect?")) {
+            return null;
+        }
+        String query = trimmed.substring(trimmed.indexOf('?') + 1);
+        Map<String, String> params = new HashMap<>();
+        String[] pairs = query.split("&", -1);
+        for (String pair : pairs) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) return null;
+            String key = pair.substring(0, eq).toLowerCase(Locale.US);
+            String val = percentDecode(pair.substring(eq + 1));
+            if (val == null) return null;
+            params.put(key, val);
+        }
+
+        String mode = params.get("mode");
+        String rawHost = params.get("host");
+        String secret = params.get("secret");
+        if (mode == null || rawHost == null || secret == null) return null;
+        mode = mode.toLowerCase(Locale.US);
+        if (!MODE_LAN.equals(mode) && !MODE_REMOTE.equals(mode) && !MODE_WSS.equals(mode)) {
+            return null;
+        }
+
+        int defaultPort = MODE_WSS.equals(mode) ? 443 : Protocol.DEFAULT_PORT;
+        int port = defaultPort;
+        String portRaw = params.get("port");
+        if (portRaw != null && !portRaw.isEmpty()) {
+            try {
+                port = Integer.parseInt(portRaw);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            if (port < 1 || port > 65_535) return null;
+        }
+
+        if (MODE_WSS.equals(mode)) {
+            if (!Protocol.isValidTunnelSecret(secret)) return null;
+            Protocol.Endpoint ep = Protocol.parseEndpoint(rawHost, port);
+            if (ep == null || !ep.useWebSocket) return null;
+            return new QrPayload(MODE_WSS, ep.displayHost(), ep.port, secret, true, ep);
+        }
+
+        if (!Protocol.isValidSecret(secret) || rawHost.indexOf('\r') >= 0 || rawHost.indexOf('\n') >= 0) {
+            return null;
+        }
+        String host = Protocol.normalizeHost(rawHost);
+        if (host.isEmpty()) return null;
+        Protocol.Endpoint ep = Protocol.parseEndpoint(host, port);
+        if (ep == null || ep.useWebSocket) return null;
+        return new QrPayload(mode, ep.host, ep.port, secret, MODE_REMOTE.equals(mode), ep);
+    }
+
+    /** Strict RFC 3986 UTF-8 percent-decoder (unlike URLDecoder, keeps '+' literal). */
+    private static String percentDecode(String input) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(input.length());
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '%') {
+                if (i + 2 >= input.length()) return null;
+                int hi = hexDigit(input.charAt(i + 1));
+                int lo = hexDigit(input.charAt(i + 2));
+                if (hi < 0 || lo < 0) return null;
+                out.write((hi << 4) | lo);
+                i += 2;
+            } else {
+                out.write((byte) c);
+            }
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static int hexDigit(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+}

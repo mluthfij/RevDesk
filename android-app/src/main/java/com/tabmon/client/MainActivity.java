@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -69,6 +70,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final long UDP_SILENCE_FALLBACK_NS = 3_000_000_000L;
     private static final long REMOTE_UDP_SILENCE_FALLBACK_NS = 6_000_000_000L;
     private static final int MAX_TOUCH_POINTERS = 10;
+    private static final int REQ_SCAN_QR = 201;
     private static final float ZOOM_MIN = 1.0f;
     private static final float ZOOM_MAX = 4.0f;
     private static final float ZOOM_SNAP = 1.03f;
@@ -311,6 +313,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 onConnectClicked();
             }
         });
+        findViewById(R.id.scanQrButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivityForResult(new Intent(MainActivity.this, ScanQrActivity.class), REQ_SCAN_QR);
+            }
+        });
         // "Done" on the keyboard (or Enter) after typing the PIN connects right away.
         pinInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override
@@ -440,6 +448,41 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         });
         showPanel(null);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_SCAN_QR || resultCode != RESULT_OK || data == null) return;
+        String raw = data.getStringExtra(ScanQrActivity.EXTRA_QR_TEXT);
+        QrPayload payload = QrPayload.decodeURI(raw);
+        if (payload == null) {
+            showStatus(getString(R.string.qr_invalid));
+            return;
+        }
+        if (payload.endpoint.useWebSocket) {
+            hostInput.setText(payload.host);
+            portInput.setText(String.valueOf(payload.port));
+            transportGroup.check(R.id.transportTcp);
+            fpsGroup.check(R.id.fps30);
+            bitrateGroup.check(R.id.bitrate1000);
+            audioCheck.setChecked(false);
+        } else {
+            hostInput.setText(payload.host);
+            portInput.setText(String.valueOf(payload.port));
+            remoteCheck.setChecked(payload.remoteMode);
+            if (payload.remoteMode) {
+                transportGroup.check(R.id.transportTcp);
+                fpsGroup.check(R.id.fps30);
+                bitrateGroup.check(R.id.bitrate1000);
+                audioCheck.setChecked(false);
+            } else {
+                transportGroup.check(R.id.transportUdp);
+            }
+        }
+        syncEndpointMode(false);
+        pinInput.setText(payload.secret);
+        onConnectClicked();
     }
 
     @Override

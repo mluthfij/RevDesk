@@ -36,6 +36,13 @@
     <string name="decoder">Decoder</string>
     <string name="decoder_auto">Otomatis (hardware dulu)</string>
     <string name="connect">Hubungkan</string>
+    <string name="scan_qr">Scan QR</string>
+    <string name="qr_scan_hint">Arahkan kamera ke kode QR di popover TabMon Mac</string>
+    <string name="qr_cancel">Tutup</string>
+    <string name="qr_camera_denied">Izin kamera ditolak. Aktifkan izin Kamera untuk TabMon di Pengaturan.</string>
+    <string name="qr_no_camera">Kamera tidak tersedia di perangkat ini.</string>
+    <string name="qr_camera_error">Gagal membuka kamera. Coba tutup aplikasi lain yang memakai kamera.</string>
+    <string name="qr_invalid">QR bukan kode pairing TabMon yang valid.</string>
     <string name="touch_label">Sentuh</string>
     <string name="touch_check">Sentuh layar mengontrol Mac</string>
     <string name="keyboard_check">Aktifkan tombol keyboard virtual</string>
