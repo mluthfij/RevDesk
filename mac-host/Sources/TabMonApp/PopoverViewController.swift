@@ -288,7 +288,7 @@ final class PopoverViewController: NSViewController {
         tunnelSwitch.state = snapshot.tunnelEnabled ? .on : .off
         tunnelSwitch.isEnabled = !running
         usbSwitch.state = snapshot.usbEnabled ? .on : .off
-        usbSwitch.isEnabled = !running
+        usbSwitch.isEnabled = true  // live toggle: only adds/removes adb reverse
         autoStartSwitch.state = snapshot.autoStart ? .on : .off
 
         if !running {

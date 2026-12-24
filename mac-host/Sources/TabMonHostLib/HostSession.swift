@@ -217,13 +217,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             tunnel.start(mode: config.tunnelMode, localPort: wsPort, token: config.tunnelToken)
         }
         if config.usbEnabled {
-            usbBridge.onState = { [weak self] state in
-                guard let self else { return }
-                self.status.usbState = state
-                if case .failed(let message) = state { Log.error(message) }
-                self.emitStatus()
-            }
-            usbBridge.start(port: config.port, preferredSerial: config.usbSerial)
+            startUsbBridge()
         }
         status.running = true
         status.displayDescription = config.testPattern ? "Mode uji (tanpa layar virtual)" : "Menunggu layar virtual…"
@@ -243,6 +237,32 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         timer.setEventHandler { [weak self] in self?.tick() }
         timer.resume()
         ticker = timer
+    }
+
+    /// Turns the USB cable bridge on or off while the host keeps running. It only manages
+    /// `adb reverse`, so LAN/VPN/WSS listeners, the PIN and a connected tablet are untouched.
+    public func setUsbEnabled(_ enabled: Bool) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard status.running else { return }
+        if enabled {
+            startUsbBridge()
+        } else {
+            usbBridge.onState = nil
+            usbBridge.stop()
+            status.usbState = .stopped
+            emitStatus()
+            Log.info("Kabel USB dimatikan: adb reverse tcp:\(config.port) dilepas.")
+        }
+    }
+
+    private func startUsbBridge() {
+        usbBridge.onState = { [weak self] state in
+            guard let self, self.status.running else { return }
+            self.status.usbState = state
+            if case .failed(let message) = state { Log.error(message) }
+            self.emitStatus()
+        }
+        usbBridge.start(port: config.port, preferredSerial: config.usbSerial)
     }
 
     public func shutdown(completion: @escaping () -> Void) {

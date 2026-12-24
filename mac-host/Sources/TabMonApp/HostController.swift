@@ -92,6 +92,8 @@ final class HostController {
         get { defaults.bool(forKey: DefaultsKey.usbEnabled) }
         set {
             defaults.set(newValue, forKey: DefaultsKey.usbEnabled)
+            // Live toggle: the bridge only manages adb reverse, no host restart (and no new PIN) needed.
+            session?.setUsbEnabled(newValue)
             emit()
         }
     }
