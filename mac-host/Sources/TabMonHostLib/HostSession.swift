@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreMedia
 import CoreVideo
 import Foundation
 import IOKit.pwr_mgt
@@ -81,6 +82,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private struct StreamTarget {
         let sessionId: UInt64
         let transport: TransportMode
+        let audioEnabled: Bool
     }
 
     private let config: HostConfiguration
@@ -88,12 +90,15 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let server: ControlServer
     private let udpSender = UdpVideoSender()
     private let videoQueue = DispatchQueue(label: "tabmon.video", qos: .userInteractive)
+    private let audioQueue = DispatchQueue(label: "tabmon.audio", qos: .userInteractive)
+    private let audioEncoder = AudioEncoder()
     private let injector: InputInjector
 
     // Main-queue state.
     private var displayOnline = false
     private var client: ActiveClient?
     private var capture: ScreenCaptureService?
+    private var audioRequested = false
     private var generation = 0
     private var graceWorkItem: DispatchWorkItem?
     private var powerAssertion: IOPMAssertionID = 0
@@ -260,6 +265,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         stopStreaming()
         graceWorkItem?.cancel()
         graceWorkItem = nil
+        audioRequested = false
+        audioQueue.async { self.audioEncoder.reset() }
         client = ActiveClient(sessionId: sessionId, request: request, stream: stream)
         status.clientIP = request.ip
         status.transport = stream.transport
@@ -275,7 +282,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                 Log.error("UDP ke tablet gagal dibuka: \(error.localizedDescription)")
             }
         }
-        setTarget(StreamTarget(sessionId: sessionId, transport: stream.transport))
+        setTarget(StreamTarget(sessionId: sessionId, transport: stream.transport, audioEnabled: false))
         applyInputState(stream.inputState, sessionId: sessionId)
         ensureDisplay()
         startStreamingIfReady()
@@ -284,6 +291,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func endClientSession(sessionId: UInt64) {
         guard client?.sessionId == sessionId else { return }
         client = nil
+        audioRequested = false
+        audioQueue.async { self.audioEncoder.reset() }
         status.clientIP = nil
         status.transport = nil
         status.actualFps = 0
@@ -327,11 +336,13 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         let stream = client.stream
 
         videoQueue.sync { createEncoder(stream) }
+        let audioOn = audioRequested && !config.testPattern
         let capture = ScreenCaptureService(
-            displayID: displayID, width: config.width, height: config.height, fps: stream.fps, queue: videoQueue
-        ) { [weak self] pixelBuffer, _ in
-            self?.handleCaptured(pixelBuffer)
-        }
+            displayID: displayID, width: config.width, height: config.height, fps: stream.fps, queue: videoQueue,
+            audioQueue: audioQueue, capturesAudio: audioOn,
+            onFrame: { [weak self] pixelBuffer, _ in self?.handleCaptured(pixelBuffer) },
+            onAudio: { [weak self] sampleBuffer in self?.handleCapturedAudio(sampleBuffer) }
+        )
         capture.onStopped = { [weak self] _ in
             DispatchQueue.main.async { self?.captureStopped(generation: generation) }
         }
@@ -340,6 +351,12 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         Task {
             do {
                 try await capture.start()
+                if audioOn {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.client?.sessionId == client.sessionId, self.audioRequested else { return }
+                        self.server.sendAudioStatus(.active, sessionId: client.sessionId)
+                    }
+                }
             } catch {
                 DispatchQueue.main.async {
                     Log.error(error.localizedDescription)
@@ -635,6 +652,62 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
     }
 
+    /// Runs on `audioQueue`.
+    private func handleCapturedAudio(_ sampleBuffer: CMSampleBuffer) {
+        targetLock.lock()
+        let activeTarget = target
+        targetLock.unlock()
+        guard let activeTarget, activeTarget.audioEnabled else { return }
+        audioEncoder.process(sampleBuffer) { frame in
+            switch activeTarget.transport {
+            case .udp:
+                let datagram = ImaAdpcmCodec.wrapUdp(frame: frame, sessionId: activeTarget.sessionId)
+                udpSender.sendAudio(datagram: datagram)
+            case .tcp:
+                server.sendTcpAudioFrame(sessionId: activeTarget.sessionId, frame: frame)
+            }
+        }
+    }
+
+    private func updateAudioEnabled(_ enabled: Bool, sessionId: UInt64) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard var activeClient = client, activeClient.sessionId == sessionId else { return }
+        guard !config.testPattern, activeClient.request.hello.capabilities.contains(.audio) else {
+            server.sendAudioStatus(.unavailable, sessionId: sessionId)
+            return
+        }
+        audioRequested = enabled
+        audioQueue.async { self.audioEncoder.reset() }
+        setTarget(StreamTarget(sessionId: sessionId, transport: activeClient.stream.transport, audioEnabled: enabled))
+        activeClient.stream.audioState = enabled ? .active : .off
+        client = activeClient
+        guard let capture else {
+            // Capture not started yet (e.g. display coming online); startStreamingIfReady will apply it and emit .active.
+            if !enabled { server.sendAudioStatus(.off, sessionId: sessionId) }
+            return
+        }
+        Task {
+            do {
+                try await capture.setAudioEnabled(enabled)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.client?.sessionId == sessionId else { return }
+                    self.server.sendAudioStatus(self.audioRequested ? .active : .off, sessionId: sessionId)
+                }
+            } catch {
+                Log.warn("Audio gagal \(enabled ? "diaktifkan" : "dimatikan"): \(error.localizedDescription)")
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, var current = self.client, current.sessionId == sessionId else { return }
+                    self.audioRequested = false
+                    self.audioQueue.async { self.audioEncoder.reset() }
+                    self.setTarget(StreamTarget(sessionId: sessionId, transport: current.stream.transport, audioEnabled: false))
+                    current.stream.audioState = .unavailable
+                    self.client = current
+                    self.server.sendAudioStatus(.unavailable, sessionId: sessionId)
+                }
+            }
+        }
+    }
+
     private func reportFatalError(_ message: String) {
         dispatchPrecondition(condition: .onQueue(.main))
         Log.error(message)
@@ -659,9 +732,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         let fps = ProtocolConstants.validFps.contains(Int(hello.fps)) ? Int(hello.fps) : config.defaultFps
         let bitrate = ProtocolConstants.bitrateRangeKbps.contains(Int(hello.bitrateKbps)) ? Int(hello.bitrateKbps) : config.defaultBitrateKbps
         let transport: TransportMode = hello.transport == .udp && hello.udpPort != 0 ? .udp : .tcp
+        let audioState: AudioState = (!config.testPattern && hello.capabilities.contains(.audio)) ? .off : .unavailable
         return NegotiatedStream(
             width: config.width, height: config.height, fps: fps, bitrateKbps: bitrate, transport: transport,
-            inputState: inputState(for: hello))
+            inputState: inputState(for: hello), audioState: audioState)
     }
 
     func controlServer(_ server: ControlServer, didAuthenticate request: ClientRequest, sessionId: UInt64, stream: NegotiatedStream) {
@@ -712,6 +786,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload) {
         injector.handle(key)
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didSetAudioEnabled enabled: Bool) {
+        DispatchQueue.main.async { self.updateAudioEnabled(enabled, sessionId: sessionId) }
     }
 
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {

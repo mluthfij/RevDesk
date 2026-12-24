@@ -17,6 +17,7 @@ struct NegotiatedStream: Equatable {
     var bitrateKbps: Int
     var transport: TransportMode
     var inputState: InputState = .unavailable
+    var audioState: AudioState = .unavailable
 }
 
 /// All delegate calls arrive on the control server's queue.
@@ -31,6 +32,7 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMoveRel moveRel: InputMoveRelPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveText text: InputTextPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didSetAudioEnabled enabled: Bool)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
 }
 
@@ -42,6 +44,8 @@ final class ControlServer {
     /// TCP fallback: once this much video is queued and unacknowledged by the stack, new frames are
     /// dropped (and a keyframe forced) instead of building a latency backlog.
     static let maxTcpInflightBytes = 96 * 1_024
+    /// Audio gets a small extra margin over video so a keyframe does not immediately mute it.
+    static let maxTcpAudioInflightBytes = maxTcpInflightBytes + 16 * 1_024
 
     let port: UInt16
     let serviceName: String
@@ -66,6 +70,7 @@ final class ControlServer {
     private static let fromClient: Set<ControlMessageType> = [
         .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
         .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey,
+        .setAudio,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String]) {
@@ -140,6 +145,27 @@ final class ControlServer {
             guard let active, active.sessionId == sessionId, active.capabilities.contains(.touchInput) else { return }
             send(.showKeyboard, to: active)
         }
+    }
+
+    /// Tells the tablet the host's current audio capture state (only tablets declaring CAP_AUDIO).
+    func sendAudioStatus(_ state: AudioState, sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilities.contains(.audio) else { return }
+            send(ControlFrame(type: .audioStatus, payload: AudioStatusPayload(state: state).encode()), to: active)
+        }
+    }
+
+    /// TCP fallback audio. Drops the 20 ms frame cleanly when inflight exceeds the bounded limit.
+    @discardableResult
+    func sendTcpAudioFrame(sessionId: UInt64, frame: Data) -> Bool {
+        activeLock.lock()
+        let client = activeSnapshot
+        activeLock.unlock()
+        guard let client, client.sessionId == sessionId, client.capabilities.contains(.audio) else { return false }
+        let bytes = ControlFrame(type: .tcpAudioFrame, payload: frame).encode()
+        guard client.reserve(bytes.count, limit: Self.maxTcpAudioInflightBytes) else { return false }
+        client.connection.send(content: bytes, completion: .contentProcessed { _ in client.release(bytes.count) })
+        return true
     }
 
     /// TCP fallback video. Called from the encoder's output thread. Returns false when the frame
@@ -260,7 +286,8 @@ final class ControlServer {
             idrThrottle.reset()
             let ok = AuthOkPayload(
                 sessionId: sessionId, width: UInt16(stream.width), height: UInt16(stream.height),
-                fps: UInt8(stream.fps), transport: stream.transport, inputState: stream.inputState)
+                fps: UInt8(stream.fps), transport: stream.transport, inputState: stream.inputState,
+                audioState: stream.audioState)
             send(ControlFrame(type: .authOk, payload: ok.encode()), to: client)
             Log.info("Tablet \(client.ip) terautentikasi: \(stream.width)x\(stream.height) @ \(stream.fps) fps, \(stream.bitrateKbps) kbps, \(stream.transport == .udp ? "UDP" : "TCP")")
             delegate.controlServer(self, didAuthenticate: request, sessionId: sessionId, stream: stream)
@@ -309,6 +336,12 @@ final class ControlServer {
             let key = try InputKeyPayload.decode(frame.payload)
             if client.capabilities.contains(.touchInput) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveKey: key)
+            }
+
+        case (.authenticated(let sessionId), .setAudio):
+            let toggle = try SetAudioPayload.decode(frame.payload)
+            if client.capabilities.contains(.audio) {
+                delegate?.controlServer(self, sessionId: sessionId, didSetAudioEnabled: toggle.enabled)
             }
 
         case (.authenticated, .ping):

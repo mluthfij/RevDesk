@@ -111,6 +111,30 @@ final class UdpVideoSender {
         return true
     }
 
+    /// Sends one self-contained audio datagram without blocking or retrying: if the Wi-Fi driver
+    /// queue is full, dropping one 20 ms packet keeps both audio and video latency bounded.
+    @discardableResult
+    func sendAudio(datagram: Data) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard fd >= 0, !datagram.isEmpty else { return false }
+        let sent = datagram.withUnsafeBytes { raw in
+            withUnsafePointer(to: &destination) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    sendto(fd, raw.baseAddress, raw.count, 0, $0, destinationLength)
+                }
+            }
+        }
+        if sent == datagram.count { return true }
+        let error = errno
+        let transient = error == ENOBUFS || error == EAGAIN || error == EWOULDBLOCK || error == EINTR
+        if !transient {
+            lastFailure = error
+            Log.debug("audio sendto gagal: \(String(cString: strerror(error)))")
+        }
+        return false
+    }
+
     /// True when macOS refused the datagram outright. "No route to host" for a tablet that is
     /// plainly reachable over TCP means Local Network privacy is blocking this process.
     var isBlockedByLocalNetworkPrivacy: Bool {
