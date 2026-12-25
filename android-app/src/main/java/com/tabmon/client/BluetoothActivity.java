@@ -54,6 +54,10 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
      * the Mac. With the swap, Ctrl+C on the keyboard is ⌘C on the Mac.
      */
     static final boolean SWAP_CTRL_CMD_DEFAULT = true;
+    /** "Kontrol penuh Mac": grabbed devices move the macOS cursor across every display (default on). */
+    static final String PREF_FULL_CONTROL = "bt_full_control";
+    /** Ctrl ↔ ⌘ in full control; off by default since Android no longer sees ⌘ there. */
+    static final String PREF_FULL_SWAP_CTRL_CMD = "bt_full_swap_ctrl_cmd";
     static final String PREF_SHOW_ALL = "bt_show_all";
 
     private static final int REQ_PERMISSIONS = 301;
@@ -77,6 +81,9 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
 
     private SharedPreferences prefs;
     private BluetoothHid bt;
+    /** Only for the "Kontrol penuh Mac" status: MainActivity's own client is stopped while we show. */
+    private InputDaemonClient daemon;
+    private TextView fullStatus;
     private boolean receiverRegistered;
     private boolean scanAfterPermission;
 
@@ -108,6 +115,24 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         prefs = getSharedPreferences("tabmon", Context.MODE_PRIVATE);
         bt = new BluetoothHid(this, this);
         setContentView(buildContent());
+        daemon = new InputDaemonClient(new InputDaemonClient.Listener() {
+            @Override
+            public void onDaemonDevices(final boolean connected, final List<InputDaemonClient.Device> devices) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        showDaemon(connected, devices);
+                    }
+                });
+            }
+
+            @Override
+            public void onDaemonMouse(int dx, int dy, int buttons, int wheelV, int wheelH) {}
+
+            @Override
+            public void onDaemonKey(int linuxCode, int value) {}
+        });
+        daemon.start();
         if (!bt.isAvailable()) {
             stateText.setText("Tablet ini tidak punya Bluetooth.");
             enableButton.setVisibility(View.GONE);
@@ -139,6 +164,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         if (receiverRegistered) unregisterReceiver(receiver);
         cancelScan();
         bt.close();
+        if (daemon != null) daemon.stop();
         ui.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
@@ -701,7 +727,40 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                 + "Keyboard: semua tombol huruf, angka, panah, F1–F12, dan pengubah (⇧ ⌃ ⌥ ⌘) diteruskan; "
                 + "tombol volume tetap untuk tablet. Saat bilah keyboard virtual terbuka, ketikan masuk ke bilah itu.",
                 13, 0xFF78909C));
+
+        col.addView(section("Kontrol penuh Mac"));
+        fullStatus = text("Memeriksa tabmon-inputd…", 15, 0xFFECEFF1);
+        col.addView(fullStatus);
+        col.addView(check("Mouse & keyboard Bluetooth mengontrol seluruh Mac (layar MacBook juga) saat streaming",
+                PREF_FULL_CONTROL, true));
+        col.addView(check("Tukar Ctrl ↔ ⌘ di mode ini (untuk keyboard PC)", PREF_FULL_SWAP_CTRL_CMD, false));
+        col.addView(text("Saat streaming, tablet mengambil alih mouse/keyboard dari Android: hanya ada satu kursor (kursor Mac), "
+                + "kursor bebas pindah ke layar MacBook, trackpad Mac tetap menggerakkan kursor yang sama, dan ⌘C dkk. "
+                + "langsung sampai ke Mac. Begitu streaming berhenti, mouse kembali jadi mouse tablet. Butuh tabmon-inputd "
+                + "(sekali pasang: bash android-app/tools/install-inputd.sh).", 13, 0xFF78909C));
         return scroll;
+    }
+
+    private void showDaemon(boolean connected, List<InputDaemonClient.Device> devices) {
+        if (fullStatus == null) return;
+        if (!connected) {
+            fullStatus.setText("tabmon-inputd belum terpasang atau tidak berjalan: mouse hanya mengontrol layar tablet.");
+            fullStatus.setTextColor(0xFFFFCC80);
+            return;
+        }
+        StringBuilder sb = new StringBuilder("tabmon-inputd aktif · ");
+        if (devices.isEmpty()) {
+            sb.append("belum ada mouse/keyboard tersambung");
+        } else {
+            for (int i = 0; i < devices.size(); i++) {
+                InputDaemonClient.Device d = devices.get(i);
+                if (i > 0) sb.append(", ");
+                sb.append(d.kind == InputdLines.KIND_MOUSE ? "🖱 " : d.kind == InputdLines.KIND_KEYBOARD ? "⌨ " : "⌨🖱 ")
+                        .append(d.name);
+            }
+        }
+        fullStatus.setText(sb.toString());
+        fullStatus.setTextColor(0xFF81C784);
     }
 
     private CheckBox check(String label, final String pref, boolean def) {

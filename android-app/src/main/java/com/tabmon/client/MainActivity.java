@@ -262,7 +262,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int announcedInputState = -1;
     private boolean gestureFrameScheduled;
     /** The host presses physical keys forwarded from a Bluetooth keyboard (FEATURE_HARDWARE_KEYBOARD). */
-    private boolean hostTakesHardwareKeys;
+    private volatile boolean hostTakesHardwareKeys;
+    /** The host moves the macOS cursor from raw mouse counts (FEATURE_MOUSE_REL). */
+    private volatile boolean hostTakesMouseRel;
+    /** tabmon-inputd: grabs the tablet's Bluetooth mice / keyboards for "Kontrol penuh Mac". */
+    private InputDaemonClient inputDaemon;
+    private volatile boolean daemonConnected;
+    private volatile List<InputDaemonClient.Device> daemonDevices = new ArrayList<>();
+    /** Grabbed devices go to the Mac right now (read on the daemon client's thread). */
+    private volatile boolean fullControl;
+    private volatile boolean fullControlSwap;
+    private volatile int rawButtonsHeld;
+    private final LinuxKeyboard linuxKeyboard = new LinuxKeyboard();
+    private boolean windowFocused = true;
     /** macOS key codes the tablet sent as pressed and not yet released. */
     private final java.util.Set<Integer> heldMacKeys = new java.util.HashSet<>();
     private MouseInput mouse;
@@ -335,6 +347,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         discovery = new DiscoveryClient(this);
         wifiLock = createWifiLock();
         mouse = new MouseInput(mouseSink);
+        inputDaemon = new InputDaemonClient(daemonListener);
         gestures = new TouchGestures(touchSink, ViewConfiguration.get(this).getScaledTouchSlop(),
                 ViewConfiguration.getLongPressTimeout(), getResources().getDisplayMetrics().density);
 
@@ -616,6 +629,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     protected void onResume() {
         super.onResume();
+        inputDaemon.start();
         if (resumeOnReturn && sessionPin != null && request != null) {
             resumeOnReturn = false;
             startStreaming(request);
@@ -630,6 +644,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         resumeOnReturn = streaming;
         stopStreaming(null, false);
         discovery.stop();
+        updateFullControl();
+        inputDaemon.stop(); // the daemon releases every device as the socket closes
         super.onPause();
     }
 
@@ -660,6 +676,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // A system shortcut or dialog took the keys: their releases will never reach us.
         if (!hasFocus && streaming) releaseHardwareInput();
         if (hasFocus && streaming) enterImmersive();
+        // The notification shade or a dialog needs the mouse: hand it back to Android meanwhile.
+        windowFocused = hasFocus;
+        updateFullControl();
     }
 
     // ---- Connect panel ----
@@ -1254,6 +1273,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updateLockBadge();
         gestures.setSwipeTracking(false);
         hostTakesHardwareKeys = false;
+        hostTakesMouseRel = false;
         setVideoPointerHidden(true);
         audioPlayer.stop();
         discovery.stop();
@@ -1296,6 +1316,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         releaseHardwareInput();
         streaming = false;
         hostTakesHardwareKeys = false;
+        hostTakesMouseRel = false;
+        updateFullControl(); // releases the grab before DISCONNECT goes out
         setVideoPointerHidden(false);
         inputState = Protocol.INPUT_UNAVAILABLE;
         audioState = Protocol.AUDIO_UNAVAILABLE;
@@ -1378,11 +1400,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String transportLabel = (request != null && request.endpoint.useWebSocket) ? "WSS"
                 : (transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP");
         hudText.setText(String.format(Locale.US,
-                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s  |  audio: %s",
+                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s  |  audio: %s  |  BT: %s",
                 transportLabel, currentFps, mbps,
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
-                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel(), audioLabel()));
+                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel(), audioLabel(), bluetoothLabel()));
         if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon
         hudMode.setText(trackpadMode ? R.string.hud_mode_trackpad : R.string.hud_mode_touch);
         hudMode.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
@@ -1521,6 +1543,76 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         @Override
         public void scroll(int phase, int dx, int dy, int x, int y) {
             control.sendScroll(phase, dx, dy, x, y);
+        }
+    };
+
+    // ---- "Kontrol penuh Mac": grabbed Bluetooth mouse / keyboard via tabmon-inputd ----
+
+    /** Grabs the tablet's Bluetooth mice and keyboards exactly while they can drive the Mac. */
+    private void updateFullControl() {
+        fullControlSwap = prefs.getBoolean(BluetoothActivity.PREF_FULL_SWAP_CTRL_CMD, false);
+        boolean want = streaming && windowFocused && touchControlsMac() && hostTakesMouseRel
+                && prefs.getBoolean(BluetoothActivity.PREF_FULL_CONTROL, true)
+                && daemonConnected && !daemonDevices.isEmpty();
+        if (want == fullControl) return;
+        if (want) {
+            fullControl = true;
+            inputDaemon.setGrab(true);
+        } else {
+            inputDaemon.setGrab(false);
+            fullControl = false;
+            releaseFullControl();
+        }
+        if (streaming && hud.getVisibility() == View.VISIBLE) updateHud();
+    }
+
+    /** Lifts every key and button the grabbed devices still hold on the Mac. */
+    private void releaseFullControl() {
+        LinuxKeyboard.Press[] held;
+        synchronized (linuxKeyboard) {
+            held = linuxKeyboard.releaseAll();
+        }
+        for (LinuxKeyboard.Press p : held) control.sendHardwareKey(false, false, p.macKeyCode, 0);
+        if (rawButtonsHeld != 0) {
+            rawButtonsHeld = 0;
+            control.sendMouseRel(0, 0, 0, 0, 0);
+        }
+    }
+
+    private String bluetoothLabel() {
+        if (!daemonConnected) return "layar tablet";
+        if (fullControl) return "Mac penuh (" + daemonDevices.size() + ")";
+        return daemonDevices.isEmpty() ? "tidak ada" : "layar tablet";
+    }
+
+    private final InputDaemonClient.Listener daemonListener = new InputDaemonClient.Listener() {
+        @Override
+        public void onDaemonDevices(boolean connected, List<InputDaemonClient.Device> devices) {
+            daemonConnected = connected;
+            daemonDevices = devices;
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    updateFullControl();
+                }
+            });
+        }
+
+        @Override
+        public void onDaemonMouse(int dx, int dy, int buttons, int wheelV, int wheelH) {
+            if (!fullControl) return;
+            rawButtonsHeld = buttons;
+            control.sendMouseRel(dx, dy, buttons, wheelV, wheelH);
+        }
+
+        @Override
+        public void onDaemonKey(int linuxCode, int value) {
+            if (!fullControl || !hostTakesHardwareKeys) return;
+            LinuxKeyboard.Press p;
+            synchronized (linuxKeyboard) {
+                p = linuxKeyboard.onKey(linuxCode, value, fullControlSwap);
+            }
+            if (p != null) control.sendHardwareKey(p.down, p.repeat, p.macKeyCode, p.modifiers);
         }
     };
 
@@ -1845,6 +1937,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             closeKeyboardBar();
         }
         updateKeyboardControlsVisibility();
+        updateFullControl();
         if (request == null || !request.touch || state == announcedInputState) return;
         announcedInputState = state;
         String message;
@@ -2028,6 +2121,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 gestures.setSwipeTracking((features & Protocol.FEATURE_SWIPE_TRACKING) != 0);
                 // A Bluetooth keyboard on the tablet may now type on the Mac key by key.
                 hostTakesHardwareKeys = (features & Protocol.FEATURE_HARDWARE_KEYBOARD) != 0;
+                hostTakesMouseRel = (features & Protocol.FEATURE_MOUSE_REL) != 0;
+                updateFullControl();
             }
         });
     }
