@@ -170,13 +170,14 @@ aplikasi terbuka.
 | Tahan diam (~0,5 dtk) / ketuk 2 jari | Klik kanan di posisi kursor saat ini | Klik kanan di titik sentuh / tengah jari |
 | Geser 2 jari | Scroll di posisi kursor saat ini (tanpa memindahkan kursor) | Scroll di bawah kedua jari |
 | Cubit 2 jari | **Zoom lokal** layar tablet (`1,0×–4,0×`) & geser area (*pan*) tanpa mengganggu Mac; bisa dimatikan di panel sambung / HUD | Sama |
-| Geser 3 jari atas / bawah | **Mission Control** (`Ctrl+↑`) / **App Exposé** (`Ctrl+↓`) | Sama |
-| Geser 3 jari kiri / kanan | Pindah Space kanan (`Ctrl+→`) / kiri (`Ctrl+←`) | Sama |
+| Geser 3 jari atas / bawah | **Mission Control** / **App Exposé**, terbuka mengikuti jari | Sama |
+| Geser 3 jari kiri / kanan | Pindah Space kanan / kiri, Space bergeser bersama jari | Sama |
 | Ketuk 3 jari | Tampilkan/sembunyikan HUD & tombol ganti **Mode: Trackpad / Sentuh** | Sama |
 
 - Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
 - Posisi sentuhan dipetakan ke layar "TabMon SM-T285". Dalam mode Mirror, posisi dipetakan ke layar yang dicerminkan.
 - Sampel sentuhan dikirim begitu datang dari panel sentuh, tanpa menunggu frame layar berikutnya.
+- **Swipe 3 jari mengikuti jari (macOS 27):** seperti di trackpad Mac, Space dan Mission Control bergerak bersama jari, bukan melompat sekali. Arahnya terkunci di awal (mendatar atau tegak). Saat jari diangkat, swipe **jadi** kalau sudah digeser ≥ 30% lebar/tinggi layar atau di-*flick* ke arah itu, dan **kembali** kalau dilepas di tengah atau ditarik balik. Swipe berlaku untuk layar TabMon, karena kursor dibawa ke sana di awal swipe. Host di macOS lama, atau host versi lama, tetap memakai cara sebelumnya: `Ctrl+↑/↓/←/→` sekali per swipe. Event *dock swipe* yang dipakai tidak didokumentasikan Apple, jadi bisa berubah di versi macOS berikutnya.
 - Belum didukung: klik tengah.
 - **Zoom lokal (`1,0×–4,0×`):** aktif/mati lewat checkbox **Aktifkan zoom cubit (di layar tablet)** di panel sambung atau baris ke-2 HUD 3 jari (**`Zoom: Aktif / Mati`**, **`−`**, **`1,0×`** untuk reset, **`+`**). Mematikan zoom otomatis mengembalikan layar ke `1,0×`. (Catatan: gestur cubit berjalan saat kontrol sentuh aktif; tombol `−` / `1,0×` / `+` di HUD tetap bisa dipakai.)
 - **Keyboard virtual (khusus layar tablet):** aktifkan/matikan lewat tombol **Keyboard: Aktif / Mati** di HUD (ketuk 3 jari) atau centang di panel sambung. Saat aktif, **mengklik kolom input teks di Mac** (melalui deteksi *Accessibility* tanpa membaca isi teks) **otomatis memunculkan** *compose bar* + keyboard di tablet — tersedia juga tombol **`⌨`** di pojok kanan bawah untuk membukanya manual. Ketik di kotak pratinjau di atas keyboard → ketuk **Kirim** untuk mengetik teks ke kolom aktif di Mac (tersedia juga tombol `⌫` dan `↵`). Teks langsung dikosongkan setelah dikirim atau saat ditutup.
@@ -225,15 +226,15 @@ Batasan:
   - Hasil di SM-T285: frame N baru keluar setelah frame N+1 masuk, apa pun isi SPS-nya (level, `max_dec_frame_buffering`, POC type 2 sudah dicoba).
 - **Uji sentuh tanpa menyentuh macOS:** jalankan `tabmon-host --test-pattern`, lalu sambungkan tablet.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
-  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
+  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,TAHAN]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Kabel USB (tanpa Wi-Fi / latensi paling stabil):**
   1. Nyalakan **USB debugging** di SM-T285 dan colokkan kabel USB ke Mac (pastikan `adb` terpasang di Android SDK / Homebrew).
   2. Di `TabMon.app`, nyalakan switch **Kabel USB (adb reverse)** (sebelum menekan switch utama) — atau via CLI: `tabmon-host --usb` (tambahkan `--usb-serial <serial>` bila lebih dari 1 perangkat adb terhubung).
   3. Status **USB** berubah menjadi `Siap · SM-T285 (127.0.0.1:47910)` dan segmen QR **`USB`** otomatis tersedia.
   4. Di tablet, ketuk tombol **Kabel USB** lalu masukkan PIN (atau ketuk **Scan QR** dan arahkan ke tab `USB`). Transport otomatis dikunci ke **TCP** langsung lewat `adb reverse` (`~1 ms`), sedangkan mode `LAN`, `VPN`, dan `WSS` tetap berfungsi seperti biasa.
 - **Unit test:**
-  - `cd mac-host && swift test` (101 test, termasuk 4 test mode kabel USB dan 13 test filter kunci Mac);
-  - `bash android-app/test.sh` (110 test): 28 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), 6 test pairing perangkat, dan 3 test geser layar di balik keyboard.
+  - `cd mac-host && swift test` (105 test, termasuk 4 test mode kabel USB, 13 test filter kunci Mac, dan 3 test swipe mengikuti jari);
+  - `bash android-app/test.sh` (116 test): 29 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 52 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll dan 5 test swipe mengikuti jari), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), 6 test pairing perangkat, dan 3 test geser layar di balik keyboard.
 
 ## Tuning Wi-Fi
 
@@ -326,7 +327,8 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - geser jendela lewat judulnya; pilih teks dengan sentuh-geser;
   - tahan dan ketuk dua jari: menu klik kanan muncul;
   - scroll dua jari di Safari: halaman bergerak searah jari, dan usapan cepat meluncur;
-  - geser tiga jari atas/bawah/kiri/kanan: Mission Control, App Exposé, dan pindah Space kanan/kiri;
+  - geser tiga jari atas/bawah/kiri/kanan: Mission Control, App Exposé, dan pindah Space kanan/kiri, semuanya bergerak mengikuti jari;
+  - geser tiga jari setengah lalu lepas diam: Space kembali; *flick* pendek: Space pindah;
   - cabut izin Accessibility: HUD menunjukkan `menunggu izin`, dan layar tetap tampil.
 
 ## Keamanan
