@@ -429,7 +429,9 @@ final class PopoverViewController: NSViewController {
         qrCaptionLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         qrCaptionLabel.textColor = .darkGray
         qrCaptionLabel.alignment = .center
-        qrCaptionLabel.lineBreakMode = .byTruncatingMiddle
+        qrCaptionLabel.lineBreakMode = .byWordWrapping
+        qrCaptionLabel.maximumNumberOfLines = 4
+        qrCaptionLabel.preferredMaxLayoutWidth = 230
 
         let qrWarning = NSTextField(labelWithString: "Jangan bagikan QR ini — memuat kunci aktif.")
         qrWarning.font = .systemFont(ofSize: 9.5)
@@ -976,30 +978,38 @@ final class PopoverViewController: NSViewController {
     }
 
     private func updateQrCard(_ snapshot: HostController.Snapshot) {
-        var choices: [(title: String, payload: QrPayload, caption: String)] = []
-        if let lan = snapshot.addresses.first,
-           QrPayload(mode: .lan, host: lan.address, port: snapshot.port, secret: snapshot.pin).encodeURI() != nil {
-            let p = QrPayload(mode: .lan, host: lan.address, port: snapshot.port, secret: snapshot.pin)
-            choices.append(("LAN", p, "LAN · \(lan.address):\(snapshot.port)"))
+        // One QR for every route that is live right now (one shared secret): the tablet tries them
+        // in this order, fastest first, so the same code works on the cable, at home and away.
+        var routes: [QrPayload.Route] = []
+        var labels: [String] = []
+        if case .ready(_, let model) = snapshot.host.usbState {
+            routes.append(QrPayload.Route(mode: .usb, host: "127.0.0.1", port: snapshot.port))
+            labels.append("USB (\(model?.replacingOccurrences(of: "_", with: "-") ?? "kabel"))")
         }
-        if let vpn = snapshot.vpnAddresses.first,
-           QrPayload(mode: .remote, host: vpn.address, port: snapshot.port, secret: snapshot.pin).encodeURI() != nil {
-            let display = vpn.isIPv6 ? "[\(vpn.address)]" : vpn.address
-            let p = QrPayload(mode: .remote, host: vpn.address, port: snapshot.port, secret: snapshot.pin)
-            choices.append(("VPN", p, "VPN · \(display):\(snapshot.port)"))
+        for lan in snapshot.addresses.prefix(2) {
+            routes.append(QrPayload.Route(mode: .lan, host: lan.address, port: snapshot.port))
+            labels.append("LAN \(lan.address)")
+        }
+        for vpn in snapshot.vpnAddresses.prefix(2) {
+            routes.append(QrPayload.Route(mode: .remote, host: vpn.address, port: snapshot.port))
+            labels.append("VPN \(vpn.isIPv6 ? "[\(vpn.address)]" : vpn.address)")
         }
         if case .ready(let wssUrl) = snapshot.host.tunnelState,
            wssUrl.hasPrefix("wss://"),
-           let endpoint = TunnelConfig.parseTunnelUrl(wssUrl),
-           QrPayload(mode: .wss, host: endpoint.urlString, port: endpoint.port, secret: snapshot.pin).encodeURI() != nil {
-            let p = QrPayload(mode: .wss, host: endpoint.urlString, port: endpoint.port, secret: snapshot.pin)
-            choices.append(("WSS", p, endpoint.host))
+           let endpoint = TunnelConfig.parseTunnelUrl(wssUrl) {
+            routes.append(QrPayload.Route(mode: .wss, host: endpoint.urlString, port: endpoint.port))
+            labels.append("WSS \(endpoint.host)")
         }
-        if case .ready(_, let model) = snapshot.host.usbState,
-           QrPayload(mode: .usb, host: "127.0.0.1", port: snapshot.port, secret: snapshot.pin).encodeURI() != nil {
-            let p = QrPayload(mode: .usb, host: "127.0.0.1", port: snapshot.port, secret: snapshot.pin)
-            let label = model?.replacingOccurrences(of: "_", with: "-") ?? "USB"
-            choices.append(("USB", p, "\(label) · 127.0.0.1:\(snapshot.port)"))
+        var choices: [(title: String, payload: QrPayload, caption: String)] = []
+        if let combined = QrPayload(routes: routes, secret: snapshot.pin) {
+            // Labels of routes the secret rules dropped (e.g. WSS with a 6-digit PIN) are left out.
+            let kept = labels.enumerated().filter { idx, _ in
+                idx < routes.count && combined.routes.contains(where: {
+                    $0.mode == routes[idx].mode && AddressClassifier.normalizeHost($0.host) == AddressClassifier.normalizeHost(routes[idx].host)
+                        || ($0.mode == .wss && routes[idx].mode == .wss)
+                })
+            }.map { $0.element }
+            choices.append(("Semua", combined, "Satu QR untuk semua koneksi: " + kept.joined(separator: " · ")))
         }
         qrChoices = choices
         qrToggleButton.isEnabled = snapshot.host.running && !choices.isEmpty
