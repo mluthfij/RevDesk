@@ -185,7 +185,7 @@ aplikasi terbuka.
 Selama tablet mengontrol Mac, keyboard, trackpad, mouse dan tombol media Mac bisa dikunci,
 supaya sentuhan tak sengaja di MacBook tidak mengganggu.
 
-- **Mengunci dari tablet:** ketuk 3 jari, lalu **Kunci Mac**. Lencana oranye **🔒 Mac terkunci** muncul di atas layar.
+- **Mengunci dari tablet:** ketuk 3 jari, lalu **Kunci Mac**. Lencana oranye **🔒 Mac terkunci** muncul di kanan atas layar.
   Ketuk lencana itu (atau **Buka Kunci Mac** di HUD) untuk membuka.
 - **Membuka dari Mac:** tekan **Ctrl+C** di keyboard Mac, atau **klik trackpad 5x cepat** (dalam 2 detik).
   Ctrl+C yang dikirim dari tablet tetap jadi copy biasa dan tidak membuka kunci.
