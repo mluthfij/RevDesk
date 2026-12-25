@@ -8,9 +8,34 @@ public final class QrPayloadTest {
     private static int passed;
     private static final List<String> failures = new ArrayList<>();
 
+    /** Same URI shape as mac-host QrPayload.encodeURI for several routes. */
+    static void multiRoute() {
+        String uri = "tabmon://connect?mode=usb&host=127.0.0.1&port=47910&secret=kunci-panjang-123"
+                + "&r=usb,127.0.0.1,47910&r=lan,192.168.1.42,47910&r=remote,10.213.157.167,47910"
+                + "&r=wss,wss%3A%2F%2Fabc-def.trycloudflare.com%2F,443&r=bogus,x,1";
+        QrPayload p = QrPayload.decodeURI(uri);
+        if (p == null) throw new AssertionError("multi-route URI parsed");
+        if (p.routes.size() != 4) throw new AssertionError("4 valid routes, got " + p.routes.size());
+        String[] modes = {"usb", "lan", "remote", "wss"};
+        for (int i = 0; i < 4; i++) {
+            if (!modes[i].equals(p.routes.get(i).mode)) throw new AssertionError("route order " + i);
+        }
+        if (!p.routes.get(3).endpoint.useWebSocket || p.routes.get(3).port != 443) throw new AssertionError("wss route");
+        if (!p.routes.get(2).remoteMode) throw new AssertionError("vpn route is remote");
+        if (!"usb".equals(p.mode)) throw new AssertionError("primary is first route");
+        // A 6-digit PIN drops the WSS route but keeps the others.
+        QrPayload pin = QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.1.42&port=47910&secret=123456"
+                + "&r=lan,192.168.1.42,47910&r=wss,wss%3A%2F%2Fabc.trycloudflare.com,443");
+        if (pin == null || pin.routes.size() != 1 || !"lan".equals(pin.mode)) throw new AssertionError("pin drops wss");
+        // Old single-route URI still works and lists itself as its only route.
+        QrPayload legacy = QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.1.42&port=47910&secret=123456");
+        if (legacy == null || legacy.routes.size() != 1 || legacy.routes.get(0) != legacy) throw new AssertionError("legacy");
+    }
+
     public static void main(String[] args) {
         run("decodes LAN, VPN remote, WSS, and USB URIs including reserved passphrase chars", QrPayloadTest::decodeAllModes);
         run("rejects invalid schemes, missing fields, weak WSS secrets, non-loopback ws/usb", QrPayloadTest::rejectInvalid);
+        run("all-in-one QR: every route in order, invalid ones dropped, legacy fallback", QrPayloadTest::multiRoute);
 
         System.out.println();
         if (failures.isEmpty()) {

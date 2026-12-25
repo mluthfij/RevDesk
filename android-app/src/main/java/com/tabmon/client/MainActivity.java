@@ -245,6 +245,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private long lastTouchAt;
     private boolean wasWsEndpoint;
     private String sessionPin;
+    /** Routes from an all-in-one QR or a saved Mac, waiting for the next onConnectClicked. */
+    private List<ControlClient.Route> pendingRoutes;
+    /** Routes the running session falls back through (null: just request.endpoint). */
+    private List<ControlClient.Route> sessionRoutes;
     private Request request;
     private int currentFps;
     private int currentBitrate;
@@ -595,6 +599,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             showStatus(getString(R.string.qr_invalid));
             return;
         }
+        pendingRoutes = payload.routes.size() > 1 ? routesFromQr(payload) : null;
         if (payload.endpoint.useWebSocket) {
             hostInput.setText(payload.host);
             portInput.setText(String.valueOf(payload.port));
@@ -745,6 +750,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 .putBoolean("remote_mode", remote)
                 .apply(); // never the PIN or passphrase
         sessionPin = pin;
+        List<ControlClient.Route> routes = pendingRoutes;
+        pendingRoutes = null;
+        sessionRoutes = routes != null && routes.size() > 1
+                && routes.get(0).endpoint.displayHost().equals(endpoint.displayHost())
+                && routes.get(0).endpoint.port == endpoint.port ? routes : null;
         announcedInputState = -1;
         startStreaming(new Request(endpoint, tcp, fps, bitrate, decoderName, touch, remote));
     }
@@ -857,6 +867,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     // ---- Remembered Macs (pairing) ----
 
+    /** USB and VPN/WSS use TCP; LAN keeps UDP (the user's transport choice still applies). */
+    private static List<ControlClient.Route> routesFromQr(QrPayload payload) {
+        List<ControlClient.Route> routes = new ArrayList<>();
+        for (QrPayload r : payload.routes) {
+            boolean usb = QrPayload.MODE_USB.equals(r.mode);
+            boolean remote = QrPayload.MODE_REMOTE.equals(r.mode) || QrPayload.MODE_WSS.equals(r.mode);
+            routes.add(new ControlClient.Route(r.endpoint, usb || remote, remote));
+        }
+        return routes;
+    }
+
     private void savePairedMacs() {
         prefs.edit().putString("paired_macs", PairedMacsStore.serialize(pairedMacs)).apply();
     }
@@ -909,6 +930,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void connectPairedAt(PairedMacsStore.Entry entry, String host, int port) {
         ui.removeCallbacks(pairedFallback);
+        Protocol.Endpoint firstEp = Protocol.parseEndpoint(host, port);
+        if (firstEp != null && !entry.routes.isEmpty()) {
+            boolean remote = !"LAN".equals(entry.lastKind) && !"USB".equals(entry.lastKind) && entry.remotePreset;
+            boolean tcpFirst = firstEp.useWebSocket || Protocol.isLoopbackHost(firstEp.host) || remote;
+            ControlClient.Route given = new ControlClient.Route(firstEp, tcpFirst, remote);
+            boolean foundOnLan = !host.equals(entry.lastHost) || port != entry.lastPort; // Bonjour found it
+            // A Bonjour find goes first; otherwise the remembered routes in QR order (USB, LAN, VPN,
+            // WSS), so a Mac last reached over WSS is still reached over LAN when back at home.
+            List<ControlClient.Route> routes = PairedMacsStore.routesToTry(entry, foundOnLan ? given : null);
+            if (!foundOnLan) routes = PairedMacsStore.routesToTry(entry.withRoutes(entry.routes
+                    + PairedMacsStore.encodeRoutes(java.util.Collections.singletonList(given))), null);
+            if (routes.size() > 1) {
+                pendingRoutes = routes;
+                host = routes.get(0).endpoint.useWebSocket ? routes.get(0).endpoint.displayHost() : routes.get(0).endpoint.host;
+                port = routes.get(0).endpoint.port;
+            }
+        }
         boolean lan = PairedMacsStore.findsOnLan(entry);
         hostInput.setText(host);
         portInput.setText(String.valueOf(port));
@@ -1048,8 +1086,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     Request r = request;
                     PairedMacsStore.Entry e = PairedMacsStore.find(pairedMacs, DevicePairing.hex(hostId));
                     if (e == null || r == null) return;
-                    PairedMacsStore.Entry updated = e.withLastEndpoint(r.endpoint.displayHost(), r.endpoint.port,
-                            PairedMacsStore.kindOf(r.endpoint, r.remoteMode), r.remoteMode, System.currentTimeMillis());
+                    ControlClient.Route used = control.currentRoute();
+                    Protocol.Endpoint ep = used != null ? used.endpoint : r.endpoint;
+                    boolean remote = used != null ? used.remote : r.remoteMode;
+                    PairedMacsStore.Entry updated = e.withLastEndpoint(ep.displayHost(), ep.port,
+                            PairedMacsStore.kindOf(ep, remote), remote, System.currentTimeMillis());
+                    if (sessionRoutes != null) updated = updated.withRoutes(PairedMacsStore.encodeRoutes(sessionRoutes));
                     if (hostName != null && !hostName.isEmpty()) updated = updated.withName(hostName);
                     pairedMacs = PairedMacsStore.upsert(pairedMacs, updated);
                     savePairedMacs();
@@ -1297,8 +1339,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         }
         DisplayMetrics metrics = displayMetrics();
-        control.connect(r.endpoint, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
-                Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, true, r.remoteMode, this);
+        if (sessionRoutes != null) {
+            List<ControlClient.Route> routes = new ArrayList<>();
+            for (ControlClient.Route route : sessionRoutes) {
+                // UDP unavailable (or TCP chosen for the first route): every LAN route uses TCP too.
+                routes.add(tcp && !route.tcp ? new ControlClient.Route(route.endpoint, true, route.remote) : route);
+            }
+            control.connect(routes, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
+                    Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, r.touch, true, this);
+        } else {
+            control.connect(r.endpoint, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
+                    Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, true, r.remoteMode, this);
+        }
         hudLastNs = System.nanoTime();
         hudLastRendered = 0;
         hudLastBytes = 0;
@@ -1998,6 +2050,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void onStateChanged(final int state, final String detail) {
+        android.util.Log.i("TabMon", "koneksi: state " + state + " · " + detail);
         ui.post(new Runnable() {
             @Override
             public void run() {
@@ -2035,6 +2088,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void onAuthenticated(final Protocol.AuthOk session, InetAddress hostAddress) {
+        ControlClient.Route used = sessionRoutes != null ? control.currentRoute() : null;
+        if (used != null && used.remote && request != null && !request.remoteMode && request.fps > 30) {
+            // An all-in-one QR fell through to VPN/WSS: 30 fps at <= 1.5 Mbps suits a WAN path.
+            control.updateParams(30, Math.min(request.bitrateKbps, 1_500));
+        }
         videoWidth = session.width;
         videoHeight = session.height;
         transport = session.transport;

@@ -16,6 +16,7 @@ public final class DevicePairingTest {
         storeRoundTripAndOrdering();
         kindOfEndpoints();
         discoveredMacMatching();
+        rememberedRoutes();
         System.out.println("OK: " + passed + " device pairing tests passed");
     }
 
@@ -120,6 +121,31 @@ public final class DevicePairingTest {
         check(!PairedMacsStore.findsOnLan(home.withLastEndpoint("100.70.1.2", 47910, "VPN", true, 2)), "vpn");
         check(!PairedMacsStore.findsOnLan(home.withLastEndpoint("wss://a.example.com", 443, "WSS", true, 2)), "wss");
         ok("paired Mac matched to Bonjour by id, name fallback, LAN only");
+    }
+
+    private static void rememberedRoutes() {
+        java.util.List<ControlClient.Route> routes = java.util.Arrays.asList(
+                new ControlClient.Route(Protocol.parseEndpoint("127.0.0.1", 47910), true, false),
+                new ControlClient.Route(Protocol.parseEndpoint("192.168.1.42", 47910), false, false),
+                new ControlClient.Route(Protocol.parseEndpoint("wss://abc.trycloudflare.com", 443), true, true));
+        PairedMacsStore.Entry e = new PairedMacsStore.Entry(DevicePairing.hex(seq(2)), "Mac", DevicePairing.hex(new byte[32]),
+                1, 1, "127.0.0.1", 47910, "USB", false).withRoutes(PairedMacsStore.encodeRoutes(routes));
+        java.util.List<PairedMacsStore.Entry> back = PairedMacsStore.parse(
+                PairedMacsStore.serialize(java.util.Collections.singletonList(e)));
+        check(back.size() == 1, "entry with routes parsed");
+        java.util.List<ControlClient.Route> again = PairedMacsStore.decodeRoutes(back.get(0).routes);
+        check(again.size() == 3 && again.get(2).endpoint.useWebSocket && again.get(2).remote
+                && !again.get(1).tcp && again.get(0).tcp, "routes round trip with transport flags");
+        // A Bonjour-found LAN address goes first, then the remembered ones without duplicates.
+        java.util.List<ControlClient.Route> order = PairedMacsStore.routesToTry(back.get(0),
+                new ControlClient.Route(Protocol.parseEndpoint("192.168.1.42", 47910), false, false));
+        check(order.size() == 3 && "192.168.1.42".equals(order.get(0).endpoint.host)
+                && "127.0.0.1".equals(order.get(1).endpoint.host), "routesToTry order and dedup");
+        // Lines saved before routes existed still load.
+        String old = PairedMacsStore.serialize(java.util.Collections.singletonList(e));
+        old = old.substring(0, old.lastIndexOf('\t')) + "\n";
+        check(PairedMacsStore.parse(old).size() == 1 && PairedMacsStore.parse(old).get(0).routes.isEmpty(), "old format");
+        ok("remembered routes for saved Macs");
     }
 
     private static void check(boolean condition, String what) {

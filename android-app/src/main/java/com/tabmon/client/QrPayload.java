@@ -2,13 +2,18 @@ package com.tabmon.client;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
  * Pure Java parser for TabMon QR pairing URIs (byte-for-byte parity with mac-host QrPayload.swift).
- * Format: {@code tabmon://connect?mode=<lan|remote|wss|usb>&host=<host-or-wss-url>&port=<port>&secret=<secret>}.
+ * Format: {@code tabmon://connect?mode=<lan|remote|wss|usb>&host=<host-or-wss-url>&port=<port>&secret=<secret>},
+ * optionally followed by every route the Mac is reachable on: {@code &r=<mode>,<host>,<port>} (repeated,
+ * host percent-encoded). {@link #routes} lists them in the order to try; mode/host/port are the first.
  */
 public final class QrPayload {
     public static final String MODE_LAN = "lan";
@@ -22,14 +27,22 @@ public final class QrPayload {
     public final String secret;
     public final boolean remoteMode;
     public final Protocol.Endpoint endpoint;
+    /** Every route to try, in order; always contains at least this payload's own route. */
+    public final List<QrPayload> routes;
 
     private QrPayload(String mode, String host, int port, String secret, boolean remoteMode, Protocol.Endpoint endpoint) {
+        this(mode, host, port, secret, remoteMode, endpoint, null);
+    }
+
+    private QrPayload(String mode, String host, int port, String secret, boolean remoteMode, Protocol.Endpoint endpoint,
+            List<QrPayload> routes) {
         this.mode = mode;
         this.host = host;
         this.port = port;
         this.secret = secret;
         this.remoteMode = remoteMode;
         this.endpoint = endpoint;
+        this.routes = routes != null ? routes : Collections.singletonList(this);
     }
 
     public static QrPayload decodeURI(String raw) {
@@ -40,19 +53,45 @@ public final class QrPayload {
         }
         String query = trimmed.substring(trimmed.indexOf('?') + 1);
         Map<String, String> params = new HashMap<>();
+        List<String> rawRoutes = new ArrayList<>();
         String[] pairs = query.split("&", -1);
         for (String pair : pairs) {
             int eq = pair.indexOf('=');
             if (eq <= 0) return null;
             String key = pair.substring(0, eq).toLowerCase(Locale.US);
+            if ("r".equals(key)) {
+                rawRoutes.add(pair.substring(eq + 1)); // fields are decoded one by one
+                continue;
+            }
             String val = percentDecode(pair.substring(eq + 1));
             if (val == null) return null;
             params.put(key, val);
         }
 
-        String mode = params.get("mode");
-        String rawHost = params.get("host");
         String secret = params.get("secret");
+        QrPayload primary = single(params.get("mode"), params.get("host"), params.get("port"), secret);
+        if (rawRoutes.isEmpty() || secret == null) return primary;
+        List<QrPayload> routes = new ArrayList<>();
+        for (String rawRoute : rawRoutes) {
+            String[] f = rawRoute.split(",", -1);
+            if (f.length != 3) continue;
+            String host = percentDecode(f[1]);
+            QrPayload route = host == null ? null : single(f[0], host, f[2], secret);
+            if (route == null) continue;
+            boolean dup = false;
+            for (QrPayload r : routes) {
+                dup |= r.mode.equals(route.mode) && r.host.equals(route.host) && r.port == route.port;
+            }
+            if (!dup) routes.add(route);
+        }
+        if (routes.isEmpty()) return primary;
+        QrPayload first = routes.get(0);
+        List<QrPayload> frozen = Collections.unmodifiableList(routes);
+        return new QrPayload(first.mode, first.host, first.port, secret, first.remoteMode, first.endpoint, frozen);
+    }
+
+    /** One route; null when invalid (bad mode/port, or a secret that route does not allow). */
+    private static QrPayload single(String mode, String rawHost, String portRaw, String secret) {
         if (mode == null || rawHost == null || secret == null) return null;
         mode = mode.toLowerCase(Locale.US);
         if (!MODE_LAN.equals(mode) && !MODE_REMOTE.equals(mode) && !MODE_WSS.equals(mode) && !MODE_USB.equals(mode)) {
@@ -61,7 +100,6 @@ public final class QrPayload {
 
         int defaultPort = MODE_WSS.equals(mode) ? 443 : Protocol.DEFAULT_PORT;
         int port = defaultPort;
-        String portRaw = params.get("port");
         if (portRaw != null && !portRaw.isEmpty()) {
             try {
                 port = Integer.parseInt(portRaw);

@@ -25,9 +25,17 @@ public final class PairedMacsStore {
         /** "USB", "LAN", "VPN" or "WSS". */
         public final String lastKind;
         public final boolean remotePreset;
+        /** Every route the Mac offered (all-in-one QR), see {@link #encodeRoutes}; "" when unknown. */
+        public final String routes;
 
         public Entry(String hostIdHex, String name, String keyHex, long pairedAtMs, long lastUsedMs,
                 String lastHost, int lastPort, String lastKind, boolean remotePreset) {
+            this(hostIdHex, name, keyHex, pairedAtMs, lastUsedMs, lastHost, lastPort, lastKind, remotePreset, "");
+        }
+
+        public Entry(String hostIdHex, String name, String keyHex, long pairedAtMs, long lastUsedMs,
+                String lastHost, int lastPort, String lastKind, boolean remotePreset, String routes) {
+            this.routes = routes == null ? "" : routes;
             this.hostIdHex = hostIdHex;
             this.name = name == null || name.trim().isEmpty() ? "Mac" : name.trim();
             this.keyHex = keyHex;
@@ -40,11 +48,15 @@ public final class PairedMacsStore {
         }
 
         public Entry withLastEndpoint(String host, int port, String kind, boolean remote, long nowMs) {
-            return new Entry(hostIdHex, name, keyHex, pairedAtMs, nowMs, host, port, kind, remote);
+            return new Entry(hostIdHex, name, keyHex, pairedAtMs, nowMs, host, port, kind, remote, routes);
         }
 
         public Entry withName(String newName) {
-            return new Entry(hostIdHex, newName, keyHex, pairedAtMs, lastUsedMs, lastHost, lastPort, lastKind, remotePreset);
+            return new Entry(hostIdHex, newName, keyHex, pairedAtMs, lastUsedMs, lastHost, lastPort, lastKind, remotePreset, routes);
+        }
+
+        public Entry withRoutes(String newRoutes) {
+            return new Entry(hostIdHex, name, keyHex, pairedAtMs, lastUsedMs, lastHost, lastPort, lastKind, remotePreset, newRoutes);
         }
     }
 
@@ -128,9 +140,60 @@ public final class PairedMacsStore {
                     .append(DevicePairing.hex(e.lastHost.getBytes(StandardCharsets.UTF_8))).append('\t')
                     .append(e.lastPort).append('\t')
                     .append(e.lastKind).append('\t')
-                    .append(e.remotePreset ? '1' : '0').append('\n');
+                    .append(e.remotePreset ? '1' : '0').append('\t')
+                    .append(DevicePairing.hex(e.routes.getBytes(StandardCharsets.UTF_8))).append('\n');
         }
         return sb.toString();
+    }
+
+    private static String routesColumn(String[] f) {
+        if (f.length < 10) return ""; // saved before routes were remembered
+        byte[] bytes = DevicePairing.unhex(f[9]);
+        return bytes == null ? "" : new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** One line per route: host, port, tcp (0/1), remote (0/1), tab-separated. */
+    public static String encodeRoutes(List<ControlClient.Route> routes) {
+        StringBuilder sb = new StringBuilder();
+        for (ControlClient.Route r : routes) {
+            String host = r.endpoint.useWebSocket ? r.endpoint.displayHost() : r.endpoint.host;
+            sb.append(host).append('\t').append(r.endpoint.port).append('\t')
+                    .append(r.tcp ? '1' : '0').append('\t').append(r.remote ? '1' : '0').append('\n');
+        }
+        return sb.toString();
+    }
+
+    public static List<ControlClient.Route> decodeRoutes(String text) {
+        List<ControlClient.Route> out = new ArrayList<>();
+        if (text == null) return out;
+        for (String line : text.split("\n")) {
+            String[] f = line.split("\t", -1);
+            if (f.length != 4) continue;
+            try {
+                Protocol.Endpoint e = Protocol.parseEndpoint(f[0], Integer.parseInt(f[1]));
+                if (e != null) out.add(new ControlClient.Route(e, "1".equals(f[2]), "1".equals(f[3])));
+            } catch (RuntimeException ignored) {
+                // skip a corrupt route
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Routes to try for a saved Mac: {@code first} (e.g. where Bonjour found it, or the last route
+     * that worked) and then every other remembered route, without duplicates.
+     */
+    public static List<ControlClient.Route> routesToTry(Entry entry, ControlClient.Route first) {
+        List<ControlClient.Route> out = new ArrayList<>();
+        if (first != null) out.add(first);
+        for (ControlClient.Route r : decodeRoutes(entry.routes)) {
+            boolean dup = false;
+            for (ControlClient.Route o : out) {
+                dup |= o.endpoint.displayHost().equals(r.endpoint.displayHost()) && o.endpoint.port == r.endpoint.port;
+            }
+            if (!dup) out.add(r);
+        }
+        return out;
     }
 
     public static List<Entry> parse(String raw) {
@@ -150,7 +213,7 @@ public final class PairedMacsStore {
                 }
                 out.add(new Entry(f[0], new String(name, StandardCharsets.UTF_8), f[2], Long.parseLong(f[3]),
                         Long.parseLong(f[4]), new String(host, StandardCharsets.UTF_8), Integer.parseInt(f[6]),
-                        f[7], "1".equals(f[8])));
+                        f[7], "1".equals(f[8]), routesColumn(f)));
             } catch (RuntimeException ignored) {
                 // skip a corrupt line
             }
