@@ -13,7 +13,7 @@ import java.util.List;
  *
  * <pre>
  * app_process / TouchProbe [dtap | tap2 | tap3 | scroll | flick | pinch | swipe3u | swipe3d | swipe3l | swipe3r | swipe3 | all
- *                            | tap:X,Y | scroll:Y,DY]
+ *                            | tap:X,Y | scroll:Y,DY | swipe3:DX,DY,MS,HOLD]
  * </pre>
  *
  * Against a host started with --test-pattern, the host's log then shows what each gesture did
@@ -44,6 +44,32 @@ public final class TouchProbe {
         if (which.equals("swipe3") || which.equals("swipe3r")) threeFingerSwipe("right", 25, 0);
         if (which.startsWith("tap:")) tapAt(which.substring(4).split(","));
         if (which.startsWith("scroll:")) scrollAt(which.substring(7).split(","));
+        if (which.startsWith("swipe3:")) swipe3At(which.substring(7).split(","));
+    }
+
+    /** swipe3:DX,DY,MS,HOLD — three fingers travel (DX, DY) px in MS ms, rest HOLD ms, then lift. */
+    private static void swipe3At(String[] args) throws Exception {
+        float dx = Float.parseFloat(args[0]);
+        float dy = Float.parseFloat(args[1]);
+        int ms = Integer.parseInt(args[2]);
+        int hold = args.length > 3 ? Integer.parseInt(args[3]) : 0;
+        say("swipe3 by (" + dx + ", " + dy + ") in " + ms + " ms, rest " + hold + " ms");
+        Touch t = new Touch();
+        t.down(500, 400);
+        t.pause(15);
+        t.down(640, 400);
+        t.pause(15);
+        t.down(780, 400);
+        int steps = Math.max(1, ms / 16);
+        for (int i = 0; i < steps; i++) {
+            t.pause(16);
+            t.moveAll(dx / steps, dy / steps);
+        }
+        t.pause(Math.max(5, hold));
+        t.up(2);
+        t.up(1);
+        t.up(0);
+        pause(900);
     }
 
     /** tap:X,Y — one finger taps (X, Y). */
