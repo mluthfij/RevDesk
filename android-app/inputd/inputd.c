@@ -70,8 +70,11 @@ static int allow_shell;
 static char client_buf[256];
 static size_t client_len;
 
+static unsigned long lines_sent;
+
 static void send_line(const char *line, size_t len) {
     if (client_fd < 0 || len == 0) return;
+    if (lines_sent++ % 500 == 0) LOGI("forwarded %lu line(s), last: %.*s", lines_sent, (int) len - 1, line);
     /* Non-blocking: if the app falls behind, a motion line is dropped rather than queued. */
     if (send(client_fd, line, len, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) {
         LOGW("send: %s", strerror(errno));
@@ -95,6 +98,7 @@ static void set_grab(device *d, int on) {
     if (ioctl(d->fd, EVIOCGRAB, on ? 1 : 0) == 0) {
         d->grabbed = on;
         tm_mouse_init(&d->state);
+        lines_sent = 0;
         LOGI("%s %s", on ? "grab" : "release", d->name);
     } else {
         LOGW("EVIOCGRAB %d %s: %s", on, d->name, strerror(errno));
