@@ -157,7 +157,8 @@ public final class ControlClient {
         boolean forceTcp = endpoint.useWebSocket || preferTcp;
         boolean forceRemote = endpoint.useWebSocket || remoteMode;
         // Locking the Mac only makes sense while the tablet's touches drive it.
-        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING : 0)
+        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING
+                        | Protocol.CAP_HARDWARE_KEYBOARD : 0)
                 | (audioCap ? Protocol.CAP_AUDIO : 0)
                 | (pairingKeys != null ? DevicePairing.CAP_PAIRING : 0);
         Connection connection = new Connection(endpoint, secret, forceTcp ? 0 : udpPort, reqWidth, reqHeight,
@@ -221,6 +222,15 @@ public final class ControlClient {
     public void sendKey(int keyCode) {
         Connection connection = current;
         if (connection != null) connection.sendInput(Protocol.MSG_INPUT_KEY, Protocol.encodeInputKey(keyCode));
+    }
+
+    /** Only once the host sent INPUT_FEATURES with FEATURE_HARDWARE_KEYBOARD: older hosts drop the connection. */
+    public void sendHardwareKey(boolean down, boolean repeat, int macKeyCode, int modifiers) {
+        Connection connection = current;
+        if (connection != null) {
+            connection.sendInput(Protocol.MSG_INPUT_HARDWARE_KEY,
+                    Protocol.encodeInputHardwareKey(down, repeat, macKeyCode, modifiers));
+        }
     }
 
     public void sendSetAudio(boolean enabled) {

@@ -92,6 +92,8 @@ public final class Protocol {
     public static final int MSG_INPUT_SWIPE_TRACK = 0x1A;
     /** Host → tablet: what the host understands beyond v1 touch input ([features:1]). */
     public static final int MSG_INPUT_FEATURES = 0x1B;
+    /** A physical keyboard key as a macOS key code, tablet → host; only after FEATURE_HARDWARE_KEYBOARD. */
+    public static final int MSG_INPUT_HARDWARE_KEY = 0x1C;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -99,9 +101,16 @@ public final class Protocol {
     // 1 << 2 is remembered pairing (DevicePairing.CAP_PAIRING).
     public static final int CAP_INPUT_LOCK = 1 << 3;
     public static final int CAP_SWIPE_TRACKING = 1 << 4;
+    public static final int CAP_HARDWARE_KEYBOARD = 1 << 5;
 
     /** INPUT_FEATURES bits. */
     public static final int FEATURE_SWIPE_TRACKING = 1;
+    public static final int FEATURE_HARDWARE_KEYBOARD = 1 << 1;
+
+    /** INPUT_HARDWARE_KEY flags. */
+    public static final int HW_KEY_DOWN = 1;
+    public static final int HW_KEY_REPEAT = 1 << 1;
+    public static final int MAX_MAC_KEY_CODE = 127;
 
     /** INPUT_LOCK_STATUS state. Hosts that predate the lock never send it: unavailable. */
     public static final int LOCK_UNAVAILABLE = 0;
@@ -519,6 +528,16 @@ public final class Protocol {
         p[0] = (byte) (submitEnter ? TEXT_FLAG_SUBMIT_ENTER : 0);
         putU16(p, 1, len);
         System.arraycopy(utf8, 0, p, 3, len);
+        return p;
+    }
+
+    /** INPUT_HARDWARE_KEY: [flags][macKeyCode:u16][modifiers] (HardwareKeys.MOD_* bits). */
+    public static byte[] encodeInputHardwareKey(boolean down, boolean repeat, int macKeyCode, int modifiers) {
+        if (macKeyCode < 0 || macKeyCode > MAX_MAC_KEY_CODE) throw new IllegalArgumentException("mac key " + macKeyCode);
+        byte[] p = new byte[4];
+        p[0] = (byte) ((down ? HW_KEY_DOWN : 0) | (repeat ? HW_KEY_REPEAT : 0));
+        putU16(p, 1, macKeyCode);
+        p[3] = (byte) modifiers;
         return p;
     }
 
