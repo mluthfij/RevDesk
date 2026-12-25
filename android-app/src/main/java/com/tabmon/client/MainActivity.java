@@ -1,5 +1,6 @@
 package com.tabmon.client;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
@@ -75,6 +76,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int MAX_TOUCH_POINTERS = 10;
     private static final int REQ_SCAN_QR = 201;
     private static final float ZOOM_MIN = 1.0f;
+    /** A touch older than this is no longer what the keyboard is for: do not follow it. */
+    private static final long KBD_FOLLOW_TOUCH_MS = 60_000;
+    /** Room kept between a followed point and the compose bar. */
+    private static final float KBD_FOLLOW_MARGIN_DP = 56f;
+    private static final long KBD_WATCH_MS = 80;
     private static final float ZOOM_MAX = 4.0f;
     private static final float ZOOM_SNAP = 1.03f;
     private static final float ZOOM_STEP = 0.5f;
@@ -223,6 +229,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private float zoomPanX;
     private float zoomPanY;
     private boolean kbdOpen;
+    /** Top of the compose bar in `root` pixels while it is open, -1 otherwise. */
+    private float kbdTop = -1f;
+    /** How far the picture slides up out from behind the keyboard (KeyboardPan), never positive. */
+    private float kbdPanY;
+    /** Follow the last touched point up above the keyboard until the user scrolls themselves. */
+    private boolean kbdFollow;
+    private boolean kbdHintShown;
+    private ValueAnimator kbdPanAnimator;
+    /** Last absolute touch on the Mac's picture, wire units across the video (touch mode), -1 if none. */
+    private int lastTouchWireY = -1;
+    private long lastTouchAt;
     private boolean wasWsEndpoint;
     private String sessionPin;
     private Request request;
@@ -1434,7 +1451,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         @Override
         public void pointer(int action, int button, int x, int y) {
             if (action == Protocol.POINTER_DOWN || action == Protocol.POINTER_UP || action == Protocol.POINTER_MOVE) {
-                control.sendPointer(action, button, mapScreenWireX(x), mapScreenWireY(y));
+                int wireY = mapScreenWireY(y);
+                if (action != Protocol.POINTER_MOVE) {
+                    lastTouchWireY = wireY;
+                    lastTouchAt = SystemClock.uptimeMillis();
+                }
+                control.sendPointer(action, button, mapScreenWireX(x), wireY);
             } else {
                 control.sendPointer(action, button, x, y);
             }
@@ -1447,7 +1469,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         @Override
         public void scroll(int phase, int dx, int dy, int x, int y) {
-            control.sendScroll(phase, dx, dy, x, y);
+            int rest = consumeKeyboardPan(dy);
+            control.sendScroll(phase, dx, rest, mapScreenWireX(x), mapScreenWireY(y));
         }
 
         @Override
@@ -1519,11 +1542,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private int mapScreenWireY(int screenWireY) {
-        if (zoomScale <= ZOOM_MIN) return screenWireY;
+        if (zoomScale <= ZOOM_MIN && kbdPanY == 0f) return screenWireY;
         float rootH = Math.max(1, root.getHeight());
         float baseH = Math.max(1, video.getHeight());
         float screenY = screenWireY / (float) Protocol.INPUT_FULL_SCALE * rootH;
-        float videoY = (screenY - rootH / 2f - zoomPanY) / zoomScale + baseH / 2f;
+        float videoY = (screenY - rootH / 2f - zoomPanY - kbdPanY) / zoomScale + baseH / 2f;
         return Protocol.toInputPosition(videoY, baseH);
     }
 
@@ -1539,7 +1562,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         } else {
             // Focus and pan are already in stationary `root` screen pixels.
             float fx = focusX - rootW / 2f - zoomPanX;
-            float fy = focusY - rootH / 2f - zoomPanY;
+            float fy = focusY - rootH / 2f - zoomPanY - kbdPanY;
             float ratio = newScale / oldScale;
             zoomPanX = zoomPanX + panDx - fx * (ratio - 1f);
             zoomPanY = zoomPanY + panDy - fy * (ratio - 1f);
@@ -1563,12 +1586,108 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         float maxPanY = Math.max(0f, (baseH * zoomScale - rootH) / 2f);
         zoomPanX = Math.max(-maxPanX, Math.min(maxPanX, zoomPanX));
         zoomPanY = Math.max(-maxPanY, Math.min(maxPanY, zoomPanY));
+        kbdPanY = KeyboardPan.clamp(kbdPanY, keyboardPanLimit());
         video.setPivotX(baseW / 2f);
         video.setPivotY(baseH / 2f);
         video.setScaleX(zoomScale);
         video.setScaleY(zoomScale);
         video.setTranslationX(zoomPanX);
-        video.setTranslationY(zoomPanY);
+        video.setTranslationY(zoomPanY + kbdPanY);
+    }
+
+    // ---- Sliding the picture out from behind the soft keyboard ----
+
+    /** Picture height hidden behind the compose bar and keyboard: how far it may slide up. */
+    private float keyboardPanLimit() {
+        if (!kbdOpen) return 0f;
+        float rootH = root.getHeight();
+        float pictureBottom = rootH / 2f + zoomPanY + video.getHeight() * zoomScale / 2f;
+        return KeyboardPan.maxOffset(pictureBottom, rootH, kbdTop);
+    }
+
+    /** Two-finger scroll: slide the picture first, return what is left for the Mac (wire units). */
+    private int consumeKeyboardPan(int dy) {
+        float limit = keyboardPanLimit();
+        if (limit <= 0f && kbdPanY == 0f) return dy;
+        float rootH = Math.max(1, root.getHeight());
+        float dyPx = dy * rootH / Protocol.INPUT_FULL_SCALE;
+        cancelKeyboardPanAnimation();
+        kbdFollow = false; // the user is steering now
+        float[] r = KeyboardPan.scroll(kbdPanY, limit, dyPx);
+        if (r[0] != kbdPanY) {
+            kbdPanY = r[0];
+            applyZoomTransform();
+        }
+        return Math.round(r[1] * Protocol.INPUT_FULL_SCALE / rootH);
+    }
+
+    /**
+     * Watches where the compose bar sits while it is open. Its window moves when the soft keyboard
+     * shows or hides, and opening it again finds it already in place, neither of which runs a layout
+     * pass a listener would see, so it is read a few times a second instead.
+     */
+    private final Runnable kbdTopWatch = new Runnable() {
+        private final int[] barLoc = new int[2];
+        private final int[] rootLoc = new int[2];
+
+        @Override
+        public void run() {
+            if (!kbdOpen || kbdDialog == null) return;
+            Window window = kbdDialog.getWindow();
+            View decor = window != null ? window.peekDecorView() : null;
+            if (decor != null && decor.isShown()) {
+                decor.getLocationOnScreen(barLoc);
+                root.getLocationOnScreen(rootLoc);
+                onKeyboardTopChanged(barLoc[1] - rootLoc[1]);
+            }
+            ui.postDelayed(this, KBD_WATCH_MS);
+        }
+    };
+
+    /** Keyboard bar moved (opened, keyboard shown or hidden): re-clamp and follow the touched point. */
+    private void onKeyboardTopChanged(float top) {
+        if (!kbdOpen || top == kbdTop) return;
+        kbdTop = top;
+        float limit = keyboardPanLimit();
+        if (kbdFollow && lastTouchWireY >= 0 && SystemClock.uptimeMillis() - lastTouchAt < KBD_FOLLOW_TOUCH_MS) {
+            float rootH = root.getHeight();
+            float videoY = lastTouchWireY / (float) Protocol.INPUT_FULL_SCALE * video.getHeight();
+            float pointY = rootH / 2f + zoomPanY + kbdPanY + (videoY - video.getHeight() / 2f) * zoomScale;
+            float margin = KBD_FOLLOW_MARGIN_DP * getResources().getDisplayMetrics().density;
+            animateKeyboardPan(KeyboardPan.follow(kbdPanY, limit, pointY, kbdTop, margin));
+        } else {
+            applyZoomTransform();
+        }
+        if (!kbdHintShown && limit > 0f) {
+            kbdHintShown = true;
+            Toast.makeText(this, "Geser dua jari untuk melihat layar di balik keyboard", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void animateKeyboardPan(float target) {
+        cancelKeyboardPanAnimation();
+        if (target == kbdPanY) {
+            applyZoomTransform();
+            return;
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(kbdPanY, target);
+        animator.setDuration(180);
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator a) {
+                kbdPanY = (Float) a.getAnimatedValue();
+                applyZoomTransform();
+            }
+        });
+        kbdPanAnimator = animator;
+        animator.start();
+    }
+
+    private void cancelKeyboardPanAnimation() {
+        if (kbdPanAnimator != null) {
+            kbdPanAnimator.cancel();
+            kbdPanAnimator = null;
+        }
     }
 
     private void applyInputState(int state) {
@@ -2067,6 +2186,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             kbdDialog = dialog;
         }
         kbdOpen = true;
+        kbdTop = -1f;
+        kbdFollow = touchControlsMac() && !trackpadMode;
+        ui.removeCallbacks(kbdTopWatch);
+        ui.post(kbdTopWatch);
         kbdFab.setVisibility(View.GONE);
         kbdDialog.show();
         kbdInput.requestFocus();
@@ -2084,6 +2207,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void closeKeyboardBar() {
         kbdOpen = false;
+        ui.removeCallbacks(kbdTopWatch);
+        kbdTop = -1f;
+        kbdFollow = false;
+        cancelKeyboardPanAnimation();
+        if (kbdPanY != 0f) {
+            kbdPanY = 0f; // the keyboard drops away at once; the picture goes back with it
+            applyZoomTransform();
+        }
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (kbdInput != null) {
             // Hide using the dialog EditText's own window token BEFORE dismissing the dialog,

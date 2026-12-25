@@ -179,7 +179,8 @@ aplikasi terbuka.
 - Sampel sentuhan dikirim begitu datang dari panel sentuh, tanpa menunggu frame layar berikutnya.
 - Belum didukung: klik tengah.
 - **Zoom lokal (`1,0×–4,0×`):** aktif/mati lewat checkbox **Aktifkan zoom cubit (di layar tablet)** di panel sambung atau baris ke-2 HUD 3 jari (**`Zoom: Aktif / Mati`**, **`−`**, **`1,0×`** untuk reset, **`+`**). Mematikan zoom otomatis mengembalikan layar ke `1,0×`. (Catatan: gestur cubit berjalan saat kontrol sentuh aktif; tombol `−` / `1,0×` / `+` di HUD tetap bisa dipakai.)
-- **Keyboard virtual (khusus layar tablet):** aktifkan/matikan lewat tombol **Keyboard: Aktif / Mati** di HUD (ketuk 3 jari) atau centang di panel sambung. Saat aktif, **mengklik kolom input teks di Mac** (melalui deteksi *Accessibility* tanpa membaca isi teks) **otomatis memunculkan** *compose bar* + keyboard di tablet — tersedia juga tombol **`⌨`** di pojok kanan bawah untuk membukanya manual. Ketik di kotak pratinjau di atas keyboard (layar Mac di atasnya tetap terlihat utuh) → ketuk **Kirim** untuk mengetik teks ke kolom aktif di Mac (tersedia juga tombol `⌫` dan `↵`). Teks langsung dikosongkan setelah dikirim atau saat ditutup.
+- **Keyboard virtual (khusus layar tablet):** aktifkan/matikan lewat tombol **Keyboard: Aktif / Mati** di HUD (ketuk 3 jari) atau centang di panel sambung. Saat aktif, **mengklik kolom input teks di Mac** (melalui deteksi *Accessibility* tanpa membaca isi teks) **otomatis memunculkan** *compose bar* + keyboard di tablet — tersedia juga tombol **`⌨`** di pojok kanan bawah untuk membukanya manual. Ketik di kotak pratinjau di atas keyboard → ketuk **Kirim** untuk mengetik teks ke kolom aktif di Mac (tersedia juga tombol `⌫` dan `↵`). Teks langsung dikosongkan setelah dikirim atau saat ditutup.
+- **Melihat layar di balik keyboard:** selama keyboard terbuka, **geser dua jari** ke atas untuk menaikkan gambar Mac sampai bagian yang tertutup keyboard terlihat, dan ke bawah untuk menurunkannya lagi. Setelah gambar mentok, sisa geseran menggulir Mac seperti biasa. Di mode Sentuh, titik yang terakhir diketuk (misalnya kolom teks di bagian bawah layar) otomatis dinaikkan ke atas keyboard saat keyboard muncul. Ketukan tetap mendarat tepat di bagian gambar yang disentuh, dan gambar kembali ke posisi semula saat keyboard ditutup.
 - Mematikan kontrol sentuh: hapus centang **Sentuh layar mengontrol Mac** di tablet, atau jalankan host dengan `--no-input`.
 
 ### Kunci Mac (keyboard dan trackpad Mac dikunci, tablet tetap mengontrol)
@@ -224,7 +225,7 @@ Batasan:
   - Hasil di SM-T285: frame N baru keluar setelah frame N+1 masuk, apa pun isi SPS-nya (level, `max_dec_frame_buffering`, POC type 2 sudah dicoba).
 - **Uji sentuh tanpa menyentuh macOS:** jalankan `tabmon-host --test-pattern`, lalu sambungkan tablet.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
-  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
+  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
 - **Kabel USB (tanpa Wi-Fi / latensi paling stabil):**
   1. Nyalakan **USB debugging** di SM-T285 dan colokkan kabel USB ke Mac (pastikan `adb` terpasang di Android SDK / Homebrew).
   2. Di `TabMon.app`, nyalakan switch **Kabel USB (adb reverse)** (sebelum menekan switch utama) — atau via CLI: `tabmon-host --usb` (tambahkan `--usb-serial <serial>` bila lebih dari 1 perangkat adb terhubung).
@@ -232,7 +233,7 @@ Batasan:
   4. Di tablet, ketuk tombol **Kabel USB** lalu masukkan PIN (atau ketuk **Scan QR** dan arahkan ke tab `USB`). Transport otomatis dikunci ke **TCP** langsung lewat `adb reverse` (`~1 ms`), sedangkan mode `LAN`, `VPN`, dan `WSS` tetap berfungsi seperti biasa.
 - **Unit test:**
   - `cd mac-host && swift test` (101 test, termasuk 4 test mode kabel USB dan 13 test filter kunci Mac);
-  - `bash android-app/test.sh` (107 test): 28 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), dan 6 test pairing perangkat.
+  - `bash android-app/test.sh` (110 test): 28 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), 6 test pairing perangkat, dan 3 test geser layar di balik keyboard.
 
 ## Tuning Wi-Fi
 
@@ -308,6 +309,10 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - nyalakan Quick Tunnel di Mac (hotspot), sambungkan SM-T285 di Wi-Fi ketat (`STARBUCKS WIFI`, ZeroTier mati) ke `wss://*.trycloudflare.com` dengan passphrase ≥ 12 karakter;
   - verifikasi HUD menampilkan `WSS`, video jalan di `15/30 fps` & `0,5–1 Mbps`, sentuhan berfungsi, audio opsional jalan, dan reconnect pulih saat Wi-Fi dimatikan-nyalakan;
   - verifikasi `ws://example.com` dan PIN 6 digit ditolak saat memakai tunnel, dan mode LAN (`47910` + UDP) tetap normal.
+- [ ] **Keyboard tablet menutupi layar:**
+  - mode Sentuh: ketuk kolom teks di bagian bawah layar Mac, buka keyboard → kolom itu naik ke atas keyboard dan ketikan masuk ke sana;
+  - geser dua jari ke bawah/atas di atas keyboard → gambar turun/naik, lalu setelah mentok Mac ikut tergulir;
+  - ketuk sesuatu saat gambar sedang naik → klik mendarat di titik yang disentuh; tutup keyboard → gambar kembali penuh.
 - [ ] **Kunci Mac:**
   - `tabmon-host --lock-test`: keyboard, trackpad, klik, scroll dan tombol volume Mac diam; kursor tetap bergeser sendiri; Ctrl+C membuka kunci;
   - ulangi, buka dengan 5 klik cepat di trackpad;

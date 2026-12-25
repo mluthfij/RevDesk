@@ -29,6 +29,7 @@ mkdir -p "$OUT"
   "$SRC/QrPayload.java" \
   "$SRC/DevicePairing.java" \
   "$SRC/PairedMacsStore.java" \
+  "$SRC/KeyboardPan.java" \
   src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
   src/test/java/com/tabmon/client/ClientLoopbackTest.java \
   src/test/java/com/tabmon/client/TouchGesturesTest.java \
@@ -36,7 +37,8 @@ mkdir -p "$OUT"
   src/test/java/com/tabmon/client/SavedHostsTest.java \
   src/test/java/com/tabmon/client/WebSocketStreamTest.java \
   src/test/java/com/tabmon/client/QrPayloadTest.java \
-  src/test/java/com/tabmon/client/DevicePairingTest.java
+  src/test/java/com/tabmon/client/DevicePairingTest.java \
+  src/test/java/com/tabmon/client/KeyboardPanTest.java
 
 "$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
@@ -46,3 +48,4 @@ mkdir -p "$OUT"
 "$JAVA" -cp "$OUT" com.tabmon.client.WebSocketStreamTest
 "$JAVA" -cp "$OUT" com.tabmon.client.QrPayloadTest
 "$JAVA" -cp "$OUT" com.tabmon.client.DevicePairingTest
+"$JAVA" -cp "$OUT" com.tabmon.client.KeyboardPanTest
