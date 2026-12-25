@@ -166,6 +166,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private CheckBox autoConnectCheck;
     /** Replaced (never mutated) on the UI thread; read by the control thread for keys. */
     private volatile List<PairedMacsStore.Entry> pairedMacs = new ArrayList<>();
+    /** Paired Mac being connected by Sambung / auto-connect, until AUTH_OK: Bonjour may still find it elsewhere. */
+    private PairedMacsStore.Entry pairedTarget;
+    /** LAN paired Mac this stream belongs to: if the link drops, look for it over Bonjour again. */
+    private PairedMacsStore.Entry pairedSession;
+    /** How long Sambung waits for the Mac to show up over Bonjour before trying its saved address. */
+    private static final long PAIRED_DISCOVERY_WAIT_MS = 3_000;
+    private final Runnable pairedFallback = new Runnable() {
+        @Override
+        public void run() {
+            PairedMacsStore.Entry entry = pairedTarget;
+            if (entry == null || streaming) return;
+            if (entry.lastHost.isEmpty()) {
+                // Keep waiting: discovery connects as soon as the Mac appears.
+                showInfo(entry.name + " belum terlihat di jaringan. Pastikan TabMon menyala di Mac; tablet menyambung otomatis begitu Mac muncul.");
+                return;
+            }
+            connectPairedAt(entry, entry.lastHost, entry.lastPort);
+        }
+    };
     private TextView pinLabel;
     private EditText pinInput;
     private CheckBox remoteCheck;
@@ -799,18 +818,58 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return id;
     }
 
+    /**
+     * Sambung on a paired Mac. A Mac last reached on the LAN is looked up over Bonjour first, so a new
+     * DHCP address does not leave the tablet knocking on yesterday's IP; the saved address is the
+     * fallback, and a Mac that shows up elsewhere while that attempt is still connecting takes over.
+     */
     private void connectToPaired(PairedMacsStore.Entry entry) {
-        if (entry.lastHost.isEmpty()) {
-            showInfo("Belum ada alamat untuk " + entry.name + ". Pilih Mac atau isi alamat, lalu Hubungkan tanpa PIN.");
+        ui.removeCallbacks(pairedFallback);
+        pairedTarget = null;
+        if (!PairedMacsStore.findsOnLan(entry)) {
+            if (entry.lastHost.isEmpty()) {
+                showInfo("Belum ada alamat untuk " + entry.name + ". Pilih Mac atau isi alamat, lalu Hubungkan tanpa PIN.");
+                return;
+            }
+            connectPairedAt(entry, entry.lastHost, entry.lastPort);
             return;
         }
-        hostInput.setText(entry.lastHost);
-        portInput.setText(String.valueOf(entry.lastPort));
+        pairedTarget = entry;
+        DiscoveryClient.DiscoveredHost found = discoveredFor(entry);
+        if (found != null) {
+            connectPairedAt(entry, found.host, found.port);
+            return;
+        }
+        if (!streaming) {
+            if (!discovery.isRunning()) discovery.start(this); // keeps the list it already has
+            showInfo("Mencari " + entry.name + " di jaringan…");
+        }
+        ui.postDelayed(pairedFallback, PAIRED_DISCOVERY_WAIT_MS);
+    }
+
+    private DiscoveryClient.DiscoveredHost discoveredFor(PairedMacsStore.Entry entry) {
+        for (DiscoveryClient.DiscoveredHost host : hosts.values()) {
+            if (PairedMacsStore.matchesDiscovered(entry, host.hostIdHex, host.name)) return host;
+        }
+        return null;
+    }
+
+    private void connectPairedAt(PairedMacsStore.Entry entry, String host, int port) {
+        ui.removeCallbacks(pairedFallback);
+        boolean lan = PairedMacsStore.findsOnLan(entry);
+        hostInput.setText(host);
+        portInput.setText(String.valueOf(port));
         remoteCheck.setChecked(entry.remotePreset);
         if ("USB".equals(entry.lastKind) || "WSS".equals(entry.lastKind)) transportGroup.check(R.id.transportTcp);
         syncEndpointMode(false);
         pinInput.setText("");
         onConnectClicked();
+        if (lan && streaming) {
+            // startStreaming stopped discovery; keep listening until AUTH_OK in case the Mac moved.
+            pairedTarget = entry;
+            pairedSession = entry;
+            discovery.start(this);
+        }
     }
 
     private void renderPairedMacs() {
@@ -1087,6 +1146,22 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onServiceFound(DiscoveryClient.DiscoveredHost host) {
         hosts.put(host.name, host);
+        PairedMacsStore.Entry target = pairedTarget;
+        if (target != null && PairedMacsStore.matchesDiscovered(target, host.hostIdHex, host.name)) {
+            if (!streaming) {
+                connectPairedAt(target, host.host, host.port);
+                return;
+            }
+            Request r = request;
+            boolean elsewhere = r != null && !(host.host.equals(r.endpoint.host) && host.port == r.endpoint.port);
+            if (elsewhere && !control.isAuthenticated()) {
+                // Still knocking on the saved address while the Mac answers here: switch.
+                stopStreaming(null, false);
+                connectPairedAt(target, host.host, host.port);
+                return;
+            }
+        }
+        if (streaming) return; // listening only for the paired Mac; the panel is hidden
         renderHosts();
         if (hosts.size() == 1 && hostInput.getText().toString().trim().isEmpty()) fillHost(host);
     }
@@ -1176,6 +1251,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void stopStreaming(String error, boolean showPanel) {
         boolean wasStreaming = streaming;
+        pairedTarget = null;
+        pairedSession = null;
+        ui.removeCallbacks(pairedFallback);
         closeKeyboardBar();
         stopTouch(); // releases anything held on the Mac before DISCONNECT goes out
         streaming = false;
@@ -1232,10 +1310,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         long silenceLimit = request.remoteMode ? REMOTE_UDP_SILENCE_FALLBACK_NS : UDP_SILENCE_FALLBACK_NS;
         if (System.nanoTime() - configAt < silenceLimit || receiver.bytesReceived() > udpBytesAtVideoConfig) return false;
         Toast.makeText(this, "Paket UDP tidak sampai ke tablet. Beralih ke TCP.", Toast.LENGTH_LONG).show();
-        Request fallback = request.withTcp();
-        stopStreaming(null, false);
-        startStreaming(fallback);
+        restartStreaming(request.withTcp());
         return true;
+    }
+
+    /** Internal restart (UDP → TCP fallback): the same session, so it stays tied to its paired Mac. */
+    private void restartStreaming(Request next) {
+        PairedMacsStore.Entry paired = pairedSession;
+        stopStreaming(null, false);
+        startStreaming(next);
+        pairedSession = paired;
     }
 
     private void updateHud() {
@@ -1577,6 +1661,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         break;
                     case ControlClient.STATE_RECONNECTING:
                         showOverlay("Koneksi terputus: " + detail);
+                        if (pairedSession != null && pairedTarget == null) {
+                            // The Mac app may come back on a new address (restart, new DHCP lease).
+                            pairedTarget = pairedSession;
+                            if (!discovery.isRunning()) discovery.start(MainActivity.this);
+                        }
                         break;
                     default:
                         stopStreaming("Koneksi berhenti.", true);
@@ -1600,11 +1689,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (streaming && request != null) {
-                            Request fallback = request.withTcp();
-                            stopStreaming(null, false);
-                            startStreaming(fallback);
-                        }
+                        if (streaming && request != null) restartStreaming(request.withTcp());
                     }
                 });
                 return;
@@ -1617,6 +1702,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void run() {
                 video.getHolder().setFixedSize(session.width, session.height);
                 layoutVideo();
+                if (pairedTarget != null) {
+                    pairedTarget = null;
+                    discovery.stop(); // found it: no more listening while streaming
+                }
                 applyInputState(session.inputState);
                 if (Protocol.isLocked(lockState)) {
                     // A reconnect is a new session: the host released the lock when the old one dropped.

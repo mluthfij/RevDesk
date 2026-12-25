@@ -69,6 +69,22 @@ public final class PairedMacsStore {
         return "LAN";
     }
 
+    /**
+     * Whether a Mac found over Bonjour is this paired Mac. Hosts that advertise their pairing id
+     * ({@code id} in the TXT record) match on it; older hosts fall back to the Bonjour name, which
+     * is the name the Mac reported when it was paired.
+     */
+    public static boolean matchesDiscovered(Entry entry, String discoveredIdHex, String serviceName) {
+        if (entry == null) return false;
+        if (discoveredIdHex != null && !discoveredIdHex.isEmpty()) return discoveredIdHex.equalsIgnoreCase(entry.hostIdHex);
+        return serviceName != null && serviceName.trim().equals(entry.name);
+    }
+
+    /** Only Macs last reached on the LAN can be found over Bonjour; USB, VPN and WSS go straight to the saved endpoint. */
+    public static boolean findsOnLan(Entry entry) {
+        return entry != null && (entry.lastKind.isEmpty() || "LAN".equals(entry.lastKind));
+    }
+
     public static Entry find(List<Entry> entries, String hostIdHex) {
         for (Entry e : entries) if (e.hostIdHex.equals(hostIdHex)) return e;
         return null;

@@ -15,6 +15,7 @@ public final class DevicePairingTest {
         challengeAndAuthOkParsing();
         storeRoundTripAndOrdering();
         kindOfEndpoints();
+        discoveredMacMatching();
         System.out.println("OK: " + passed + " device pairing tests passed");
     }
 
@@ -98,6 +99,27 @@ public final class DevicePairingTest {
         check("VPN".equals(PairedMacsStore.kindOf(Protocol.parseEndpoint("10.213.157.167", 47910), true)), "remote");
         check("WSS".equals(PairedMacsStore.kindOf(Protocol.parseEndpoint("wss://a.example.com", 443), false)), "wss");
         ok("connection kind labels");
+    }
+
+    private static void discoveredMacMatching() {
+        String key = DevicePairing.hex(new byte[32]);
+        String id = DevicePairing.hex(seq(0x10));
+        PairedMacsStore.Entry home = new PairedMacsStore.Entry(id, "TabMon @ Upi", key, 1, 1, "192.168.1.40", 47910, "LAN", false);
+        // New hosts advertise their pairing id: it decides, whatever the Bonjour name or address.
+        check(PairedMacsStore.matchesDiscovered(home, id, "TabMon @ Upi"), "same id");
+        check(PairedMacsStore.matchesDiscovered(home, id.toUpperCase(java.util.Locale.US), "Renamed"), "id beats name, any case");
+        check(!PairedMacsStore.matchesDiscovered(home, DevicePairing.hex(seq(0x20)), "TabMon @ Upi"), "other id, same name");
+        // Older hosts: fall back to the name the Mac reported when it was paired.
+        check(PairedMacsStore.matchesDiscovered(home, "", "TabMon @ Upi"), "name fallback");
+        check(!PairedMacsStore.matchesDiscovered(home, "", "TabMon @ Kantor"), "other name");
+        check(!PairedMacsStore.matchesDiscovered(null, id, "x"), "no entry");
+        // Only LAN Macs are looked up over Bonjour.
+        check(PairedMacsStore.findsOnLan(home), "lan entry");
+        check(PairedMacsStore.findsOnLan(new PairedMacsStore.Entry(id, "Mac", key, 1, 1, "", 0, "", false)), "never connected");
+        check(!PairedMacsStore.findsOnLan(home.withLastEndpoint("127.0.0.1", 47910, "USB", false, 2)), "usb");
+        check(!PairedMacsStore.findsOnLan(home.withLastEndpoint("100.70.1.2", 47910, "VPN", true, 2)), "vpn");
+        check(!PairedMacsStore.findsOnLan(home.withLastEndpoint("wss://a.example.com", 443, "WSS", true, 2)), "wss");
+        ok("paired Mac matched to Bonjour by id, name fallback, LAN only");
     }
 
     private static void check(boolean condition, String what) {

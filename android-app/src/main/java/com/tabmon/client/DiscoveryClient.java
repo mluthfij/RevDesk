@@ -8,7 +8,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Finds running tabmon-host instances over DNS-SD ({@code _tabmon._tcp}) with NsdManager.
@@ -26,11 +29,14 @@ public final class DiscoveryClient {
         public final String name;
         public final String host;
         public final int port;
+        /** The Mac's pairing id from the TXT record ({@code id}), or "" for hosts that predate it. */
+        public final String hostIdHex;
 
-        public DiscoveredHost(String name, String host, int port) {
+        public DiscoveredHost(String name, String host, int port, String hostIdHex) {
             this.name = name;
             this.host = host;
             this.port = port;
+            this.hostIdHex = hostIdHex == null ? "" : hostIdHex;
         }
 
         @Override
@@ -129,6 +135,11 @@ public final class DiscoveryClient {
         }
     }
 
+    /** Discovery is registered and reporting to a listener. */
+    public boolean isRunning() {
+        return discovery != null && listener != null;
+    }
+
     public void stop() {
         generation++;
         queue.clear();
@@ -146,6 +157,20 @@ public final class DiscoveryClient {
             multicastLock = null;
         }
         listener = null;
+    }
+
+    /** TXT {@code id}: 32 hex characters, else "". */
+    private static String hostIdOf(NsdServiceInfo info) {
+        try {
+            Map<String, byte[]> attributes = info.getAttributes();
+            byte[] raw = attributes == null ? null : attributes.get("id");
+            if (raw == null) return "";
+            String id = new String(raw, StandardCharsets.US_ASCII).trim();
+            byte[] bytes = DevicePairing.unhex(id);
+            return bytes != null && bytes.length == DevicePairing.ID_SIZE ? id.toLowerCase(Locale.US) : "";
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 
     // resolveService()/getHost() are deprecated from API 34, but they are the only resolve API on
@@ -192,8 +217,8 @@ public final class DiscoveryClient {
                             resolving = false;
                             InetAddress address = info.getHost();
                             if (address != null && listener != null) {
-                                listener.onServiceFound(
-                                        new DiscoveredHost(info.getServiceName(), address.getHostAddress(), info.getPort()));
+                                listener.onServiceFound(new DiscoveredHost(
+                                        info.getServiceName(), address.getHostAddress(), info.getPort(), hostIdOf(info)));
                             }
                             resolveNext();
                         }
