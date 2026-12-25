@@ -195,7 +195,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         activeTunnelPort = resolvedTunnelPort
         server = ControlServer(
             port: config.port, pin: config.pin, serviceName: config.serviceName,
-            txtRecord: ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"],
+            txtRecord: Self.txtRecord(config),
             remoteMode: config.remoteMode || config.tunnelMode != .off,
             tunnelPort: resolvedTunnelPort,
             pairing: config.pairedDevices)
@@ -206,6 +206,14 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                 self.server.sendShowKeyboard(sessionId: sessionId)
             }
         }
+    }
+
+    /// Bonjour TXT. `id` is this Mac's pairing id (already sent in clear in CHALLENGE), so a paired
+    /// tablet finds its Mac at whatever address DHCP gave it today instead of a stale saved IP.
+    static func txtRecord(_ config: HostConfiguration) -> [String: String] {
+        var txt = ["v": "\(ProtocolConstants.version)", "w": "\(config.width)", "h": "\(config.height)"]
+        if let paired = config.pairedDevices { txt["id"] = DevicePairing.hex(paired.hostId) }
+        return txt
     }
 
     // MARK: - Lifecycle (main queue)
