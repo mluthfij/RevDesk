@@ -26,8 +26,11 @@ import android.view.Choreographer;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.InputDevice;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -258,6 +261,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     /** Last input state explained in a toast since the user pressed Connect. */
     private int announcedInputState = -1;
     private boolean gestureFrameScheduled;
+    /** The host presses physical keys forwarded from a Bluetooth keyboard (FEATURE_HARDWARE_KEYBOARD). */
+    private boolean hostTakesHardwareKeys;
+    /** macOS key codes the tablet sent as pressed and not yet released. */
+    private final java.util.Set<Integer> heldMacKeys = new java.util.HashSet<>();
+    private MouseInput mouse;
 
     // Written by network threads.
     private volatile int videoWidth = Protocol.DEFAULT_WIDTH;
@@ -326,6 +334,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         audioPlayer = new AudioPlayer();
         discovery = new DiscoveryClient(this);
         wifiLock = createWifiLock();
+        mouse = new MouseInput(mouseSink);
         gestures = new TouchGestures(touchSink, ViewConfiguration.get(this).getScaledTouchSlop(),
                 ViewConfiguration.getLongPressTimeout(), getResources().getDisplayMetrics().density);
 
@@ -405,6 +414,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (imm != null) imm.showSoftInput(pinInput, InputMethodManager.SHOW_IMPLICIT);
                 showInfo(getString(R.string.usb_hint));
+            }
+        });
+        findViewById(R.id.bluetoothButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, BluetoothActivity.class));
             }
         });
         findViewById(R.id.scanQrButton).setOnClickListener(new View.OnClickListener() {
@@ -642,6 +657,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        // A system shortcut or dialog took the keys: their releases will never reach us.
+        if (!hasFocus && streaming) releaseHardwareInput();
         if (hasFocus && streaming) enterImmersive();
     }
 
@@ -1236,6 +1253,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         lockState = Protocol.LOCK_UNAVAILABLE;
         updateLockBadge();
         gestures.setSwipeTracking(false);
+        hostTakesHardwareKeys = false;
+        setVideoPointerHidden(true);
         audioPlayer.stop();
         discovery.stop();
         panel.setVisibility(View.GONE);
@@ -1274,7 +1293,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ui.removeCallbacks(pairedFallback);
         closeKeyboardBar();
         stopTouch(); // releases anything held on the Mac before DISCONNECT goes out
+        releaseHardwareInput();
         streaming = false;
+        hostTakesHardwareKeys = false;
+        setVideoPointerHidden(false);
         inputState = Protocol.INPUT_UNAVAILABLE;
         audioState = Protocol.AUDIO_UNAVAILABLE;
         lockState = Protocol.LOCK_UNAVAILABLE; // the host unlocks the Mac when the tablet leaves
@@ -1384,6 +1406,123 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void toggleHud() {
         if (streaming) hud.setVisibility(hud.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
     }
+
+    // ---- Bluetooth / USB keyboard and mouse (main thread) ----
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (forwardHardwareKey(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (forwardMouse(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (forwardMouse(event)) return true;
+        return super.dispatchTouchEvent(event);
+    }
+
+    /** Keys from a physical keyboard go to the Mac key by key, unless the compose bar is open to type into. */
+    private boolean forwardHardwareKey(KeyEvent e) {
+        if (!streaming) return false;
+        // A mouse's right button arrives as Back when nothing takes it: never end the stream for it.
+        if (e.getKeyCode() == KeyEvent.KEYCODE_BACK && e.isFromSource(InputDevice.SOURCE_MOUSE)) return true;
+        if (!hostTakesHardwareKeys || !touchControlsMac() || kbdOpen) return false;
+        if ((e.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0 || !isTypingKeyboard(e)) return false;
+        int action = e.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
+        boolean swap = prefs.getBoolean(BluetoothActivity.PREF_SWAP_CTRL_CMD, BluetoothActivity.SWAP_CTRL_CMD_DEFAULT);
+        int mac = HardwareKeys.macKeyCode(e.getKeyCode(), swap);
+        if (mac < 0) return false; // volume, media, Home…: the tablet's
+        boolean down = action == KeyEvent.ACTION_DOWN;
+        if (down) heldMacKeys.add(mac);
+        else heldMacKeys.remove(mac);
+        control.sendHardwareKey(down, down && e.getRepeatCount() > 0, mac, HardwareKeys.modifiers(e.getMetaState(), swap));
+        return true;
+    }
+
+    /** A full keyboard (Bluetooth / USB), or adb's virtual one; not the tablet's own buttons. */
+    private static boolean isTypingKeyboard(KeyEvent e) {
+        if (!e.isFromSource(InputDevice.SOURCE_KEYBOARD)) return false;
+        if (e.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) return true;
+        InputDevice device = e.getDevice();
+        return device != null && !device.isVirtual() && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+    }
+
+    /** A physical mouse points, clicks and scrolls on the Mac where it is over the picture. */
+    private boolean forwardMouse(MotionEvent e) {
+        if (!streaming || !touchControlsMac() || !e.isFromSource(InputDevice.SOURCE_MOUSE)) return false;
+        // Clicks on the HUD, the keyboard button or the lock badge still work them on the tablet.
+        if (!mouse.isPressed() && hitsTabletControl(e.getX(), e.getY())) return false;
+        int x = mapScreenWireX(Protocol.toInputPosition(e.getX(), root.getWidth()));
+        int y = mapScreenWireY(Protocol.toInputPosition(e.getY(), root.getHeight()));
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_SCROLL:
+                mouse.onWheel(x, y, e.getAxisValue(MotionEvent.AXIS_VSCROLL), e.getAxisValue(MotionEvent.AXIS_HSCROLL));
+                break;
+            case MotionEvent.ACTION_HOVER_EXIT:
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                mouse.cancel();
+                break;
+            default:
+                int buttons = e.getButtonState();
+                int action = e.getActionMasked();
+                // Some mice (and adb's injected ones) report contact without a button: a left press.
+                if (buttons == 0 && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE)) {
+                    buttons = MouseInput.BUTTON_PRIMARY;
+                }
+                mouse.onSample(x, y, buttons);
+        }
+        return true;
+    }
+
+    private boolean hitsTabletControl(float x, float y) {
+        return hits(hud, x, y) || hits(kbdFab, x, y) || hits(lockBadge, x, y);
+    }
+
+    private final int[] hitLoc = new int[2];
+    private final int[] rootLoc = new int[2];
+
+    private boolean hits(View v, float x, float y) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return false;
+        v.getLocationInWindow(hitLoc);
+        root.getLocationInWindow(rootLoc);
+        float left = hitLoc[0] - rootLoc[0];
+        float top = hitLoc[1] - rootLoc[1];
+        return x >= left && x < left + v.getWidth() && y >= top && y < top + v.getHeight();
+    }
+
+    /** The Mac draws its own cursor in the picture: Android's arrow on top would be a second one. */
+    private void setVideoPointerHidden(boolean hidden) {
+        if (Build.VERSION.SDK_INT < 24) return;
+        video.setPointerIcon(hidden ? PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL) : null);
+    }
+
+    /** Lifts every key and mouse button still held on the Mac. */
+    private void releaseHardwareInput() {
+        if (mouse != null) mouse.cancel();
+        if (heldMacKeys.isEmpty()) return;
+        for (Integer code : heldMacKeys) control.sendHardwareKey(false, false, code, 0);
+        heldMacKeys.clear();
+    }
+
+    private final MouseInput.Sink mouseSink = new MouseInput.Sink() {
+        @Override
+        public void pointer(int action, int button, int x, int y) {
+            control.sendPointer(action, button, x, y);
+        }
+
+        @Override
+        public void scroll(int phase, int dx, int dy, int x, int y) {
+            control.sendScroll(phase, dx, dy, x, y);
+        }
+    };
 
     // ---- Touch control (main thread) ----
 
@@ -1887,6 +2026,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if (!streaming) return;
                 // Spaces and Mission Control now follow three fingers instead of jumping once.
                 gestures.setSwipeTracking((features & Protocol.FEATURE_SWIPE_TRACKING) != 0);
+                // A Bluetooth keyboard on the tablet may now type on the Mac key by key.
+                hostTakesHardwareKeys = (features & Protocol.FEATURE_HARDWARE_KEYBOARD) != 0;
             }
         });
     }
