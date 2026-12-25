@@ -619,7 +619,9 @@ final class HardwareKeyProtocolTests: XCTestCase {
     func testMouseAcceleration() {
         XCTAssertEqual(MouseAcceleration.points(dx: 0, dy: 0).dx, 0)
         let flat = MouseAcceleration.points(dx: 5, dy: 0, scaling: 0)
-        XCTAssertEqual(flat.dx, 5, accuracy: 1e-9)
+        XCTAssertEqual(flat.dx, 5 * MouseAcceleration.baseGain, accuracy: 1e-9)
+        let top = MouseAcceleration.points(dx: 40, dy: 0).dx / 40
+        XCTAssertLessThan(top, 2, "never more than 2 pt per count at the default speed")
         let slow = MouseAcceleration.points(dx: 1, dy: 0).dx
         let fast = MouseAcceleration.points(dx: 30, dy: 0).dx / 30
         XCTAssertGreaterThan(fast, slow, "fast hands get more points per count")

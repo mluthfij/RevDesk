@@ -1069,13 +1069,18 @@ public enum MouseAcceleration {
     /// Speed (counts per report) past which the gain stops growing.
     public static let speedCap = 40.0
 
+    /// Points per count when the hand barely moves (a ~1000 dpi mouse at ~80 reports a second).
+    public static let baseGain = 0.6
+
     /// Points to move for one report of (dx, dy) counts. `scaling` 0…3 like System Settings;
-    /// at 0 the mouse moves 1 point per count, unaccelerated.
+    /// at 0 the mouse moves `baseGain` points per count, unaccelerated. Measured 2026-12-25 on a
+    /// BT5.1 mouse: with a gain growing to ~4.4 the cursor crossed 1280 pt in under half a
+    /// second; this curve tops out near 1.6 pt per count at macOS' default tracking speed.
     public static func points(dx: Int16, dy: Int16, scaling: Double = defaultScaling) -> (dx: Double, dy: Double) {
         let speed = hypot(Double(dx), Double(dy))
         guard speed > 0 else { return (0, 0) }
         let s = max(0, min(scaling, 3))
-        let gain = 1 + s * min(speed, speedCap) / 8
+        let gain = baseGain * (1 + s * min(speed, speedCap) / 16)
         return (Double(dx) * gain, Double(dy) * gain)
     }
 
