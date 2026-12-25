@@ -35,6 +35,7 @@ public final class ClientLoopbackTest {
         run("audio: CAP_AUDIO, SET_AUDIO, AUDIO_STATUS, TCP and UDP TA frames", ClientLoopbackTest::audioSession);
         run("remote mode: passphrase auth and WAN connect parameters", ClientLoopbackTest::remotePassphraseSession);
         run("websocket tunnel: passphrase enforced, full TM round-trip over RFC 6455", ClientLoopbackTest::wsTunnelSession);
+        run("all-in-one routes: a dead route falls through to the next one at once", ClientLoopbackTest::multiRouteFallback);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -265,6 +266,32 @@ public final class ClientLoopbackTest {
             } finally {
                 control.disconnect();
                 receiver.close();
+            }
+        }
+    }
+
+    static void multiRouteFallback() throws Exception {
+        int deadPort;
+        try (ServerSocket probe = new ServerSocket(0, 1, LOCALHOST)) {
+            deadPort = probe.getLocalPort(); // closed again: connection refused, like an unplugged USB route
+        }
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
+            Events events = new Events();
+            ControlClient control = new ControlClient(null);
+            java.util.List<ControlClient.Route> routes = java.util.Arrays.asList(
+                    new ControlClient.Route(Protocol.parseEndpoint("127.0.0.1", deadPort), true, false),
+                    new ControlClient.Route(Protocol.parseEndpoint("127.0.0.1", server.getLocalPort()), true, false));
+            long started = System.nanoTime();
+            control.connect(routes, PIN, 0, 1280, 800, 30, 1500, false, false, events);
+            server.setSoTimeout(3_000);
+            try (HostSide host = new HostSide(server.accept())) {
+                check(System.nanoTime() - started < 1_500_000_000L, "second route tried without a backoff");
+                host.handshake(Protocol.TRANSPORT_TCP);
+                events.await("auth");
+                ControlClient.Route used = control.currentRoute();
+                assertEq(used.endpoint.port, server.getLocalPort(), "current route is the one that worked");
+            } finally {
+                control.disconnect();
             }
         }
     }

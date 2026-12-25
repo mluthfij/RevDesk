@@ -12,6 +12,9 @@ import java.net.NoRouteToHostException;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -77,6 +80,8 @@ public final class ControlClient {
 
     static final int CONNECT_TIMEOUT_MS = 5_000;
     static final int REMOTE_CONNECT_TIMEOUT_MS = 10_000;
+    static final int MULTI_ROUTE_CONNECT_TIMEOUT_MS = 2_500;
+    static final int MULTI_ROUTE_VPN_CONNECT_TIMEOUT_MS = 4_000;
     static final long HANDSHAKE_TIMEOUT_NS = 5_000_000_000L;
     static final long REMOTE_HANDSHAKE_TIMEOUT_NS = 20_000_000_000L;
     static final int READ_TICK_MS = 250;
@@ -138,33 +143,71 @@ public final class ControlClient {
         connect(endpoint, secret, udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps, preferTcp, touchInput, audioCap, remoteMode, listener);
     }
 
+    /** One way to reach the Mac (USB, LAN, VPN or WSS) with its transport settings. */
+    public static final class Route {
+        public final Protocol.Endpoint endpoint;
+        public final boolean tcp;
+        public final boolean remote;
+
+        public Route(Protocol.Endpoint endpoint, boolean tcp, boolean remote) {
+            this.endpoint = endpoint;
+            this.tcp = endpoint.useWebSocket || tcp;
+            this.remote = endpoint.useWebSocket || remote;
+        }
+    }
+
     public void connect(Protocol.Endpoint endpoint, String secret, int udpPort, int reqWidth, int reqHeight, int reqFps,
             int reqBitrateKbps, boolean preferTcp, boolean touchInput, boolean audioCap, boolean remoteMode, Listener listener) {
         if (endpoint == null) {
             throw new IllegalArgumentException("Endpoint tidak boleh kosong");
         }
+        connect(Collections.singletonList(new Route(endpoint, preferTcp, remoteMode)), secret, udpPort, reqWidth,
+                reqHeight, reqFps, reqBitrateKbps, touchInput, audioCap, listener);
+    }
+
+    /**
+     * Connects over the first route that works, trying them in order (e.g. USB, LAN, VPN, WSS from an
+     * all-in-one QR). After AUTH_OK it stays on that route; when it drops, that route is retried
+     * first and the others after it.
+     */
+    public void connect(List<Route> candidates, String secret, int udpPort, int reqWidth, int reqHeight, int reqFps,
+            int reqBitrateKbps, boolean touchInput, boolean audioCap, Listener listener) {
+        if (candidates == null || candidates.isEmpty()) {
+            throw new IllegalArgumentException("Endpoint tidak boleh kosong");
+        }
         boolean keyOnly = pairingKeys != null && (secret == null || secret.isEmpty());
+        List<Route> routes = new ArrayList<>();
         if (keyOnly) {
             secret = "";
-        } else if (endpoint.useWebSocket) {
-            if (!Protocol.isValidTunnelSecret(secret)) {
-                throw new IllegalArgumentException("Passphrase tunnel harus 12-128 karakter tanpa karakter kontrol");
+            routes.addAll(candidates);
+        } else {
+            for (Route r : candidates) {
+                if (r.endpoint.useWebSocket ? Protocol.isValidTunnelSecret(secret) : Protocol.isValidSecret(secret)) {
+                    routes.add(r);
+                }
             }
-        } else if (!Protocol.isValidSecret(secret)) {
-            throw new IllegalArgumentException("Secret must be a 6-digit PIN or 12-128 char passphrase");
+        }
+        if (routes.isEmpty()) {
+            throw new IllegalArgumentException(candidates.get(0).endpoint.useWebSocket
+                    ? "Passphrase tunnel harus 12-128 karakter tanpa karakter kontrol"
+                    : "Secret must be a 6-digit PIN or 12-128 char passphrase");
         }
         disconnect();
-        boolean forceTcp = endpoint.useWebSocket || preferTcp;
-        boolean forceRemote = endpoint.useWebSocket || remoteMode;
         // Locking the Mac only makes sense while the tablet's touches drive it.
         int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING
                         | Protocol.CAP_HARDWARE_KEYBOARD | Protocol.CAP_MOUSE_REL : 0)
                 | (audioCap ? Protocol.CAP_AUDIO : 0)
                 | (pairingKeys != null ? DevicePairing.CAP_PAIRING : 0);
-        Connection connection = new Connection(endpoint, secret, forceTcp ? 0 : udpPort, reqWidth, reqHeight,
-                reqFps, reqBitrateKbps, forceTcp, caps, forceRemote, listener);
+        Connection connection = new Connection(Collections.unmodifiableList(routes), secret, udpPort, reqWidth,
+                reqHeight, reqFps, reqBitrateKbps, caps, listener);
         current = connection;
         connection.start();
+    }
+
+    /** The route the current connection is using (the one that authenticated, once connected). */
+    public Route currentRoute() {
+        Connection c = current;
+        return c == null ? null : c.routes.get(c.routeIndex);
     }
 
     /** Sends DISCONNECT (if authenticated) and stops reconnecting. Listener calls stop. */
@@ -268,18 +311,22 @@ public final class ControlClient {
     }
 
     private final class Connection implements Runnable {
-        private final Protocol.Endpoint endpoint;
-        private final String host;
-        private final int port;
+        final List<Route> routes;
+        volatile int routeIndex;
+        private final int boundUdpPort;
+        // The current route's settings (see useRoute).
+        private volatile Protocol.Endpoint endpoint;
+        private volatile String host;
+        private volatile int port;
+        private volatile int udpPort;
+        private volatile boolean preferTcp;
+        private volatile boolean remoteMode;
         private final String pin;
-        private final int udpPort;
         private final int reqWidth;
         private final int reqHeight;
         private volatile int reqFps;
         private volatile int reqBitrateKbps;
-        private final boolean preferTcp;
         private final int capabilities;
-        private final boolean remoteMode;
         private final Listener listener;
 
         private final Thread reader;
@@ -301,20 +348,17 @@ public final class ControlClient {
         private long tcpLastDelivered;
         private boolean tcpAwaitingKeyframe;
 
-        Connection(Protocol.Endpoint endpoint, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
-                int reqBitrateKbps, boolean preferTcp, int capabilities, boolean remoteMode, Listener listener) {
-            this.endpoint = endpoint;
-            this.host = endpoint.host;
-            this.port = endpoint.port;
+        Connection(List<Route> routes, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
+                int reqBitrateKbps, int capabilities, Listener listener) {
+            this.routes = routes;
+            this.boundUdpPort = udpPort;
+            useRoute(0);
             this.pin = pin;
-            this.udpPort = udpPort;
             this.reqWidth = reqWidth;
             this.reqHeight = reqHeight;
             this.reqFps = reqFps;
             this.reqBitrateKbps = reqBitrateKbps;
-            this.preferTcp = preferTcp;
             this.capabilities = capabilities;
-            this.remoteMode = remoteMode;
             this.listener = listener;
             reader = new Thread(this, "tabmon-control");
             writer = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
@@ -367,10 +411,22 @@ public final class ControlClient {
             reader.interrupt();
         }
 
+        private void useRoute(int index) {
+            Route r = routes.get(index);
+            routeIndex = index;
+            endpoint = r.endpoint;
+            host = r.endpoint.host;
+            port = r.endpoint.port;
+            preferTcp = r.tcp;
+            remoteMode = r.remote;
+            udpPort = r.tcp ? 0 : boundUdpPort;
+        }
+
         @Override
         public void run() {
             threadConfigurator.configure(ThreadConfigurator.CONTROL);
             int failures = 0;
+            int roundStart = 0;
             while (!stopped) {
                 String reason;
                 boolean wasAuthenticated = false;
@@ -390,7 +446,19 @@ public final class ControlClient {
                     if (!userStopped || !wasAuth) closeSocket();
                 }
                 if (stopped) break;
-                if (wasAuthenticated) failures = 0;
+                if (wasAuthenticated) {
+                    failures = 0;
+                    roundStart = routeIndex;
+                } else if (routes.size() > 1) {
+                    // Not reachable this way (other network, cable out…): try the next route now and
+                    // back off only after a whole round failed.
+                    int next = (routeIndex + 1) % routes.size();
+                    useRoute(next);
+                    if (next != roundStart) {
+                        notifyState(STATE_RECONNECTING, reason + " — mencoba " + routeLabel(routes.get(next)) + "…");
+                        continue;
+                    }
+                }
                 long[] backoff = remoteMode ? REMOTE_BACKOFF_MS : BACKOFF_MS;
                 long delay = backoff[Math.min(failures, backoff.length - 1)];
                 failures++;
@@ -407,7 +475,13 @@ public final class ControlClient {
         /** One TCP or WebSocket connection. Returns true if it got as far as AUTH_OK. */
         private boolean session() throws IOException {
             notifyState(STATE_CONNECTING, endpoint.useWebSocket ? endpoint.displayHost() : host + ":" + port);
-            int connectTimeout = remoteMode ? REMOTE_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
+            // With other routes to fall back on, an unreachable LAN address should not hold things up.
+            // A VPN address whose overlay is down (ZeroTier off on the tablet) only times out, so it
+            // gets a few seconds before WSS is tried; WSS itself keeps the full remote timeout.
+            boolean multi = routes.size() > 1;
+            int connectTimeout = endpoint.useWebSocket || !multi
+                    ? (remoteMode ? REMOTE_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS)
+                    : (remoteMode ? MULTI_ROUTE_VPN_CONNECT_TIMEOUT_MS : MULTI_ROUTE_CONNECT_TIMEOUT_MS);
             long handshakeTimeout = remoteMode ? REMOTE_HANDSHAKE_TIMEOUT_NS : HANDSHAKE_TIMEOUT_NS;
             long deadAfter = remoteMode ? REMOTE_DEAD_AFTER_NS : DEAD_AFTER_NS;
             long pingInterval = remoteMode ? REMOTE_PING_INTERVAL_MS : PING_INTERVAL_MS;
@@ -709,6 +783,13 @@ public final class ControlClient {
 
     static long nowMs() {
         return System.nanoTime() / 1_000_000L;
+    }
+
+    static String routeLabel(Route r) {
+        Protocol.Endpoint e = r.endpoint;
+        if (e.useWebSocket) return "WSS " + e.displayHost();
+        if (Protocol.isLoopbackHost(e.host)) return "Kabel USB";
+        return (r.remote ? "VPN " : "LAN ") + e.displayHost() + ":" + e.port;
     }
 
     static String describe(IOException e) {
