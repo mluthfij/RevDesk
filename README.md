@@ -212,6 +212,29 @@ Batasan:
 - Tombol power/Touch ID, menutup lid, dan layar login macOS tidak bisa diblokir. Fitur ini mencegah sentuhan tak sengaja, bukan pengganti lock screen.
 - Uji dulu di Mac Anda tanpa tablet: `swift run -c release tabmon-host --lock-test` (dari Terminal yang sudah punya izin Accessibility). Mac terkunci maksimal 30 detik, kursor bergeser sendiri tiap detik sebagai pengganti tablet, dan Ctrl+C atau 5 klik membuka kunci. Di akhir, ringkasan jumlah event yang diblokir dicetak (isi ketikan tidak pernah dibaca).
 
+### Mouse & keyboard Bluetooth (dipasangkan ke tablet)
+
+Mouse dan keyboard Bluetooth bisa dipasangkan langsung ke tablet. Selama streaming, perangkat itu
+mengontrol Mac di layar TabMon, sama seperti sentuhan.
+
+- **Memasangkan:** di panel sambung, ketuk **Mouse & keyboard Bluetooth…**. Layar ini menampilkan perangkat yang sudah terpasang beserta statusnya (**Tersambung / Tidak tersambung**), dengan tombol **Hubungkan**, **Putuskan** dan **Lupakan**. Untuk perangkat baru: nyalakan mode pairing di mouse/keyboard, ketuk **Cari perangkat**, lalu **Pasangkan**. Bila keyboard meminta kode, ketik kode yang muncul lalu tekan Enter. Setelah terpasang, TabMon langsung menyambungkan profil HID-nya.
+- Android 7 hanya memberi hasil pencarian Bluetooth ke aplikasi yang punya izin **Lokasi**. TabMon memintanya saat pertama kali mencari, tetapi tidak membaca lokasi. Android 12+ meminta izin **Perangkat sekitar**.
+- Secara default daftar hanya menampilkan keyboard, mouse, dan perangkat tanpa jenis yang punya nama (kebanyakan mouse Bluetooth LE). Centang **Tampilkan semua jenis perangkat Bluetooth** untuk melihat semuanya.
+- Pairing hanya bisa dari panel sambung, tidak saat streaming: dialog pairing Android menjeda aplikasi, dan aplikasi yang dijeda menghentikan stream.
+
+| Perangkat | Yang terjadi di Mac |
+|---|---|
+| Gerakkan mouse | Kursor Mac mengikuti posisi mouse di gambar (absolut, terbatas pada layar TabMon). Panah Android disembunyikan karena kursor Mac sudah tampak di gambar |
+| Klik kiri / kanan, tahan lalu geser | Klik kiri / kanan, drag |
+| Roda mouse | Scroll ±40 pt per takik, di posisi kursor. Roda menjauh = isi bergeser turun, seperti mouse dengan *natural scrolling* mati |
+| Tombol keyboard | Diteruskan satu per satu sebagai tombol Mac: huruf, angka, tanda baca, Return, Tab, Esc, Delete, panah, Home/End/PgUp/PgDn, F1–F12, keypad, dan pengubah (⇧ ⌃ ⌥ ⌘) termasuk kombinasinya. Huruf yang dihasilkan mengikuti layout keyboard di Mac |
+
+- **Ctrl ↔ ⌘ ditukar (default aktif):** Android 7 merebut **⌘/Windows + huruf** untuk pintasan aplikasinya sendiri sebelum aplikasi apa pun menerimanya (diuji 2026-12-25: Meta+C membuka Kontak). Karena itu TabMon menukar keduanya: **Ctrl+C di keyboard = ⌘C di Mac**, Ctrl+Shift+← = ⌘⇧←, dan tombol ⌘/Windows menjadi Control. Matikan centang **Tukar Ctrl ↔ ⌘** di layar Bluetooth untuk perilaku apa adanya.
+- Tombol volume dan media keyboard tetap untuk tablet. Saat *compose bar* keyboard virtual terbuka, ketikan keyboard fisik masuk ke kotak itu, bukan langsung ke Mac.
+- Klik di HUD, tombol `⌨`, atau lencana kunci tetap bekerja di tablet. Klik kanan mouse tidak pernah dianggap tombol Back, jadi tidak memutus stream.
+- Butuh host baru untuk keyboard (pesan `INPUT_HARDWARE_KEY`). Host lama tidak mengiklankan fitur ini, jadi tablet tidak mengirim tombol ke sana dan tidak memutus koneksi. Mouse tetap jalan di host lama karena memakai pesan pointer dan scroll yang sudah ada.
+- Kalau **Hubungkan** tidak tersedia di Android tertentu (API tersembunyi berubah), TabMon menawarkan membuka **Pengaturan Bluetooth Android**.
+
 ## Diagnostik
 
 - **`tabmon-host --test-pattern`**: mengirim pola bergerak sintetis.
@@ -227,7 +250,7 @@ Batasan:
   - Hasil di SM-T285: frame N baru keluar setelah frame N+1 masuk, apa pun isi SPS-nya (level, `max_dec_frame_buffering`, POC type 2 sudah dicoba).
 - **Uji sentuh tanpa menyentuh macOS:** jalankan `tabmon-host --test-pattern`, lalu sambungkan tablet.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
-  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,TAHAN]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari.
+  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,TAHAN|wheel:X,Y,N|rclick:X,Y|combo]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari. `wheel`, `rclick` dan `combo` meniru mouse dan keyboard Bluetooth (roda mouse, klik kanan, Ctrl+C dan Ctrl+Shift+← dengan pengubah ditahan); dengan host `--test-pattern` hasilnya terbaca sebagai baris `keyboard fisik …` di log host, tanpa isi ketikan.
 - **Kabel USB (tanpa Wi-Fi / latensi paling stabil):**
   1. Nyalakan **USB debugging** di SM-T285 dan colokkan kabel USB ke Mac (pastikan `adb` terpasang di Android SDK / Homebrew).
   2. Di `TabMon.app`, nyalakan switch **Kabel USB (adb reverse)** (sebelum menekan switch utama) — atau via CLI: `tabmon-host --usb` (tambahkan `--usb-serial <serial>` bila lebih dari 1 perangkat adb terhubung).
@@ -296,6 +319,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - matikan dan nyalakan Wi-Fi tablet, sambungan pulih sendiri (backoff 1/2/4 detik);
   - restart `tabmon-host` dengan `--pin` yang sama, tablet menyambung lagi;
   - Home lalu buka TabMon lagi, stream lanjut.
+- [ ] **Mouse & keyboard Bluetooth:** pasangkan lewat **Mouse & keyboard Bluetooth…**, status menjadi **Tersambung**. Saat streaming: mouse menggerakkan kursor Mac, klik kiri/kanan dan roda bekerja; di TextEdit, ketikan muncul, Ctrl+C / Ctrl+V menyalin dan menempel, Shift+panah memilih teks, Esc menutup dialog.
 - [ ] **Audio** (host baru):
   - default awal mati; centang **Putar audio Mac di tablet** lalu putar video/musik di Mac → suara terdengar di tablet tanpa mengganggu video;
   - ketuk 3 jari → tombol **Audio: Aktif / Mati** mematikan dan menyalakan audio live tanpa reconnect;
@@ -354,7 +378,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
 - Pilihan Extend dan izin Screen Recording, Local Network serta Accessibility harus diberikan manusia, sekali saja.
 - Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
-- Kontrol sentuh belum mendukung pinch-zoom dan klik tengah.
+- Kontrol sentuh belum mendukung pinch-zoom dan klik tengah. Mouse Bluetooth juga belum meneruskan klik tengah dan tombol samping, dan kursornya terbatas pada layar TabMon (Android 7 belum punya *pointer capture*).
 - Pengenal Space bergeser bergantung pada cara macOS 27 menata jendela desktop selama animasi. Kalau versi macOS berikutnya mengubahnya, blok hitam bisa muncul lagi saat Space di laptop bergeser. Frame tetap dikirim seperti biasa, jadi tidak ada risiko layar tablet membeku.
 
 ## Struktur repo
