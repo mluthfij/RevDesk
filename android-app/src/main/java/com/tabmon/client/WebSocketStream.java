@@ -70,6 +70,9 @@ public final class WebSocketStream implements Closeable {
             InputStream rawIn = socket.getInputStream();
             OutputStream rawOut = socket.getOutputStream();
             performHandshake(endpoint, rawIn, rawOut);
+            // The short read tick only applies once the tunnel is up: TLS and the HTTP upgrade through
+            // Cloudflare routinely take longer than one tick, which made every first attempt time out.
+            socket.setSoTimeout(readTimeoutMs);
             return new WebSocketStream(socket, rawIn, rawOut);
         } catch (IOException e) {
             if (socket != null) {
@@ -83,13 +86,17 @@ public final class WebSocketStream implements Closeable {
         }
     }
 
+    private static int handshakeTimeout(int connectTimeoutMs, int readTimeoutMs) {
+        return Math.max(connectTimeoutMs, readTimeoutMs);
+    }
+
     private static Socket openLoopbackSocket(Protocol.Endpoint endpoint, int connectTimeoutMs, int readTimeoutMs)
             throws IOException {
         Socket socket = new Socket();
         try {
             socket.setTcpNoDelay(true);
             socket.connect(new InetSocketAddress(endpoint.host, endpoint.port), connectTimeoutMs);
-            socket.setSoTimeout(readTimeoutMs);
+            socket.setSoTimeout(handshakeTimeout(connectTimeoutMs, readTimeoutMs));
             return socket;
         } catch (IOException | RuntimeException e) {
             closeQuietly(socket);
@@ -104,12 +111,12 @@ public final class WebSocketStream implements Closeable {
         try {
             tcp.setTcpNoDelay(true);
             tcp.connect(new InetSocketAddress(endpoint.host, endpoint.port), connectTimeoutMs);
-            tcp.setSoTimeout(readTimeoutMs);
+            tcp.setSoTimeout(handshakeTimeout(connectTimeoutMs, readTimeoutMs));
 
             SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
             ssl = (SSLSocket) factory.createSocket(tcp, endpoint.host, endpoint.port, true);
             ssl.setTcpNoDelay(true);
-            ssl.setSoTimeout(readTimeoutMs);
+            ssl.setSoTimeout(handshakeTimeout(connectTimeoutMs, readTimeoutMs));
             try {
                 SSLParameters params = ssl.getSSLParameters();
                 params.setEndpointIdentificationAlgorithm("HTTPS");
