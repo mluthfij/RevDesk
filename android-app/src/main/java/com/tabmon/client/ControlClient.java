@@ -158,7 +158,7 @@ public final class ControlClient {
         boolean forceRemote = endpoint.useWebSocket || remoteMode;
         // Locking the Mac only makes sense while the tablet's touches drive it.
         int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING
-                        | Protocol.CAP_HARDWARE_KEYBOARD : 0)
+                        | Protocol.CAP_HARDWARE_KEYBOARD | Protocol.CAP_MOUSE_REL : 0)
                 | (audioCap ? Protocol.CAP_AUDIO : 0)
                 | (pairingKeys != null ? DevicePairing.CAP_PAIRING : 0);
         Connection connection = new Connection(endpoint, secret, forceTcp ? 0 : udpPort, reqWidth, reqHeight,
@@ -230,6 +230,14 @@ public final class ControlClient {
         if (connection != null) {
             connection.sendInput(Protocol.MSG_INPUT_HARDWARE_KEY,
                     Protocol.encodeInputHardwareKey(down, repeat, macKeyCode, modifiers));
+        }
+    }
+
+    /** Only once the host sent INPUT_FEATURES with FEATURE_MOUSE_REL. Thread-safe, never blocks. */
+    public void sendMouseRel(int dx, int dy, int buttons, int wheelV, int wheelH) {
+        Connection connection = current;
+        if (connection != null) {
+            connection.sendInput(Protocol.MSG_INPUT_MOUSE_REL, Protocol.encodeInputMouseRel(dx, dy, buttons, wheelV, wheelH));
         }
     }
 

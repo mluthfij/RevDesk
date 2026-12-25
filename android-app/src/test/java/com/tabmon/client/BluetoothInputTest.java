@@ -16,6 +16,9 @@ public final class BluetoothInputTest {
         run("one button at a time, held button lifted on cancel", BluetoothInputTest::mouseOneButton);
         run("wheel notches scroll a fixed step", BluetoothInputTest::wheel);
         run("device kinds from class of device and name", BluetoothInputTest::kinds);
+        run("INPUT_MOUSE_REL wire format (same vector as the host)", BluetoothInputTest::mouseRelWire);
+        run("raw Linux keys: mapping, modifiers from held keys, Caps Lock, release all", BluetoothInputTest::linuxKeys);
+        run("tabmon-inputd lines", BluetoothInputTest::inputdLines);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -130,6 +133,60 @@ public final class BluetoothInputTest {
         assertTrue(!BluetoothKinds.worthListing(BluetoothKinds.KIND_NOT_INPUT, true), "headphones hidden");
         assertTrue(BluetoothKinds.sortRank(BluetoothKinds.KIND_MOUSE) < BluetoothKinds.sortRank(BluetoothKinds.KIND_UNKNOWN),
                 "mice before unknown");
+    }
+
+    static void mouseRelWire() {
+        int buttons = Protocol.MOUSE_LEFT | Protocol.MOUSE_MIDDLE;
+        assertEq(hex(Protocol.encodeInputMouseRel(-3, 300, buttons, -1, 2)), "fffd012c05ff02", "vector");
+        assertEq(hex(Protocol.encodeInputMouseRel(99999, -99999, 0, 500, -500)), "7fff8000007f80", "clamped");
+        assertEq(Protocol.MSG_INPUT_MOUSE_REL, 0x1D, "type");
+        assertEq(Protocol.CAP_MOUSE_REL, 0x40, "capability");
+        assertEq(Protocol.FEATURE_MOUSE_REL, 0x04, "feature");
+    }
+
+    static void linuxKeys() {
+        assertEq(LinuxKeyboard.macKeyCode(30, false), 0, "KEY_A");
+        assertEq(LinuxKeyboard.macKeyCode(46, false), 8, "KEY_C");
+        assertEq(LinuxKeyboard.macKeyCode(2, false), 18, "KEY_1");
+        assertEq(LinuxKeyboard.macKeyCode(11, false), 29, "KEY_0");
+        assertEq(LinuxKeyboard.macKeyCode(28, false), 36, "Enter");
+        assertEq(LinuxKeyboard.macKeyCode(105, false), 123, "←");
+        assertEq(LinuxKeyboard.macKeyCode(88, false), 111, "F12");
+        assertEq(LinuxKeyboard.macKeyCode(125, false), 55, "Meta → ⌘");
+        assertEq(LinuxKeyboard.macKeyCode(29, true), 55, "swapped Ctrl → ⌘");
+        assertEq(LinuxKeyboard.macKeyCode(115, false), -1, "volume up has no Mac key");
+        LinuxKeyboard k = new LinuxKeyboard();
+        assertEq(String.valueOf(k.onKey(125, 1, false)), "down 55 mods " + HardwareKeys.MOD_COMMAND, "⌘ down");
+        assertEq(String.valueOf(k.onKey(46, 1, false)), "down 8 mods " + HardwareKeys.MOD_COMMAND, "⌘C");
+        assertEq(String.valueOf(k.onKey(46, 2, false)), "repeat 8 mods " + HardwareKeys.MOD_COMMAND, "repeat");
+        assertEq(String.valueOf(k.onKey(46, 0, false)), "up 8 mods " + HardwareKeys.MOD_COMMAND, "C up");
+        assertEq(String.valueOf(k.onKey(125, 0, false)), "up 55 mods 0", "⌘ up");
+        assertTrue(k.onKey(58, 1, false) == null, "Caps Lock is not sent");
+        k.onKey(58, 0, false);
+        assertEq(String.valueOf(k.onKey(30, 1, false)), "down 0 mods " + HardwareKeys.MOD_CAPS_LOCK, "caps rides along");
+        k.onKey(42, 1, false);
+        LinuxKeyboard.Press[] rel = k.releaseAll();
+        assertEq(rel.length, 2, "A and Shift still held");
+        assertEq(k.modifiers(), HardwareKeys.MOD_CAPS_LOCK, "nothing held after release");
+        assertTrue(k.onKey(115, 1, false) == null, "volume ignored");
+    }
+
+    static void inputdLines() {
+        InputdLines.Parsed p = new InputdLines.Parsed();
+        assertEq(InputdLines.parse("M 4 -2 3 -1 0", p), InputdLines.MOUSE, "mouse");
+        assertEq(p.ints[0] + "," + p.ints[1] + "," + p.ints[2] + "," + p.ints[3] + "," + p.ints[4], "4,-2,3,-1,0", "mouse values");
+        assertEq(InputdLines.parse("K 30 1", p), InputdLines.KEY, "key");
+        assertEq(p.ints[0] + "," + p.ints[1], "30,1", "key values");
+        assertEq(InputdLines.parse("DEVS 2", p), InputdLines.DEVICE_COUNT, "count");
+        assertEq(p.ints[0], 2, "count value");
+        assertEq(InputdLines.parse("DEV mouse 1 BT5.1 Mouse", p), InputdLines.DEVICE, "device");
+        assertEq(p.ints[0] + "," + p.ints[1] + "," + p.text, "1,1,BT5.1 Mouse", "device values, name with spaces");
+        assertEq(InputdLines.parse("DEV both 0 K400", p), InputdLines.DEVICE, "combo");
+        assertEq(p.ints[0], 3, "both kinds");
+        assertEq(InputdLines.parse("M 1 2", p), InputdLines.NONE, "short mouse");
+        assertEq(InputdLines.parse("M 1 x 0 0 0", p), InputdLines.NONE, "garbage");
+        assertEq(InputdLines.parse("DEV toaster 0 X", p), InputdLines.NONE, "unknown kind");
+        assertEq(InputdLines.parse("", p), InputdLines.NONE, "empty");
     }
 
     private static final class Recorder implements MouseInput.Sink {

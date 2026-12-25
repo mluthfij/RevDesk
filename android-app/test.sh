@@ -33,6 +33,8 @@ mkdir -p "$OUT"
   "$SRC/HardwareKeys.java" \
   "$SRC/MouseInput.java" \
   "$SRC/BluetoothKinds.java" \
+  "$SRC/LinuxKeyboard.java" \
+  "$SRC/InputdLines.java" \
   src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
   src/test/java/com/tabmon/client/ClientLoopbackTest.java \
   src/test/java/com/tabmon/client/TouchGesturesTest.java \

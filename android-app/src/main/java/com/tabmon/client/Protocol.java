@@ -94,6 +94,8 @@ public final class Protocol {
     public static final int MSG_INPUT_FEATURES = 0x1B;
     /** A physical keyboard key as a macOS key code, tablet → host; only after FEATURE_HARDWARE_KEYBOARD. */
     public static final int MSG_INPUT_HARDWARE_KEY = 0x1C;
+    /** Raw relative motion, buttons and wheel of a physical mouse, tablet → host; only after FEATURE_MOUSE_REL. */
+    public static final int MSG_INPUT_MOUSE_REL = 0x1D;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -102,10 +104,19 @@ public final class Protocol {
     public static final int CAP_INPUT_LOCK = 1 << 3;
     public static final int CAP_SWIPE_TRACKING = 1 << 4;
     public static final int CAP_HARDWARE_KEYBOARD = 1 << 5;
+    public static final int CAP_MOUSE_REL = 1 << 6;
 
     /** INPUT_FEATURES bits. */
     public static final int FEATURE_SWIPE_TRACKING = 1;
     public static final int FEATURE_HARDWARE_KEYBOARD = 1 << 1;
+    public static final int FEATURE_MOUSE_REL = 1 << 2;
+
+    /** INPUT_MOUSE_REL button bits. */
+    public static final int MOUSE_LEFT = 1;
+    public static final int MOUSE_RIGHT = 1 << 1;
+    public static final int MOUSE_MIDDLE = 1 << 2;
+    public static final int MOUSE_BACK = 1 << 3;
+    public static final int MOUSE_FORWARD = 1 << 4;
 
     /** INPUT_HARDWARE_KEY flags. */
     public static final int HW_KEY_DOWN = 1;
@@ -539,6 +550,24 @@ public final class Protocol {
         putU16(p, 1, macKeyCode);
         p[3] = (byte) modifiers;
         return p;
+    }
+
+    /**
+     * INPUT_MOUSE_REL: [dx:i16][dy:i16][buttons][wheelV:i8][wheelH:i8]. dx, dy in raw mouse counts,
+     * buttons the full held state (MOUSE_*), wheelV notches away from the user positive.
+     */
+    public static byte[] encodeInputMouseRel(int dx, int dy, int buttons, int wheelV, int wheelH) {
+        byte[] p = new byte[7];
+        putU16(p, 0, clamp(dx, Short.MIN_VALUE, Short.MAX_VALUE) & 0xFFFF);
+        putU16(p, 2, clamp(dy, Short.MIN_VALUE, Short.MAX_VALUE) & 0xFFFF);
+        p[4] = (byte) buttons;
+        p[5] = (byte) clamp(wheelV, Byte.MIN_VALUE, Byte.MAX_VALUE);
+        p[6] = (byte) clamp(wheelH, Byte.MIN_VALUE, Byte.MAX_VALUE);
+        return p;
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
     }
 
     public static byte[] encodeInputKey(int keyCode) {
