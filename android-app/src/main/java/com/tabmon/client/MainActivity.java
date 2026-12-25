@@ -1696,7 +1696,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if (previous == Protocol.LOCK_LOCKED_KEYBOARD_OPEN) return "Secure Input selesai: keyboard Mac terkunci lagi.";
                 if (wasLocked) return null;
                 return "Mac dikunci: keyboard & trackpad Mac tidak berfungsi, tablet tetap mengontrol. "
-                        + "Buka dengan Ctrl+C di keyboard Mac atau lencana 🔒 di atas.";
+                        + "Buka dengan Ctrl+C di keyboard Mac atau lencana 🔒 di kanan atas.";
             case Protocol.LOCK_LOCKED_KEYBOARD_OPEN:
                 if (previous == Protocol.LOCK_LOCKED_KEYBOARD_OPEN) return null;
                 return "Mac dikunci, tetapi Secure Input aktif (kolom password): keyboard Mac lolos dan Ctrl+C tidak terbaca. "
