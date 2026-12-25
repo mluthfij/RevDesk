@@ -12,7 +12,8 @@ import java.util.List;
  * app_process, as the shell user, which may inject input.
  *
  * <pre>
- * app_process / TouchProbe [dtap | tap2 | tap3 | scroll | flick | pinch | swipe3u | swipe3d | swipe3l | swipe3r | swipe3 | all]
+ * app_process / TouchProbe [dtap | tap2 | tap3 | scroll | flick | pinch | swipe3u | swipe3d | swipe3l | swipe3r | swipe3 | all
+ *                            | tap:X,Y | scroll:Y,DY]
  * </pre>
  *
  * Against a host started with --test-pattern, the host's log then shows what each gesture did
@@ -41,6 +42,41 @@ public final class TouchProbe {
         if (which.equals("swipe3") || which.equals("swipe3d")) threeFingerSwipe("down", 0, 25);
         if (which.equals("swipe3") || which.equals("swipe3l")) threeFingerSwipe("left", -25, 0);
         if (which.equals("swipe3") || which.equals("swipe3r")) threeFingerSwipe("right", 25, 0);
+        if (which.startsWith("tap:")) tapAt(which.substring(4).split(","));
+        if (which.startsWith("scroll:")) scrollAt(which.substring(7).split(","));
+    }
+
+    /** tap:X,Y — one finger taps (X, Y). */
+    private static void tapAt(String[] xy) throws Exception {
+        float x = Float.parseFloat(xy[0]);
+        float y = Float.parseFloat(xy[1]);
+        say("tap at (" + x + ", " + y + ")");
+        Touch t = new Touch();
+        t.down(x, y);
+        t.pause(60);
+        t.up(0);
+        pause(500);
+    }
+
+    /** scroll:Y,DY — two fingers 200 px apart around x=640 start at Y and travel DY slowly, then lift. */
+    private static void scrollAt(String[] args) throws Exception {
+        float y = Float.parseFloat(args[0]);
+        float dy = Float.parseFloat(args[1]);
+        say("scroll from y=" + y + " by " + dy + " px");
+        Touch t = new Touch();
+        t.down(540, y);
+        t.pause(20);
+        t.down(740, y);
+        int steps = 30;
+        for (int i = 0; i < steps; i++) {
+            t.pause(16);
+            t.moveAll(0, dy / steps);
+        }
+        t.pause(200);
+        t.up(1);
+        t.pause(10);
+        t.up(0);
+        pause(800);
     }
 
     /** Two quick taps at (640, 400): a double click on the Mac (or the HUD when touch is off). */
