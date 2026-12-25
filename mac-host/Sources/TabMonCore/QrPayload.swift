@@ -1,8 +1,24 @@
 import Foundation
 
 /// Pairing payload encoded into QR codes displayed by TabMon on Mac and scanned by SM-T285.
-/// Format: `tabmon://connect?mode=<lan|remote|wss|usb>&host=<host-or-wss-url>&port=<port>&secret=<secret>`.
+///
+/// One QR carries every route the host is reachable on, with the one shared secret:
+/// `tabmon://connect?mode=…&host=…&port=…&secret=…&r=usb,127.0.0.1,47910&r=lan,192.168.1.42,47910&r=wss,wss%3A%2F%2F…,443`
+/// The tablet tries the `r` routes in order until one connects. `mode/host/port` repeat the first
+/// route so tablets that predate `r` still connect on that one route.
 public struct QrPayload: Equatable, Sendable {
+    public struct Route: Equatable, Sendable {
+        public let mode: Mode
+        public let host: String
+        public let port: UInt16
+
+        public init(mode: Mode, host: String, port: UInt16) {
+            self.mode = mode
+            self.host = host
+            self.port = port
+        }
+    }
+
     public enum Mode: String, Equatable, Sendable {
         case lan
         case remote
@@ -14,6 +30,8 @@ public struct QrPayload: Equatable, Sendable {
     public let host: String
     public let port: UInt16
     public let secret: String
+    /// Every route, first one = mode/host/port. Routes whose secret rules fail are dropped.
+    public let routes: [Route]
 
     private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
@@ -22,16 +40,39 @@ public struct QrPayload: Equatable, Sendable {
         self.host = AddressClassifier.normalizeHost(host)
         self.port = port
         self.secret = secret
+        self.routes = [Route(mode: mode, host: AddressClassifier.normalizeHost(host), port: port)]
+    }
+
+    /// All-in-one payload. Returns nil when no route is valid for `secret`.
+    public init?(routes: [Route], secret: String) {
+        var valid: [Route] = []
+        for route in routes {
+            guard let n = QrPayload(mode: route.mode, host: route.host, port: route.port, secret: secret).normalized(),
+                  !valid.contains(where: { $0.mode == n.mode && $0.host == n.host && $0.port == n.port })
+            else { continue }
+            valid.append(Route(mode: n.mode, host: n.host, port: n.port))
+        }
+        guard let first = valid.first else { return nil }
+        self.mode = first.mode
+        self.host = first.host
+        self.port = first.port
+        self.secret = secret
+        self.routes = valid
     }
 
     public func encodeURI() -> String? {
         guard let normalized = normalized() else { return nil }
-        let parts = [
+        var parts = [
             "mode=\(normalized.mode.rawValue)",
             "host=\(Self.percentEncode(normalized.host))",
             "port=\(normalized.port)",
             "secret=\(Self.percentEncode(normalized.secret))",
         ]
+        if routes.count > 1 {
+            for route in routes {
+                parts.append("r=\(route.mode.rawValue),\(Self.percentEncode(route.host)),\(route.port)")
+            }
+        }
         return "tabmon://connect?\(parts.joined(separator: "&"))"
     }
 
@@ -42,12 +83,29 @@ public struct QrPayload: Equatable, Sendable {
         else { return nil }
         let query = trimmed[trimmed.index(after: queryStart)...]
         var params: [String: String] = [:]
+        var rawRoutes: [String] = []
         for pair in query.split(separator: "&", omittingEmptySubsequences: false) {
             guard let eq = pair.firstIndex(of: "=") else { return nil }
             let key = String(pair[..<eq]).lowercased()
             let rawValue = String(pair[pair.index(after: eq)...])
+            if key == "r" {
+                rawRoutes.append(rawValue)  // fields are percent-decoded one by one below
+                continue
+            }
             guard let value = rawValue.removingPercentEncoding else { return nil }
             params[key] = value
+        }
+        if !rawRoutes.isEmpty, let secret = params["secret"], !secret.isEmpty {
+            var routes: [Route] = []
+            for raw in rawRoutes {
+                let f = raw.split(separator: ",", omittingEmptySubsequences: false)
+                guard f.count == 3, let mode = Mode(rawValue: String(f[0]).lowercased()),
+                      let host = String(f[1]).removingPercentEncoding, !host.isEmpty,
+                      let port = UInt16(f[2]), port >= 1
+                else { continue }
+                routes.append(Route(mode: mode, host: host, port: port))
+            }
+            if let multi = QrPayload(routes: routes, secret: secret) { return multi }
         }
         guard let modeRaw = params["mode"], let mode = Mode(rawValue: modeRaw.lowercased()),
               let host = params["host"], !host.isEmpty,
