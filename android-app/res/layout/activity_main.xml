@@ -532,6 +532,30 @@
 
                     <TextView
                         style="@style/SectionLabel"
+                        android:text="@string/bt_label" />
+
+                    <Button
+                        android:id="@+id/bluetoothButton"
+                        style="@android:style/Widget.Material.Button.Borderless"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="36dp"
+                        android:paddingStart="0dp"
+                        android:paddingEnd="8dp"
+                        android:text="@string/bt_open"
+                        android:textAllCaps="false"
+                        android:textColor="#FF4FC3F7"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/bt_hint"
+                        android:textColor="#FF78909C"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        style="@style/SectionLabel"
                         android:text="@string/audio_label" />
 
                     <CheckBox

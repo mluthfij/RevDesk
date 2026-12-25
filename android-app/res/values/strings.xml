@@ -53,6 +53,9 @@
     <string name="touch_check">Sentuh layar mengontrol Mac</string>
     <string name="keyboard_check">Aktifkan tombol keyboard virtual</string>
     <string name="zoom_check">Aktifkan zoom cubit (di layar tablet)</string>
+    <string name="bt_label">Mouse &amp; keyboard</string>
+    <string name="bt_open">Mouse &amp; keyboard Bluetooth…</string>
+    <string name="bt_hint">Pasangkan di sini; saat streaming klik dan ketikan dari perangkat itu mengontrol Mac.</string>
     <string name="audio_label">Audio</string>
     <string name="audio_check">Putar audio Mac di tablet</string>
     <string name="usage_hint">Ketuk tiga jari membuka info, ganti mode (Trackpad / Sentuh), dan toggle keyboard virtual atau audio. Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja, ketuk = klik, ketuk-lalu-geser = drag. Mode Sentuh: sentuhan langsung di posisi layar.</string>
