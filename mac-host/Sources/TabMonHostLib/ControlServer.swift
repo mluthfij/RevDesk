@@ -47,6 +47,7 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveText text: InputTextPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveHardwareKey key: InputHardwareKeyPayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMouseRel mouse: InputMouseRelPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetAudioEnabled enabled: Bool)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetInputLock locked: Bool)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
@@ -86,7 +87,7 @@ final class ControlServer {
 
     private static let fromClient: Set<ControlMessageType> = [
         .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
-        .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey, .inputHardwareKey,
+        .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey, .inputHardwareKey, .inputMouseRel,
         .setAudio, .setInputLock, .inputSwipeTrack,
     ]
 
@@ -461,10 +462,10 @@ final class ControlServer {
                 okPayload.append(AuthOkPairing(status: pairingStatus, hostId: pairing.hostId, hostName: serviceName).encode())
             }
             send(ControlFrame(type: .authOk, payload: okPayload), to: client)
-            if !client.capabilities.isDisjoint(with: [.swipeTracking, .hardwareKeyboard]) {
+            if !client.capabilities.isDisjoint(with: [.swipeTracking, .hardwareKeyboard, .mouseRelative]) {
                 // Only now may the tablet stream swipes or physical keys: it holds them back from
                 // hosts that never say so.
-                let features = InputFeaturesPayload(features: [.swipeTracking, .hardwareKeyboard]).encode()
+                let features = InputFeaturesPayload(features: [.swipeTracking, .hardwareKeyboard, .mouseRelative]).encode()
                 send(ControlFrame(type: .inputFeatures, payload: features), to: client)
             }
             if let identity = request.identity, pairingStatus != .notSaved {
@@ -530,6 +531,12 @@ final class ControlServer {
             let key = try InputHardwareKeyPayload.decode(frame.payload)
             if client.capabilities.isSuperset(of: [.touchInput, .hardwareKeyboard]) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveHardwareKey: key)
+            }
+
+        case (.authenticated(let sessionId), .inputMouseRel):
+            let mouse = try InputMouseRelPayload.decode(frame.payload)
+            if client.capabilities.isSuperset(of: [.touchInput, .mouseRelative]) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveMouseRel: mouse)
             }
 
         case (.authenticated(let sessionId), .setAudio):

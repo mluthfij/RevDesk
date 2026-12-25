@@ -50,6 +50,12 @@ public final class InputInjector: @unchecked Sendable {
     private var trackedSwipe: (axis: SwipeAxis, progress: Double)?
     /// Physical keys the tablet pressed and has not released yet (kVK codes), released if it leaves.
     private var heldKeys = Set<UInt16>()
+    /// Buttons of the tablet's physical mouse held on macOS (raw relative mode).
+    private var rawButtons: MouseButtons = []
+    private var rawClicks = 1
+    private var rawCursor = CGPoint.zero
+    private var rawCursorAt: Double = -Double.infinity
+    private var rawMoves = 0
 
     init(videoSize: CGSize) {
         self.videoSize = videoSize
@@ -67,6 +73,7 @@ public final class InputInjector: @unchecked Sendable {
             guard newMode != self.mode else { return }
             self.finishOpenGestures()
             self.releaseHeldKeys()
+            self.releaseRawButtons()
             self.mode = newMode
         }
     }
@@ -107,11 +114,16 @@ public final class InputInjector: @unchecked Sendable {
         queue.async { self.hardwareKey(key) }
     }
 
+    func handle(_ mouse: InputMouseRelPayload) {
+        queue.async { self.rawMouse(mouse) }
+    }
+
     /// The tablet left: never leave a mouse button held or a scroll gesture open.
     func reset() {
         queue.async {
             self.finishOpenGestures()
             self.releaseHeldKeys()
+            self.releaseRawButtons()
         }
     }
 
@@ -405,6 +417,133 @@ public final class InputInjector: @unchecked Sendable {
             usleep(2_000)
         }
         if payload.submitEnter { postKey(code: SpecialKey.returnKey.macKeyCode) }
+    }
+
+    // MARK: - Physical mouse, raw relative (Bluetooth / USB mouse grabbed on the tablet)
+
+    /// Moves the one macOS cursor by the mouse's counts from wherever it is now, so the Mac's own
+    /// trackpad and the tablet's mouse steer the same cursor across every display.
+    private func rawMouse(_ m: InputMouseRelPayload) {
+        guard mode != .off, let bounds = targetBounds() else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // Within a burst, continue from our own last point: WindowServer lags behind queued posts.
+        // After a pause, re-read the cursor: the Mac's trackpad may have moved it meanwhile.
+        let current: CGPoint
+        if now - rawCursorAt < 0.1 || mode == .dryRun && rawCursorAt > -Double.infinity {
+            current = rawCursor
+        } else if mode == .post, let location = CGEvent(source: nil)?.location {
+            current = location
+        } else {
+            current = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+        var point = current
+        if m.dx != 0 || m.dy != 0 {
+            let delta = MouseAcceleration.points(dx: m.dx, dy: m.dy, scaling: Self.mouseScaling)
+            let allowed = mode == .dryRun ? [bounds] : Self.onlineDisplayBounds(fallback: bounds)
+            point = InputMapping.clamp(CGPoint(x: current.x + delta.dx, y: current.y + delta.dy), to: allowed)
+            let type: CGEventType = rawButtons.contains(.left) ? .leftMouseDragged
+                : rawButtons.contains(.right) ? .rightMouseDragged
+                : rawButtons.isEmpty ? .mouseMoved : .otherMouseDragged
+            postRawMouse(type, at: point, dx: delta.dx, dy: delta.dy, button: MouseButtons.all.first(where: { rawButtons.contains($0) }) ?? .left)
+            rawMoves += 1
+            if mode == .dryRun, rawMoves % 30 == 0 {
+                Log.info("Sentuhan (uji, tidak dikirim ke macOS): mouse fisik di \(describe(point))")
+            }
+        }
+        rawCursor = point
+        rawCursorAt = now
+        lastPoint = point
+        hasLastPoint = true
+
+        let pressed = m.buttons.subtracting(rawButtons)
+        let released = rawButtons.subtracting(m.buttons)
+        for button in MouseButtons.all where released.contains(button) {
+            rawButtons.remove(button)
+            postRawButton(button, down: false, at: point)
+        }
+        for button in MouseButtons.all where pressed.contains(button) {
+            rawButtons.insert(button)
+            postRawButton(button, down: true, at: point)
+        }
+        if m.wheelV != 0 || m.wheelH != 0 { postRawWheel(m, at: point) }
+    }
+
+    private func postRawButton(_ button: MouseButtons, down: Bool, at point: CGPoint) {
+        let type: CGEventType
+        switch button {
+        case .left: type = down ? .leftMouseDown : .leftMouseUp
+        case .right: type = down ? .rightMouseDown : .rightMouseUp
+        default: type = down ? .otherMouseDown : .otherMouseUp
+        }
+        if down {
+            if button == .left || button == .right {
+                rawClicks = clicks.press(button == .left ? .left : .right, at: point,
+                                         now: ProcessInfo.processInfo.systemUptime, interval: NSEvent.doubleClickInterval)
+            } else {
+                rawClicks = 1
+            }
+        }
+        let label = Self.rawButtonName(button)
+        postRawMouse(type, at: point, button: button, clicks: rawClicks,
+                     log: "mouse fisik \(down ? "tekan" : "lepas") \(label)\(down && rawClicks > 1 ? " (klik ke-\(rawClicks))" : "") di \(describe(point))")
+    }
+
+    private func postRawMouse(
+        _ type: CGEventType, at point: CGPoint, dx: Double = 0, dy: Double = 0,
+        button: MouseButtons, clicks: Int = 0, log: String? = nil
+    ) {
+        let cgButton: CGMouseButton = button == .left ? .left : button == .right ? .right : .center
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton)
+        else { return }
+        if button == .back || button == .forward {
+            // Buttons 4 and 5: browsers and Finder read them as Back / Forward.
+            event.setIntegerValueField(.mouseEventButtonNumber, value: button == .back ? 3 : 4)
+        }
+        if dx != 0 || dy != 0 {
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx.rounded()))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy.rounded()))
+        }
+        if clicks > 0 { event.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
+        deliver(event, log: log)
+    }
+
+    private func postRawWheel(_ m: InputMouseRelPayload, at point: CGPoint) {
+        let lines = MouseAcceleration.wheelLines(wheelV: m.wheelV, wheelH: m.wheelH, natural: Self.naturalScrolling)
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2,
+                                  wheel1: lines.v, wheel2: lines.h, wheel3: 0)
+        else { return }
+        event.location = point
+        deliver(event, log: "roda mouse fisik \(m.wheelV) / \(m.wheelH) takik di \(describe(point))")
+    }
+
+    private func releaseRawButtons() {
+        let held = rawButtons
+        rawButtons = []
+        for button in MouseButtons.all where held.contains(button) {
+            postRawButton(button, down: false, at: rawCursorAt > -Double.infinity ? rawCursor : lastPoint)
+        }
+        rawCursorAt = -Double.infinity
+    }
+
+    private static func rawButtonName(_ b: MouseButtons) -> String {
+        switch b {
+        case .left: return "kiri"
+        case .right: return "kanan"
+        case .middle: return "tengah"
+        case .back: return "Back"
+        default: return "Forward"
+        }
+    }
+
+    /// "Tracking speed" for mice from System Settings, read once.
+    private static let mouseScaling: Double = {
+        let value = UserDefaults.standard.object(forKey: "com.apple.mouse.scaling") as? Double
+        return value ?? MouseAcceleration.defaultScaling
+    }()
+
+    /// System Settings → Mouse → Natural scrolling (shared with the trackpad), read on each notch.
+    private static var naturalScrolling: Bool {
+        CFPreferencesCopyAppValue("com.apple.swipescrolldirection" as CFString, kCFPreferencesAnyApplication) as? Bool ?? true
     }
 
     // MARK: - Physical keyboard (Bluetooth / USB keyboard on the tablet)

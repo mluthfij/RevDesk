@@ -605,4 +605,43 @@ final class HardwareKeyProtocolTests: XCTestCase {
         XCTAssertFalse(InputHardwareKeyPayload(down: true, keyCode: 55).isCharacterKey)  // ⌘
         XCTAssertFalse(InputHardwareKeyPayload(down: true, keyCode: 36).isCharacterKey)  // Return
     }
+
+    func testInputMouseRelRoundTrip() throws {
+        let m = InputMouseRelPayload(dx: -3, dy: 300, buttons: [.left, .middle], wheelV: -1, wheelH: 2)
+        XCTAssertEqual(m.encode().hex, "fffd012c05ff02")
+        XCTAssertEqual(try InputMouseRelPayload.decode(m.encode()), m)
+        XCTAssertThrowsError(try InputMouseRelPayload.decode(Data(hex: "fffd012c05ff")))
+        XCTAssertEqual(ControlMessageType.inputMouseRel.rawValue, 0x1D)
+        XCTAssertEqual(ClientCapabilities.mouseRelative.rawValue, 0x40)
+        XCTAssertEqual(HostInputFeatures.mouseRelative.rawValue, 0x04)
+    }
+
+    func testMouseAcceleration() {
+        XCTAssertEqual(MouseAcceleration.points(dx: 0, dy: 0).dx, 0)
+        let flat = MouseAcceleration.points(dx: 5, dy: 0, scaling: 0)
+        XCTAssertEqual(flat.dx, 5, accuracy: 1e-9)
+        let slow = MouseAcceleration.points(dx: 1, dy: 0).dx
+        let fast = MouseAcceleration.points(dx: 30, dy: 0).dx / 30
+        XCTAssertGreaterThan(fast, slow, "fast hands get more points per count")
+        let capped = MouseAcceleration.points(dx: 1000, dy: 0).dx / 1000
+        let atCap = MouseAcceleration.points(dx: 40, dy: 0).dx / 40
+        XCTAssertEqual(capped, atCap, accuracy: 1e-9, "gain stops growing past the cap")
+        let diag = MouseAcceleration.points(dx: 3, dy: -4)
+        XCTAssertEqual(diag.dx / diag.dy, -0.75, accuracy: 1e-9, "direction kept")
+    }
+
+    func testWheelLines() {
+        XCTAssertEqual(MouseAcceleration.wheelLines(wheelV: 1, wheelH: 0, natural: false).v, 3, "away = up, classic")
+        XCTAssertEqual(MouseAcceleration.wheelLines(wheelV: 1, wheelH: 0, natural: true).v, -3, "natural flips")
+        XCTAssertEqual(MouseAcceleration.wheelLines(wheelV: 0, wheelH: 1, natural: false).h, -3, "tilt right")
+    }
+
+    func testClampAcrossDisplays() {
+        let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let tabmon = CGRect(x: 1512, y: 0, width: 1280, height: 800)
+        let onTabmon = InputMapping.clamp(CGPoint(x: 1600, y: 100), to: [laptop, tabmon])
+        XCTAssertEqual(onTabmon, CGPoint(x: 1600, y: 100))
+        let below = InputMapping.clamp(CGPoint(x: 2000, y: 900), to: [laptop, tabmon])
+        XCTAssertEqual(below, CGPoint(x: 2000, y: 799))
+    }
 }

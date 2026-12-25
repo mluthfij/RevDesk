@@ -91,6 +91,9 @@ public enum ControlMessageType: UInt8, Sendable {
     /// (InputHardwareKeyPayload). Only sent after the host sent `inputFeatures` with
     /// `.hardwareKeyboard`: older hosts drop the connection on an unknown message type.
     case inputHardwareKey = 0x1C
+    /// Raw relative motion, buttons and wheel of a physical mouse on the tablet, tablet → host
+    /// (InputMouseRelPayload). Only after the host sent `inputFeatures` with `.mouseRelative`.
+    case inputMouseRel = 0x1D
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -108,6 +111,8 @@ public struct ClientCapabilities: OptionSet, Equatable, Sendable {
     public static let swipeTracking = ClientCapabilities(rawValue: 1 << 4)
     /// The tablet can forward a physical keyboard key by key (`inputHardwareKey`).
     public static let hardwareKeyboard = ClientCapabilities(rawValue: 1 << 5)
+    /// The tablet can forward a physical mouse as raw relative motion (`inputMouseRel`).
+    public static let mouseRelative = ClientCapabilities(rawValue: 1 << 6)
 }
 
 /// Host → tablet bit mask (`inputFeatures`).
@@ -119,6 +124,8 @@ public struct HostInputFeatures: OptionSet, Equatable, Sendable {
     public static let swipeTracking = HostInputFeatures(rawValue: 1 << 0)
     /// The host takes `inputHardwareKey` and presses the key on macOS.
     public static let hardwareKeyboard = HostInputFeatures(rawValue: 1 << 1)
+    /// The host takes `inputMouseRel` and moves the macOS cursor across every display.
+    public static let mouseRelative = HostInputFeatures(rawValue: 1 << 2)
 }
 
 /// Whether the Mac's own keyboard, trackpad and mouse are locked while the tablet drives it.
@@ -1000,6 +1007,88 @@ public struct InputHardwareKeyPayload: Equatable, Sendable {
     }
 }
 
+/// Buttons held on a physical mouse (`InputMouseRelPayload.buttons`).
+public struct MouseButtons: OptionSet, Equatable, Hashable, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    public static let left = MouseButtons(rawValue: 1 << 0)
+    public static let right = MouseButtons(rawValue: 1 << 1)
+    public static let middle = MouseButtons(rawValue: 1 << 2)
+    public static let back = MouseButtons(rawValue: 1 << 3)
+    public static let forward = MouseButtons(rawValue: 1 << 4)
+
+    /// In the order they are pressed and released when several change in one report.
+    public static let all: [MouseButtons] = [.left, .right, .middle, .back, .forward]
+}
+
+/// One report of a physical mouse read raw from the tablet's kernel:
+/// [dx:i16][dy:i16][buttons:u8][wheelV:i8][wheelH:i8]. dx / dy are mouse counts (positive =
+/// right / down), buttons the full held state after this report, wheelV notches away from the
+/// user positive, wheelH notches to the right positive.
+public struct InputMouseRelPayload: Equatable, Sendable {
+    public static let size = 7
+
+    public var dx: Int16
+    public var dy: Int16
+    public var buttons: MouseButtons
+    public var wheelV: Int8
+    public var wheelH: Int8
+
+    public init(dx: Int16 = 0, dy: Int16 = 0, buttons: MouseButtons = [], wheelV: Int8 = 0, wheelH: Int8 = 0) {
+        self.dx = dx
+        self.dy = dy
+        self.buttons = buttons
+        self.wheelV = wheelV
+        self.wheelH = wheelH
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.i16(dx)
+        w.i16(dy)
+        w.u8(buttons.rawValue)
+        w.u8(UInt8(bitPattern: wheelV))
+        w.u8(UInt8(bitPattern: wheelH))
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> InputMouseRelPayload {
+        var r = ByteReader(data)
+        return InputMouseRelPayload(
+            dx: try r.i16(), dy: try r.i16(), buttons: MouseButtons(rawValue: try r.u8()),
+            wheelV: Int8(bitPattern: try r.u8()), wheelH: Int8(bitPattern: try r.u8()))
+    }
+}
+
+/// Pointer acceleration for a raw mouse: slow hand movements stay precise, fast ones cross the
+/// screen. Pure so it is unit-tested; the host applies it to every report.
+public enum MouseAcceleration {
+    /// macOS' default "Tracking speed" for mice (`com.apple.mouse.scaling`).
+    public static let defaultScaling = 0.6875
+    /// Speed (counts per report) past which the gain stops growing.
+    public static let speedCap = 40.0
+
+    /// Points to move for one report of (dx, dy) counts. `scaling` 0…3 like System Settings;
+    /// at 0 the mouse moves 1 point per count, unaccelerated.
+    public static func points(dx: Int16, dy: Int16, scaling: Double = defaultScaling) -> (dx: Double, dy: Double) {
+        let speed = hypot(Double(dx), Double(dy))
+        guard speed > 0 else { return (0, 0) }
+        let s = max(0, min(scaling, 3))
+        let gain = 1 + s * min(speed, speedCap) / 8
+        return (Double(dx) * gain, Double(dy) * gain)
+    }
+
+    /// Scroll lines for wheel notches; natural scrolling flips the direction like on a real mouse
+    /// (synthesized events are not flipped by macOS). Returned as (vertical, horizontal) for
+    /// CGEvent's wheel1 / wheel2: positive vertical scrolls up, positive horizontal scrolls left.
+    public static func wheelLines(wheelV: Int8, wheelH: Int8, natural: Bool) -> (v: Int32, h: Int32) {
+        let v = Int32(wheelV) * 3
+        let h = -Int32(wheelH) * 3
+        return natural ? (-v, -h) : (v, h)
+    }
+}
+
 public enum TextSegment: Equatable, Sendable {
     case text(String)
     case returnKey
@@ -1031,6 +1120,11 @@ public enum InputMapping {
     ) -> CGPoint {
         let delta = distance(dx: dx, dy: dy, in: size)
         let candidate = CGPoint(x: current.x + delta.dx * scale, y: current.y + delta.dy * scale)
+        return clamp(candidate, to: displayBounds)
+    }
+
+    /// `candidate` if it lies on a display, else the nearest point of the nearest display.
+    public static func clamp(_ candidate: CGPoint, to displayBounds: [CGRect]) -> CGPoint {
         guard !displayBounds.isEmpty else { return candidate }
         if displayBounds.contains(where: { $0.contains(candidate) }) { return candidate }
         var best = candidate

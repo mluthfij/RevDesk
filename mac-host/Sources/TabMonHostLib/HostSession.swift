@@ -970,6 +970,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         injector.handle(key)
     }
 
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMouseRel mouse: InputMouseRelPayload) {
+        injector.handle(mouse)
+    }
+
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetAudioEnabled enabled: Bool) {
         DispatchQueue.main.async { self.updateAudioEnabled(enabled, sessionId: sessionId) }
     }
