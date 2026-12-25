@@ -155,6 +155,8 @@ aplikasi terbuka.
 - Setelah tablet masuk **sekali** dengan PIN (ketik atau scan QR), Mac dan tablet sama-sama menyimpan pairing. Berikutnya tablet tersambung **tanpa PIN**, dan saat aplikasi dibuka langsung tersambung otomatis ke Mac terakhir (centang *Sambung otomatis…* di bagian **Mac terpasang**).
 - Mac: bagian **PERANGKAT TERSIMPAN** di menu TabMon menampilkan tiap tablet: Online/Offline, koneksi saat ini atau terakhir (mis. `USB · TCP`, `LAN · UDP`, `VPN`, `WSS`), tanggal disimpan, ganti nama (ikon pensil), dan **Hapus** (sesi yang berjalan ikut diputus). Switch *Simpan otomatis perangkat baru* mengatur apakah PIN yang benar langsung menyimpan tablet. Data ada di `~/Library/Application Support/TabMon/paired-devices.json` (izin 0600, maks. 8 perangkat, dipakai bersama oleh `TabMon.app` dan CLI).
 - Tablet: bagian **Mac terpasang** menampilkan tiap Mac dengan jenis koneksi terakhir, tombol **Sambung**, dan **Hapus**. Bila Mac sudah menghapus tablet, pairing di tablet ikut terhapus dan tablet meminta PIN lagi.
+- **IP Mac berubah (DHCP) tidak masalah:** Mac mengumumkan ID pairing-nya di Bonjour (TXT `id`). **Sambung** (dan sambung otomatis) untuk Mac yang terakhir lewat LAN mencari Mac itu dulu, hingga 3 detik, lalu menyambung ke alamatnya yang sekarang. Kalau belum terlihat, tablet mencoba alamat tersimpan; begitu Mac muncul di alamat lain (misalnya TabMon di Mac baru dinyalakan), tablet pindah sendiri. Hal yang sama berlaku saat koneksi putus dan Mac kembali di alamat baru. Mac lewat USB, VPN, dan WSS langsung memakai alamat tersimpan. Host lama tanpa `id` dicocokkan lewat nama Bonjour.
+- Agar tablet bisa langsung tersambung setelah TabMon di Mac dibuka ulang, nyalakan **Mulai otomatis** di menu TabMon. Tanpa itu, host baru berjalan setelah switch utama dinyalakan.
 - Keamanan: kunci perangkat diturunkan di kedua sisi dari PIN + nonce handshake (HMAC-SHA256), jadi tidak ada rahasia baru yang dikirim lewat jaringan. Kekuatannya sama dengan PIN/passphrase saat pairing. Tablet/host versi lama tetap memakai PIN seperti biasa.
 
 ## Kontrol sentuh
@@ -230,7 +232,7 @@ Batasan:
   4. Di tablet, ketuk tombol **Kabel USB** lalu masukkan PIN (atau ketuk **Scan QR** dan arahkan ke tab `USB`). Transport otomatis dikunci ke **TCP** langsung lewat `adb reverse` (`~1 ms`), sedangkan mode `LAN`, `VPN`, dan `WSS` tetap berfungsi seperti biasa.
 - **Unit test:**
   - `cd mac-host && swift test` (101 test, termasuk 4 test mode kabel USB dan 13 test filter kunci Mac);
-  - `bash android-app/test.sh` (106 test): 28 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), dan 5 test pairing perangkat.
+  - `bash android-app/test.sh` (107 test): 28 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 47 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), dan 6 test pairing perangkat.
 
 ## Tuning Wi-Fi
 
