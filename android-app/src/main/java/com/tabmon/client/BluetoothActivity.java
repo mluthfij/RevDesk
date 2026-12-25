@@ -59,6 +59,17 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
     private static final int REQ_PERMISSIONS = 301;
     private static final int REQ_ENABLE_BT = 302;
     private static final long CONNECT_AFTER_BOND_MS = 600;
+    /** A HID link that drops this soon after CONNECTING was refused by the tablet, not the device. */
+    private static final long INSTANT_FAILURE_MS = 3_000;
+    /** Without even a CONNECTING by then, Android never tried (its HID slots are used up). */
+    private static final long NO_ATTEMPT_MS = 6_000;
+    /** Group the ROM gives /dev/uhid (AID_NET_BT_STACK). */
+    private static final int GID_NET_BT_STACK = 3008;
+
+    /** The connect attempt being watched: which device, since when, whether Android tried. */
+    private String attemptAddress;
+    private long attemptStartedAt;
+    private boolean attemptSawConnecting;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     /** Devices seen by discovery this visit, by address, with the class they announced. */
@@ -268,12 +279,59 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
             return;
         }
         if (bt.connect(device)) {
+            watchAttempt(device);
             showMessage("Menghubungkan " + nameOf(device) + "… Tekan sembarang tombol / gerakkan mouse bila belum tersambung.");
         } else {
             showFallback("Android ini tidak mengizinkan TabMon menghubungkan " + nameOf(device)
                     + " langsung. Hubungkan dari Pengaturan Bluetooth Android.");
         }
         refresh();
+    }
+
+    private void watchAttempt(final BluetoothDevice device) {
+        attemptAddress = device.getAddress();
+        attemptStartedAt = android.os.SystemClock.uptimeMillis();
+        attemptSawConnecting = false;
+        final long started = attemptStartedAt;
+        ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!device.getAddress().equals(attemptAddress) || attemptStartedAt != started) return;
+                if (attemptSawConnecting || bt.connectionState(device) == BluetoothProfile.STATE_CONNECTED) return;
+                attemptAddress = null;
+                showMessage("Android tidak mencoba menyambung " + nameOf(device) + ": jatah perangkat HID-nya penuh "
+                        + "setelah beberapa percobaan gagal. Matikan lalu nyalakan lagi Bluetooth tablet, lalu ketuk Hubungkan.");
+            }
+        }, NO_ATTEMPT_MS);
+    }
+
+    /**
+     * The link dropped right after it opened: the mouse answered, the tablet refused it. On the
+     * SM-T285's LineageOS 14.1 build the Bluetooth stack cannot open /dev/uhid (its process lacks
+     * the net_bt_stack group), so no HID device can ever connect; only a fix to the ROM helps.
+     */
+    private void showRomRefusal(BluetoothDevice device) {
+        String detail = uhidLooksClosed()
+                ? "Penyebab yang paling mungkin: ROM Android tablet ini tidak memberi layanan Bluetooth akses ke /dev/uhid, "
+                        + "jadi mouse/keyboard apa pun ditolak, juga dari Pengaturan Android. Ini perlu diperbaiki di sistem "
+                        + "(root), bukan di mouse."
+                : "Coba matikan lalu nyalakan Bluetooth tablet, lalu ketuk Hubungkan lagi.";
+        new AlertDialog.Builder(this)
+                .setTitle(nameOf(device) + " ditolak oleh tablet")
+                .setMessage(nameOf(device) + " menjawab, tetapi Android tablet langsung memutusnya. " + detail)
+                .setPositiveButton("OK", null)
+                .show();
+        showMessage(nameOf(device) + " ditolak oleh Android tablet (bukan oleh mouse).");
+    }
+
+    /** /dev/uhid readable only by system and net_bt_stack: the setup that fails on this ROM. */
+    private static boolean uhidLooksClosed() {
+        try {
+            android.system.StructStat st = android.system.Os.stat("/dev/uhid");
+            return st.st_gid == GID_NET_BT_STACK && (st.st_mode & 0006) == 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void disconnect(BluetoothDevice device) {
@@ -341,11 +399,20 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
             } else if (BluetoothHid.ACTION_HID_CONNECTION_STATE_CHANGED.equals(action) && device != null) {
                 int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED);
                 int previous = intent.getIntExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, BluetoothProfile.STATE_DISCONNECTED);
+                boolean watched = device.getAddress().equals(attemptAddress);
+                if (watched && state == BluetoothProfile.STATE_CONNECTING) attemptSawConnecting = true;
                 if (state == BluetoothProfile.STATE_CONNECTED) {
+                    if (watched) attemptAddress = null;
                     showMessage(nameOf(device) + " tersambung. Saat streaming, perangkat ini mengontrol Mac.");
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED && previous == BluetoothProfile.STATE_CONNECTING) {
-                    showMessage(nameOf(device) + " tidak menjawab. Pastikan perangkat menyala dan dekat, "
-                            + "tekan sembarang tombolnya, lalu ketuk Hubungkan lagi.");
+                    boolean instant = watched && android.os.SystemClock.uptimeMillis() - attemptStartedAt < INSTANT_FAILURE_MS;
+                    if (watched) attemptAddress = null;
+                    if (instant) {
+                        showRomRefusal(device);
+                    } else {
+                        showMessage(nameOf(device) + " tidak menjawab. Pastikan perangkat menyala dan dekat, "
+                                + "tekan sembarang tombolnya, lalu ketuk Hubungkan lagi.");
+                    }
                 }
             } else if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)) {
                 if (bt.adapter.isEnabled() && hasPermissions(false)) bt.open(BluetoothActivity.this);
@@ -362,7 +429,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                 if (bt.connectionState(device) == BluetoothProfile.STATE_CONNECTED) {
                     showMessage(nameOf(device) + " tersambung. Saat streaming, perangkat ini mengontrol Mac.");
                 } else if (bt.hasHidProfile()) {
-                    bt.connect(device);
+                    if (bt.connect(device)) watchAttempt(device);
                 }
                 refresh();
             }
