@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Plays gestures on the tablet as real touchscreen events, several fingers included (double tap,
 # two-finger tap, scroll, flick, pinch, three-finger tap); see TouchProbe.java.
-#   bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,HOLD]
+#   bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,HOLD|wheel:X,Y,N|rclick:X,Y|combo]
 # To check them end to end without touching macOS: run the host with --test-pattern, connect the
 # tablet to it, run this, and read the host's log ("Sentuhan (uji, ...)" lines).
 # Pick the tablet with ANDROID_SERIAL when more than one device is attached.

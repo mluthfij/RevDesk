@@ -1,6 +1,8 @@
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.InputEvent;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -13,7 +15,12 @@ import java.util.List;
  *
  * <pre>
  * app_process / TouchProbe [dtap | tap2 | tap3 | scroll | flick | pinch | swipe3u | swipe3d | swipe3l | swipe3r | swipe3 | all
- *                            | tap:X,Y | scroll:Y,DY | swipe3:DX,DY,MS,HOLD]
+ *                            | tap:X,Y | scroll:Y,DY | swipe3:DX,DY,MS,HOLD
+ *                            | wheel:X,Y,NOTCHES | rclick:X,Y | combo]
+ * </pre>
+ * wheel, rclick and combo stand in for a Bluetooth mouse and keyboard: a mouse wheel, a right
+ * click, and Ctrl+C / Ctrl+Shift+Left typed with modifiers held (which {@code adb shell input} cannot do).
+ * <pre>
  * </pre>
  *
  * Against a host started with --test-pattern, the host's log then shows what each gesture did
@@ -45,6 +52,87 @@ public final class TouchProbe {
         if (which.startsWith("tap:")) tapAt(which.substring(4).split(","));
         if (which.startsWith("scroll:")) scrollAt(which.substring(7).split(","));
         if (which.startsWith("swipe3:")) swipe3At(which.substring(7).split(","));
+        if (which.startsWith("wheel:")) wheelAt(which.substring(6).split(","));
+        if (which.startsWith("rclick:")) rightClickAt(which.substring(7).split(","));
+        if (which.equals("combo")) keyCombos();
+    }
+
+    /** wheel:X,Y,NOTCHES — a mouse wheel turned NOTCHES notches (positive = away from the user) at (X, Y). */
+    private static void wheelAt(String[] args) throws Exception {
+        float x = Float.parseFloat(args[0]);
+        float y = Float.parseFloat(args[1]);
+        float notches = Float.parseFloat(args[2]);
+        say("mouse wheel " + notches + " at (" + x + ", " + y + ")");
+        long now = SystemClock.uptimeMillis();
+        MotionEvent.PointerProperties[] props = {mousePointer()};
+        MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
+        c.x = x;
+        c.y = y;
+        c.setAxisValue(MotionEvent.AXIS_VSCROLL, notches);
+        MotionEvent e = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, props,
+                new MotionEvent.PointerCoords[] {c}, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        send(e);
+        pause(400);
+    }
+
+    /** rclick:X,Y — a mouse right click at (X, Y). */
+    private static void rightClickAt(String[] args) throws Exception {
+        float x = Float.parseFloat(args[0]);
+        float y = Float.parseFloat(args[1]);
+        say("mouse right click at (" + x + ", " + y + ")");
+        long down = SystemClock.uptimeMillis();
+        mouse(down, MotionEvent.ACTION_DOWN, x, y, MotionEvent.BUTTON_SECONDARY);
+        pause(60);
+        mouse(down, MotionEvent.ACTION_UP, x, y, 0);
+        pause(400);
+    }
+
+    private static void mouse(long downTime, int action, float x, float y, int buttons) throws Exception {
+        MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
+        c.x = x;
+        c.y = y;
+        c.pressure = 1f;
+        MotionEvent e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 1,
+                new MotionEvent.PointerProperties[] {mousePointer()}, new MotionEvent.PointerCoords[] {c},
+                0, buttons, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        send(e);
+    }
+
+    private static MotionEvent.PointerProperties mousePointer() {
+        MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
+        p.id = 0;
+        p.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        return p;
+    }
+
+    /**
+     * combo — Ctrl+C, then Ctrl+Shift+Left, keys held the way a keyboard holds them. With the app's
+     * default Ctrl ↔ ⌘ swap the host sees ⌘C and ⌘⇧←. (Not Meta+C: Android 7 opens Contacts.)
+     */
+    private static void keyCombos() throws Exception {
+        say("Ctrl+C");
+        int ctrl = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, ctrl);
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C, ctrl);
+        key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_C, ctrl);
+        key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0);
+        pause(300);
+        say("Ctrl+Shift+Left");
+        int both = ctrl | KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, ctrl);
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, both);
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, both);
+        key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, both);
+        key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, ctrl);
+        key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0);
+        pause(400);
+    }
+
+    private static void key(int action, int code, int metaState) throws Exception {
+        long now = SystemClock.uptimeMillis();
+        send(new KeyEvent(now, now, action, code, 0, metaState, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0,
+                InputDevice.SOURCE_KEYBOARD));
+        pause(30);
     }
 
     /** swipe3:DX,DY,MS,HOLD — three fingers travel (DX, DY) px in MS ms, rest HOLD ms, then lift. */
@@ -277,6 +365,10 @@ public final class TouchProbe {
             inject.invoke(inputManager, event, INJECT_WAIT_FOR_FINISH);
             event.recycle();
         }
+    }
+
+    private static void send(InputEvent event) throws Exception {
+        inject.invoke(inputManager, event, INJECT_WAIT_FOR_FINISH);
     }
 
     private static void pause(long ms) {
