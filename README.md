@@ -236,6 +236,26 @@ mengontrol Mac di layar TabMon, sama seperti sentuhan.
 - **Bug ROM SM-T285 (LineageOS 14.1 unofficial `gtexslte`, build 2021-06-11):** `/dev/uhid` dimiliki grup `net_bt_stack`, padahal layanan Bluetooth tidak termasuk grup itu. Akibatnya *semua* mouse/keyboard Bluetooth langsung diputus (`bta_hh_co_open: failed to open uhid, err:Permission denied` di logcat), juga dari Pengaturan Android. Setelah beberapa percobaan gagal, Android juga kehabisan slot HID (`exceeded the maximum supported HID device number 8`) sampai Bluetooth dimatikan dan dinyalakan lagi. TabMon kini mengenali penolakan instan ini dan menjelaskannya. Perbaikan di tablet (sekali, butuh **Opsi pengembang → Akses root → Hanya ADB**): `adb root`, lalu `chown system:bluetooth /dev/uhid`, plus skrip `/system/etc/init/tabmon-uhid.rc` yang mengulangnya setiap boot (dipasang 2026-12-25).
 - Kalau **Hubungkan** tidak tersedia di Android tertentu (API tersembunyi berubah), TabMon menawarkan membuka **Pengaturan Bluetooth Android**.
 
+### Kontrol penuh Mac (mouse & keyboard Bluetooth mengontrol seluruh Mac)
+
+Dengan daemon kecil `tabmon-inputd` di tablet, mouse dan keyboard Bluetooth yang dipasangkan ke tablet
+mengontrol **seluruh Mac** selama streaming, bukan hanya layar TabMon. Kursornya hanya satu, yaitu kursor
+macOS: mouse Bluetooth dan trackpad MacBook menggerakkan kursor yang sama, dan kursor bebas pindah antara
+layar tablet dan layar MacBook.
+
+- **Pasang sekali** (butuh **Opsi pengembang → Akses root → Hanya ADB** saat memasang; sesudahnya root boleh dimatikan lagi, init menjalankan daemon setiap boot):
+  ```bash
+  bash android-app/tools/install-inputd.sh             # build (NDK), pasang, jalankan
+  bash android-app/tools/install-inputd.sh --uninstall # hentikan dan hapus
+  ```
+  Skrip ini juga memasang ulang perbaikan `/dev/uhid` di atas.
+- **Cara kerja:** daemon membaca mouse/keyboard Bluetooth dan USB dari `/dev/input`. Hanya selama TabMon streaming dan berada di depan, daemon *mengambil alih* perangkat itu (`EVIOCGRAB`): panah Android hilang dan Android tidak menerima tombolnya. Gerakan relatif dikirim ke host (`INPUT_MOUSE_REL`), dan host menggerakkan kursor macOS dari posisinya saat itu dengan akselerasi ala macOS, dibatasi pada semua layar. Begitu streaming berhenti, aplikasi ke background, atau Kontrol penuh dimatikan, perangkat langsung kembali menjadi mouse/keyboard tablet dan tombol yang masih ditahan dilepas.
+- Daemon berjalan sebagai `system:input`, bukan root, dan hanya menerima koneksi dari uid aplikasi TabMon (socket abstrak `@tabmon-input`).
+- **Pengaturan** di layar **Mouse & keyboard Bluetooth…** → bagian **Kontrol penuh Mac**: status daemon dan perangkat yang terdeteksi, centang **Mouse & keyboard Bluetooth mengontrol seluruh Mac** (default aktif), dan **Tukar Ctrl ↔ ⌘ di mode ini** (default mati). Android tidak lagi melihat tombolnya, jadi ⌘C dkk. langsung sampai ke Mac tanpa ditukar; nyalakan tukar hanya untuk keyboard PC yang tombol Ctrl-nya ingin dipakai sebagai ⌘. HUD menampilkan `BT: Mac penuh (n)` saat aktif.
+- Klik kiri/kanan/tengah, tombol Back/Forward mouse, roda vertikal dan horizontal (mengikuti setelan *natural scrolling* Mac), dan semua tombol keyboard termasuk kombinasi pengubah diteruskan. Caps Lock menjadi status pengubah.
+- Butuh host baru (fitur `mouseRelative`). Di host lama atau tanpa daemon, TabMon otomatis kembali ke mode di atas (mouse terbatas pada layar TabMon).
+- **Batasan:** selama diambil alih, tombol volume dan media keyboard Bluetooth tidak sampai ke tablet, dan keyboard fisik tidak bisa mengetik ke *compose bar* keyboard virtual. Tombol volume di badan tablet tetap jalan. Lewat Wi-Fi, gerakan kursor mengikuti latensi jaringan (biasanya beberapa ms di LAN).
+
 ## Diagnostik
 
 - **`tabmon-host --test-pattern`**: mengirim pola bergerak sintetis.
@@ -252,6 +272,7 @@ mengontrol Mac di layar TabMon, sama seperti sentuhan.
 - **Uji sentuh tanpa menyentuh macOS:** jalankan `tabmon-host --test-pattern`, lalu sambungkan tablet.
   - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,TAHAN|wheel:X,Y,N|rclick:X,Y|combo]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari. `wheel`, `rclick` dan `combo` meniru mouse dan keyboard Bluetooth (roda mouse, klik kanan, Ctrl+C dan Ctrl+Shift+← dengan pengubah ditahan); dengan host `--test-pattern` hasilnya terbaca sebagai baris `keyboard fisik …` di log host, tanpa isi ketikan.
+  - `bash android-app/tools/fake-bt-input.sh` (butuh adb root) membuat mouse + keyboard Bluetooth palsu lewat `uinput` dan memainkan skrip tetap: gerak, klik kiri/kanan/tengah, Back, roda, Meta+C, Ctrl+Shift+←. Dengan host `--test-pattern` dan Kontrol penuh aktif, log host menampilkan baris `mouse fisik …`, `roda mouse fisik …` dan `keyboard fisik …`, tanpa menggerakkan Mac.
 - **Kabel USB (tanpa Wi-Fi / latensi paling stabil):**
   1. Nyalakan **USB debugging** di SM-T285 dan colokkan kabel USB ke Mac (pastikan `adb` terpasang di Android SDK / Homebrew).
   2. Di `TabMon.app`, nyalakan switch **Kabel USB (adb reverse)** (sebelum menekan switch utama) — atau via CLI: `tabmon-host --usb` (tambahkan `--usb-serial <serial>` bila lebih dari 1 perangkat adb terhubung).
@@ -321,6 +342,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - restart `tabmon-host` dengan `--pin` yang sama, tablet menyambung lagi;
   - Home lalu buka TabMon lagi, stream lanjut.
 - [ ] **Mouse & keyboard Bluetooth:** pasangkan lewat **Mouse & keyboard Bluetooth…**, status menjadi **Tersambung**. Saat streaming: mouse menggerakkan kursor Mac, klik kiri/kanan dan roda bekerja; di TextEdit, ketikan muncul, Ctrl+C / Ctrl+V menyalin dan menempel, Shift+panah memilih teks, Esc menutup dialog.
+- [ ] **Kontrol penuh Mac** (setelah `install-inputd.sh`, `TabMon.app` baru): layar Bluetooth menunjukkan daemon berjalan dan mouse/keyboard terdeteksi; saat streaming HUD `BT: Mac penuh`, panah Android hilang, kursor Mac bisa pindah ke layar MacBook, trackpad Mac menggerakkan kursor yang sama (tetap satu kursor), arah roda sama dengan trackpad, ⌘C dari keyboard menyalin di Mac tanpa membuka Kontak; tekan Home → mouse kembali jadi mouse tablet.
 - [ ] **Audio** (host baru):
   - default awal mati; centang **Putar audio Mac di tablet** lalu putar video/musik di Mac → suara terdengar di tablet tanpa mengganggu video;
   - ketuk 3 jari → tombol **Audio: Aktif / Mati** mematikan dan menyalakan audio live tanpa reconnect;
@@ -379,7 +401,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
 - Pilihan Extend dan izin Screen Recording, Local Network serta Accessibility harus diberikan manusia, sekali saja.
 - Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
-- Kontrol sentuh belum mendukung pinch-zoom dan klik tengah. Mouse Bluetooth juga belum meneruskan klik tengah dan tombol samping, dan kursornya terbatas pada layar TabMon (Android 7 belum punya *pointer capture*).
+- Kontrol sentuh belum mendukung pinch-zoom dan klik tengah. Tanpa `tabmon-inputd`, mouse Bluetooth juga belum meneruskan klik tengah dan tombol samping, dan kursornya terbatas pada layar TabMon (Android 7 belum punya *pointer capture*); dengan **Kontrol penuh Mac** keduanya teratasi.
 - Pengenal Space bergeser bergantung pada cara macOS 27 menata jendela desktop selama animasi. Kalau versi macOS berikutnya mengubahnya, blok hitam bisa muncul lagi saat Space di laptop bergeser. Frame tetap dikirim seperti biasa, jadi tidak ada risiko layar tablet membeku.
 
 ## Struktur repo
