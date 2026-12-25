@@ -51,6 +51,7 @@ public final class ProtocolAndReassemblerTest {
         run("touch input payloads match shared vectors", ProtocolAndReassemblerTest::inputVectors);
         run("audio capability and control payloads", ProtocolAndReassemblerTest::audioVectors);
         run("input lock capability and payloads match shared vectors", ProtocolAndReassemblerTest::inputLockVectors);
+        run("swipe tracking capability and payloads match shared vectors", ProtocolAndReassemblerTest::swipeTrackVectors);
         run("small payload encodings", ProtocolAndReassemblerTest::smallPayloads);
         run("hmac proof matches shared vectors", ProtocolAndReassemblerTest::hmacVectors);
         run("pin validation", ProtocolAndReassemblerTest::pinValidation);
@@ -222,6 +223,24 @@ public final class ProtocolAndReassemblerTest {
         expectWireError(() -> Protocol.decodeInputLockStatus(fromHex("01"), 0), "empty lock status");
     }
 
+    static void swipeTrackVectors() throws Exception {
+        // Same bytes as Vectors.helloPayloadSwipeHex / inputSwipeTrackHex / inputFeaturesHex in the Swift tests.
+        assertHex(Protocol.encodeHello(50000, 1280, 800, 60, 2500, Protocol.TRANSPORT_UDP,
+                Protocol.CAP_TOUCH_INPUT | Protocol.CAP_AUDIO | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING),
+                HELLO_PAYLOAD_V1_HEX + "1b", "hello with swipe tracking");
+        assertHex(Protocol.encodeInputSwipeTrack(Protocol.SWIPE_TRACK_ENDED, Protocol.SWIPE_AXIS_HORIZONTAL, -32768, 65536, 0x8000, 0x4000),
+                "03" + "01" + "ffff8000" + "00010000" + "8000" + "4000", "ended horizontal swipe");
+        assertHex(Protocol.encodeControlFrame(Protocol.MSG_INPUT_SWIPE_TRACK,
+                Protocol.encodeInputSwipeTrack(Protocol.SWIPE_TRACK_BEGAN, Protocol.SWIPE_AXIS_VERTICAL, 100, 0, 1, 2)),
+                "544d011a0000000e" + "0102" + "00000064" + "00000000" + "0001" + "0002", "swipe track frame");
+        assertEq(Protocol.decodeInputFeatures(fromHex("01"), 1), Protocol.FEATURE_SWIPE_TRACKING, "features");
+        check((Protocol.decodeInputFeatures(fromHex("ff"), 1) & Protocol.FEATURE_SWIPE_TRACKING) != 0, "unknown bits kept");
+        expectWireError(() -> Protocol.decodeInputFeatures(fromHex("01"), 0), "empty features");
+        // A host's INPUT_FEATURES frame reaches the client instead of being refused as unknown.
+        Protocol.ControlFrameReader reader = new Protocol.ControlFrameReader(new ByteArrayInputStream(fromHex("544d011b00000001" + "01")));
+        assertEq(reader.read(), Protocol.MSG_INPUT_FEATURES, "features frame accepted");
+    }
+
     static void smallPayloads() throws Exception {
         assertHex(Protocol.encodeRequestIdr(42), "0000002a", "request idr");
         assertHex(Protocol.encodeRequestIdr(0xFFFFFFFFL), "ffffffff", "request idr max");
@@ -391,7 +410,7 @@ public final class ProtocolAndReassemblerTest {
         expectWireErrorKind(oversized, Protocol.WireFormatException.TOO_LARGE, "oversized control frame");
         expectWireErrorKind(fromHex("00"), Protocol.WireFormatException.INVALID_MAGIC, "bad first magic byte alone");
         expectWireErrorKind(fromHex("544d0209" + "00000000"), Protocol.WireFormatException.UNSUPPORTED_VERSION, "version 2");
-        expectWireErrorKind(fromHex("544d011a" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x1a");
+        expectWireErrorKind(fromHex("544d011c" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x1c");
         expectWireErrorKind(fromHex("544d0100" + "00000000"), Protocol.WireFormatException.UNKNOWN_TYPE, "type 0x00");
         expectWireErrorKind(fromHex("544d0109" + "80000000"), Protocol.WireFormatException.TOO_LARGE, "negative as int");
     }

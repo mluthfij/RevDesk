@@ -57,6 +57,9 @@ public final class ControlClient {
         /** The Mac's own keyboard / trackpad lock changed (Protocol.LOCK_* state and LOCK_REASON_*). */
         default void onInputLockStatus(int lockState, int reason) {}
 
+        /** What the host understands beyond v1 touch input (Protocol.FEATURE_* bits). */
+        default void onInputFeatures(int features) {}
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -154,7 +157,8 @@ public final class ControlClient {
         boolean forceTcp = endpoint.useWebSocket || preferTcp;
         boolean forceRemote = endpoint.useWebSocket || remoteMode;
         // Locking the Mac only makes sense while the tablet's touches drive it.
-        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK : 0) | (audioCap ? Protocol.CAP_AUDIO : 0)
+        int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING : 0)
+                | (audioCap ? Protocol.CAP_AUDIO : 0)
                 | (pairingKeys != null ? DevicePairing.CAP_PAIRING : 0);
         Connection connection = new Connection(endpoint, secret, forceTcp ? 0 : udpPort, reqWidth, reqHeight,
                 reqFps, reqBitrateKbps, forceTcp, caps, forceRemote, listener);
@@ -194,6 +198,14 @@ public final class ControlClient {
     public void sendSwipe(int fingers, int direction, int x, int y) {
         Connection connection = current;
         if (connection != null) connection.sendInput(Protocol.MSG_INPUT_SWIPE, Protocol.encodeInputSwipe(fingers, direction, x, y));
+    }
+
+    /** Only once the host sent INPUT_FEATURES with FEATURE_SWIPE_TRACKING: older hosts drop the connection. */
+    public void sendSwipeTrack(int phase, int axis, int travel, int velocity, int x, int y) {
+        Connection connection = current;
+        if (connection != null) {
+            connection.sendInput(Protocol.MSG_INPUT_SWIPE_TRACK, Protocol.encodeInputSwipeTrack(phase, axis, travel, velocity, x, y));
+        }
     }
 
     public void sendMoveRel(int dx, int dy) {
@@ -544,6 +556,10 @@ public final class ControlClient {
                 case Protocol.MSG_INPUT_LOCK_STATUS:
                     int[] lock = Protocol.decodeInputLockStatus(payload, length);
                     if (!stopped) listener.onInputLockStatus(lock[0], lock[1]);
+                    return true;
+                case Protocol.MSG_INPUT_FEATURES:
+                    int features = Protocol.decodeInputFeatures(payload, length);
+                    if (!stopped) listener.onInputFeatures(features);
                     return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host berhenti");

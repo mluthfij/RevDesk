@@ -11,7 +11,9 @@ package com.tabmon.client;
  * two-finger tap           right click between the fingers
  * two-finger move          scroll that follows the fingers; a flick glides on
  * three-finger tap         show / hide the HUD (stays on the tablet)
- * three-finger swipe       Mission Control (up), App Exposé (down), Space right/left (left/right)
+ * three-finger swipe       Mission Control (up), App Exposé (down), Space right/left (left/right);
+ *                          with a host that tracks swipes, the Space / Mission Control follows the
+ *                          fingers and the release decides, like the Mac trackpad
  * </pre>
  *
  * <p>Supports two modes switched from the three-finger HUD:
@@ -71,12 +73,21 @@ final class TouchGestures {
 
         /** Two-finger pinch zoom finished (finger lifted, cancelled, or disabled mid-gesture). */
         default void pinchZoomEnd() {}
+
+        /**
+         * Three-finger swipe that follows the fingers (only with {@link #setSwipeTracking}):
+         * Protocol.SWIPE_TRACK_* phase, SWIPE_AXIS_* axis, travel along the axis since it began and,
+         * on ENDED, the speed per second, both in wire units; x/y are wire units.
+         */
+        default void swipeTrack(int phase, int axis, int travel, int velocity, int x, int y) {}
     }
 
     /** Longest multi-finger touch, first finger down to last finger up, that still counts as a tap. */
     static final long MULTI_TAP_MS = 600;
     /** Minimum three-finger centroid travel to trigger a swipe (avoids misfiring on a jittery tap). */
     static final float SWIPE_DP = 40f;
+    /** Three-finger travel that starts a tracked swipe; short, so the Space picks up the fingers early. */
+    static final float SWIPE_TRACK_DP = 14f;
     /** Brief hold in trackpad mode so staggered 2-/3-finger contacts do not trigger a 1-finger move. */
     static final long MULTI_START_GRACE_MS = 35;
     /** Reject single-sample digitizer teleport spikes (e.g. merged/swapped slots on older touch panels). */
@@ -122,6 +133,8 @@ final class TouchGestures {
     private static final int DRAGGING_REL = 7;
     /** Local tablet pinch zoom / two-finger pan (never sends scroll to the Mac). */
     private static final int ZOOMING = 8;
+    /** Three fingers moving a Space / Mission Control along one axis until they lift. */
+    private static final int SWIPING = 9;
 
     private static final int MAX_POINTER_ID = 32;
     private static final int SAMPLES = 20;
@@ -130,6 +143,7 @@ final class TouchGestures {
     private final float slop;
     private final float scrollSlop;
     private final float swipeThreshold;
+    private final float swipeTrackThreshold;
     private final float tapDragRadius;
     private final float maxCentroidJump;
     private final float pinchSlop;
@@ -142,6 +156,9 @@ final class TouchGestures {
 
     private int mode = MODE_TRACKPAD;
     private boolean zoomEnabled;
+    private boolean swipeTracking;
+    private int swipeAxis;
+    private long swipeSent;
     private float viewWidth = 1;
     private float viewHeight = 1;
 
@@ -210,6 +227,7 @@ final class TouchGestures {
         this.slop = touchSlopPx;
         this.scrollSlop = Math.max(4f * density, touchSlopPx * 0.65f);
         this.swipeThreshold = Math.max(touchSlopPx * 3f, SWIPE_DP * density);
+        this.swipeTrackThreshold = Math.max(touchSlopPx, SWIPE_TRACK_DP * density);
         this.tapDragRadius = Math.max(touchSlopPx * 4f, 36f * density);
         this.maxCentroidJump = MAX_CENTROID_JUMP_DP * density;
         this.pinchSlop = Math.max(touchSlopPx * 1.6f, PINCH_SLOP_DP * density);
@@ -237,6 +255,16 @@ final class TouchGestures {
         this.zoomEnabled = enabled;
         if (!enabled && state == ZOOMING) {
             sink.pinchZoomEnd();
+            state = IGNORING;
+        }
+    }
+
+    /** Whether the host follows a swipe as it moves (INPUT_FEATURES); otherwise one swipe per gesture. */
+    void setSwipeTracking(boolean enabled) {
+        if (swipeTracking == enabled) return;
+        swipeTracking = enabled;
+        if (!enabled && state == SWIPING) {
+            emitSwipeTrack(Protocol.SWIPE_TRACK_CANCELLED, 0);
             state = IGNORING;
         }
     }
@@ -485,6 +513,17 @@ final class TouchGestures {
                 if (maxPointers == 3 && count >= 3) {
                     double absX = Math.abs(travelX);
                     double absY = Math.abs(travelY);
+                    if (swipeTracking) {
+                        if (Math.max(absX, absY) >= swipeTrackThreshold) {
+                            // The axis is fixed now, as on the Mac trackpad; the travel so far counts.
+                            swipeAxis = absX >= absY ? Protocol.SWIPE_AXIS_HORIZONTAL : Protocol.SWIPE_AXIS_VERTICAL;
+                            state = SWIPING;
+                            sampleCount = 0;
+                            addSample(time);
+                            emitSwipeTrack(Protocol.SWIPE_TRACK_BEGAN, 0);
+                        }
+                        break;
+                    }
                     if (Math.max(absX, absY) >= swipeThreshold) {
                         int direction;
                         if (absX >= absY) {
@@ -532,6 +571,12 @@ final class TouchGestures {
                 }
                 break;
             }
+            case SWIPING:
+                if (track(count, xs, ys)) {
+                    addSample(time);
+                    emitSwipeTrack(Protocol.SWIPE_TRACK_CHANGED, 0);
+                }
+                break;
             case SCROLLING:
                 if (track(count, xs, ys)) {
                     addSample(time);
@@ -587,6 +632,11 @@ final class TouchGestures {
                 sink.pinchZoomEnd();
                 state = IGNORING;
                 break;
+            case SWIPING:
+                // As on the trackpad, lifting a finger ends the swipe: the release decides.
+                endSwipe(time);
+                state = IGNORING;
+                break;
             default:
                 break;
         }
@@ -640,6 +690,9 @@ final class TouchGestures {
             case ZOOMING:
                 sink.pinchZoomEnd();
                 break;
+            case SWIPING:
+                endSwipe(time);
+                break;
             default:
                 break;
         }
@@ -657,6 +710,8 @@ final class TouchGestures {
             emitScroll(Protocol.SCROLL_ENDED);
         } else if (state == ZOOMING) {
             sink.pinchZoomEnd();
+        } else if (state == SWIPING) {
+            emitSwipeTrack(Protocol.SWIPE_TRACK_CANCELLED, 0); // snaps the Space back
         }
         tapDragArmed = false;
         state = IDLE;
@@ -774,6 +829,29 @@ final class TouchGestures {
         sentY += dy;
         int wirePhase = phase == Protocol.SCROLL_BEGAN && mode == MODE_TRACKPAD ? Protocol.SCROLL_BEGAN_AT_CURSOR : phase;
         sink.scroll(wirePhase, dx, dy, wireX(centroidX), wireY(centroidY));
+    }
+
+    /** Travel along the swipe's axis in wire units; changes are sent only when that number moves. */
+    private void emitSwipeTrack(int phase, int velocity) {
+        boolean horizontal = swipeAxis == Protocol.SWIPE_AXIS_HORIZONTAL;
+        double along = horizontal ? travelX / viewWidth : travelY / viewHeight;
+        long travel = Math.round(along * Protocol.INPUT_FULL_SCALE);
+        if (phase == Protocol.SWIPE_TRACK_CHANGED && travel == swipeSent) return;
+        swipeSent = travel;
+        int clamped = (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, travel));
+        sink.swipeTrack(phase, swipeAxis, clamped, velocity, wireX(tapX), wireY(tapY));
+    }
+
+    /** The fingers lifted: send the release speed along the axis (0 if they had come to rest). */
+    private void endSwipe(long time) {
+        int velocity = 0;
+        if (releaseVelocity(time)) {
+            boolean horizontal = swipeAxis == Protocol.SWIPE_AXIS_HORIZONTAL;
+            double perMs = horizontal ? vx / viewWidth : vy / viewHeight;
+            velocity = (int) Math.max(-50L * Protocol.INPUT_FULL_SCALE,
+                    Math.min(50L * Protocol.INPUT_FULL_SCALE, Math.round(perMs * 1000 * Protocol.INPUT_FULL_SCALE)));
+        }
+        emitSwipeTrack(Protocol.SWIPE_TRACK_ENDED, velocity);
     }
 
     private void addSample(long time) {

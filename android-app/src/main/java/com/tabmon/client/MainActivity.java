@@ -1235,6 +1235,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         audioState = Protocol.AUDIO_UNAVAILABLE;
         lockState = Protocol.LOCK_UNAVAILABLE;
         updateLockBadge();
+        gestures.setSwipeTracking(false);
         audioPlayer.stop();
         discovery.stop();
         panel.setVisibility(View.GONE);
@@ -1278,6 +1279,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         audioState = Protocol.AUDIO_UNAVAILABLE;
         lockState = Protocol.LOCK_UNAVAILABLE; // the host unlocks the Mac when the tablet leaves
         updateLockBadge();
+        gestures.setSwipeTracking(false);
         audioPlayer.stop();
         resetZoom();
         kbdFab.setVisibility(View.GONE);
@@ -1476,6 +1478,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         @Override
         public void swipe(int fingers, int direction, int x, int y) {
             control.sendSwipe(fingers, direction, x, y);
+        }
+
+        @Override
+        public void swipeTrack(int phase, int axis, int travel, int velocity, int x, int y) {
+            control.sendSwipeTrack(phase, axis, travel, velocity, mapScreenWireX(x), mapScreenWireY(y));
         }
 
         @Override
@@ -1833,6 +1840,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 }
                 lockState = Protocol.LOCK_UNAVAILABLE; // until the host offers the lock (INPUT_LOCK_STATUS)
                 updateLockBadge();
+                gestures.setSwipeTracking(false); // until the host says it follows swipes (INPUT_FEATURES)
                 audioState = session.audioState;
                 if (audioSupported() && audioEnabled) {
                     audioPlayer.start();
@@ -1867,6 +1875,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     audioPlayer.start();
                 }
                 updateHud();
+            }
+        });
+    }
+
+    @Override
+    public void onInputFeatures(final int features) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming) return;
+                // Spaces and Mission Control now follow three fingers instead of jumping once.
+                gestures.setSwipeTracking((features & Protocol.FEATURE_SWIPE_TRACKING) != 0);
             }
         });
     }

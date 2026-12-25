@@ -88,12 +88,20 @@ public final class Protocol {
     public static final int MSG_SET_INPUT_LOCK = 0x18;
     /** Host → tablet: local input lock state changed ([state:1][reason:1]). */
     public static final int MSG_INPUT_LOCK_STATUS = 0x19;
+    /** Three-finger swipe that follows the fingers, tablet → host. Only after INPUT_FEATURES said so. */
+    public static final int MSG_INPUT_SWIPE_TRACK = 0x1A;
+    /** Host → tablet: what the host understands beyond v1 touch input ([features:1]). */
+    public static final int MSG_INPUT_FEATURES = 0x1B;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
     public static final int CAP_AUDIO = 1 << 1;
     // 1 << 2 is remembered pairing (DevicePairing.CAP_PAIRING).
     public static final int CAP_INPUT_LOCK = 1 << 3;
+    public static final int CAP_SWIPE_TRACKING = 1 << 4;
+
+    /** INPUT_FEATURES bits. */
+    public static final int FEATURE_SWIPE_TRACKING = 1;
 
     /** INPUT_LOCK_STATUS state. Hosts that predate the lock never send it: unavailable. */
     public static final int LOCK_UNAVAILABLE = 0;
@@ -147,6 +155,15 @@ public final class Protocol {
     public static final int SWIPE_DOWN = 2;
     public static final int SWIPE_LEFT = 3;
     public static final int SWIPE_RIGHT = 4;
+
+    /** INPUT_SWIPE_TRACK phase; on ENDED the host decides from travel and speed whether it completes. */
+    public static final int SWIPE_TRACK_BEGAN = 1;
+    public static final int SWIPE_TRACK_CHANGED = 2;
+    public static final int SWIPE_TRACK_ENDED = 3;
+    public static final int SWIPE_TRACK_CANCELLED = 4;
+    /** INPUT_SWIPE_TRACK axis, fixed when the swipe begins. */
+    public static final int SWIPE_AXIS_HORIZONTAL = 1;
+    public static final int SWIPE_AXIS_VERTICAL = 2;
 
     /** Positions and distances on the wire are fractions of the video frame, 0..65535. */
     public static final int INPUT_FULL_SCALE = 65_535;
@@ -282,7 +299,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_INPUT_LOCK_STATUS) {
+                if (type < MSG_HELLO || type > MSG_INPUT_FEATURES) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -402,6 +419,12 @@ public final class Protocol {
         };
     }
 
+    /** INPUT_FEATURES: the FEATURE_* bits; unknown ones are kept, never an error. */
+    public static int decodeInputFeatures(byte[] p, int length) throws WireFormatException {
+        require(length >= 1, "INPUT_FEATURES");
+        return p[0] & 0xFF;
+    }
+
     public static boolean isLocked(int lockState) {
         return lockState == LOCK_LOCKED || lockState == LOCK_LOCKED_KEYBOARD_OPEN;
     }
@@ -447,6 +470,22 @@ public final class Protocol {
         putU16(p, 3, dy & 0xFFFF);
         putU16(p, 5, x);
         putU16(p, 7, y);
+        return p;
+    }
+
+    /**
+     * phase: SWIPE_TRACK_*; axis: SWIPE_AXIS_*; travel: finger movement along the axis since the
+     * swipe began, in 1/65535 of the video width / height (positive = right / down); velocity: speed
+     * along the axis at release, same units per second (0 before ENDED); x, y: where the fingers are.
+     */
+    public static byte[] encodeInputSwipeTrack(int phase, int axis, int travel, int velocity, int x, int y) {
+        byte[] p = new byte[14];
+        p[0] = (byte) phase;
+        p[1] = (byte) axis;
+        putU32(p, 2, travel);
+        putU32(p, 6, velocity);
+        putU16(p, 10, x);
+        putU16(p, 12, y);
         return p;
     }
 

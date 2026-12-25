@@ -62,6 +62,11 @@ public final class TouchGesturesTest {
         run("staggered two-finger scroll never triggers zoom", TouchGesturesTest::staggeredTwoFingerScrollDoesNotZoom);
         run("uneven parallel two-finger scroll never triggers zoom", TouchGesturesTest::unevenParallelScrollDoesNotZoom);
         run("close-together two-finger scroll never stalls or zooms", TouchGesturesTest::closeTogetherScrollDoesNotZoomOrBlock);
+        run("tracked three-finger swipe follows the fingers and reports the release", TouchGesturesTest::trackedSwipeFollowsFingers);
+        run("tracked swipe keeps the axis it began on", TouchGesturesTest::trackedSwipeKeepsAxis);
+        run("tracked swipe ends when a finger lifts, at rest without speed", TouchGesturesTest::trackedSwipeEndsOnLiftAtRest);
+        run("tracked swipe is cancelled with the touch and when tracking stops", TouchGesturesTest::trackedSwipeCancelled);
+        run("three-finger tap still toggles the HUD with tracking on", TouchGesturesTest::trackedSwipeTapStillToggles);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -709,6 +714,95 @@ public final class TouchGesturesTest {
         f.expect("move 500,300", "scroll BEGAN", "scroll ENDED");
     }
 
+    static void trackedSwipeFollowsFingers() {
+        Fixture f = new Fixture();
+        f.gestures.setSwipeTracking(true);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.add(20, 2, 600, 250);
+        f.moveAll(30, -10, 0); // under the 14 px start
+        f.expect("move 400,250");
+        f.moveAll(40, -10, 0); // 20 px: begins, carrying the travel so far
+        f.moveAll(50, -40, 0);
+        f.moveAll(60, -40, 0);
+        f.moveAll(70, 0, 0.4f); // across the axis: no new travel, nothing sent
+        f.lift(75, 2);
+        f.lift(80, 1);
+        f.up(85, 0);
+        f.expect("move 400,250", "track BEGAN H -20 at 500,250", "track CHANGED H -60 at 500,250",
+                "track CHANGED H -100 at 500,250", "track ENDED H -100 at 500,250");
+        int[] end = f.sink.tracks.get(f.sink.tracks.size() - 1);
+        // About 40 px per 10 ms leftwards = 4000 px/s = 4 widths per second.
+        check(end[3] < -2 * Protocol.INPUT_FULL_SCALE, "release speed leftwards, was " + end[3]);
+        check(f.sink.log.stream().noneMatch(l -> l.startsWith("swipe")), "no one-shot swipe while tracking");
+    }
+
+    static void trackedSwipeKeepsAxis() {
+        Fixture f = new Fixture();
+        f.gestures.setSwipeTracking(true);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.add(20, 2, 600, 250);
+        f.moveAll(30, 3, -20); // mostly up: vertical
+        f.moveAll(40, 60, -10); // now mostly sideways, still vertical
+        f.lift(200, 2);
+        f.lift(210, 1);
+        f.up(220, 0);
+        f.expect("move 400,250", "track BEGAN V -20 at 500,250", "track CHANGED V -30 at 500,250",
+                "track ENDED V -30 at 500,250");
+    }
+
+    static void trackedSwipeEndsOnLiftAtRest() {
+        Fixture f = new Fixture();
+        f.gestures.setSwipeTracking(true);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.add(20, 2, 600, 250);
+        f.moveAll(30, 0, 30);
+        f.lift(400, 2); // rested 370 ms: ends there, no speed
+        f.moveAll(410, 0, 50); // the two fingers left do nothing more
+        f.lift(420, 1);
+        f.up(430, 0);
+        f.expect("move 400,250", "track BEGAN V 30 at 500,250", "track ENDED V 30 at 500,250");
+        assertEq(f.sink.tracks.get(1)[3], 0, "no speed after resting");
+    }
+
+    static void trackedSwipeCancelled() {
+        Fixture f = new Fixture();
+        f.gestures.setSwipeTracking(true);
+        f.down(0, 0, 400, 250);
+        f.add(10, 1, 500, 250);
+        f.add(20, 2, 600, 250);
+        f.moveAll(30, 30, 0);
+        f.gestures.cancel();
+        f.expect("move 400,250", "track BEGAN H 30 at 500,250", "track CANCELLED H 30 at 500,250");
+
+        Fixture g = new Fixture();
+        g.gestures.setSwipeTracking(true);
+        g.down(0, 0, 400, 250);
+        g.add(10, 1, 500, 250);
+        g.add(20, 2, 600, 250);
+        g.moveAll(30, 30, 0);
+        g.gestures.setSwipeTracking(false); // a new host without tracking: snap back, then nothing
+        g.moveAll(40, 60, 0);
+        g.lift(50, 2);
+        g.lift(60, 1);
+        g.up(70, 0);
+        g.expect("move 400,250", "track BEGAN H 30 at 500,250", "track CANCELLED H 30 at 500,250");
+    }
+
+    static void trackedSwipeTapStillToggles() {
+        Fixture f = new Fixture();
+        f.gestures.setSwipeTracking(true);
+        f.down(0, 0, 400, 250);
+        f.add(20, 1, 500, 250);
+        f.add(40, 2, 600, 250);
+        f.lift(100, 1);
+        f.lift(110, 2);
+        f.up(120, 0);
+        f.expect("move 400,250", "hud");
+    }
+
     static void assertNear(float actual, float expected, float eps, String message) {
         if (Math.abs(actual - expected) > eps) {
             fail(message + ": expected <" + expected + "> +- " + eps + " but was <" + actual + ">");
@@ -722,7 +816,17 @@ public final class TouchGesturesTest {
         final List<int[]> scrolls = new ArrayList<>();
         final List<int[]> relMoves = new ArrayList<>();
         final List<float[]> zooms = new ArrayList<>();
+        final List<int[]> tracks = new ArrayList<>();
         int zoomEnded;
+
+        @Override
+        public void swipeTrack(int phase, int axis, int travel, int velocity, int x, int y) {
+            tracks.add(new int[] {phase, axis, travel, velocity, x, y});
+            String[] phases = {"?", "BEGAN", "CHANGED", "ENDED", "CANCELLED"};
+            int size = axis == Protocol.SWIPE_AXIS_HORIZONTAL ? W : H;
+            log.add("track " + phases[phase] + " " + (axis == Protocol.SWIPE_AXIS_HORIZONTAL ? "H" : "V") + " "
+                    + px(travel, size) + " at " + px(x, W) + "," + px(y, H));
+        }
 
         @Override
         public void pointer(int action, int button, int x, int y) {

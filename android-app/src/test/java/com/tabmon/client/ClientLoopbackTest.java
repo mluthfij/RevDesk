@@ -146,6 +146,8 @@ public final class ClientLoopbackTest {
         @Override public void onAudioStatus(int audioState) { log.add("audio " + audioState); }
         @Override public void onInputLockStatus(int lockState, int reason) { log.add("lock " + lockState + "/" + reason); }
 
+        @Override public void onInputFeatures(int features) { log.add("features " + features); }
+
         @Override public void onTcpAudioFrame(byte[] data, int offset, int length) {
             audioFrames.add(Arrays.copyOfRange(data, offset, offset + length));
         }
@@ -311,8 +313,8 @@ public final class ClientLoopbackTest {
                 control.sendPointer(Protocol.POINTER_DOWN, Protocol.BUTTON_LEFT, 1, 2); // before AUTH_OK: dropped
                 byte[] hello = host.handshake(Protocol.TRANSPORT_TCP, Protocol.INPUT_NEEDS_PERMISSION);
                 assertEq(hello.length, 11, "HELLO carries the capabilities byte");
-                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK,
-                        "HELLO asks for touch input and offers the input lock");
+                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING,
+                        "HELLO asks for touch input and offers the input lock and swipe tracking");
                 events.await("auth");
                 assertEq(events.session.inputState, Protocol.INPUT_NEEDS_PERMISSION, "AUTH_OK input state");
 
@@ -358,6 +360,14 @@ public final class ClientLoopbackTest {
                 events.await("lock " + Protocol.LOCK_UNLOCKED + "/" + Protocol.LOCK_REASON_MAC_SHORTCUT);
                 control.sendSetInputLock(false);
                 check(Arrays.equals(host.expect(Protocol.MSG_SET_INPUT_LOCK), new byte[] {0}), "SET_INPUT_LOCK(0)");
+
+                // Swipe tracking: the host says it follows swipes, then the tablet streams one.
+                host.send(Protocol.MSG_INPUT_FEATURES, new byte[] {Protocol.FEATURE_SWIPE_TRACKING});
+                events.await("features " + Protocol.FEATURE_SWIPE_TRACKING);
+                control.sendSwipeTrack(Protocol.SWIPE_TRACK_ENDED, Protocol.SWIPE_AXIS_HORIZONTAL, -32768, 65536, 0x8000, 0x4000);
+                check(Arrays.equals(host.expect(Protocol.MSG_INPUT_SWIPE_TRACK),
+                        Protocol.encodeInputSwipeTrack(Protocol.SWIPE_TRACK_ENDED, Protocol.SWIPE_AXIS_HORIZONTAL, -32768, 65536, 0x8000, 0x4000)),
+                        "tracked swipe payload matches wire format");
             } finally {
                 control.disconnect();
             }
@@ -388,7 +398,8 @@ public final class ClientLoopbackTest {
             });
             try (HostSide host = new HostSide(server.accept())) {
                 byte[] hello = host.handshake(Protocol.TRANSPORT_UDP, Protocol.INPUT_ACTIVE, Protocol.AUDIO_OFF);
-                assertEq(hello[10] & 0xFF, Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_AUDIO,
+                assertEq(hello[10] & 0xFF,
+                        Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING | Protocol.CAP_AUDIO,
                         "HELLO declares CAP_AUDIO");
                 events.await("auth");
                 assertEq(events.session.audioState, Protocol.AUDIO_OFF, "AUTH_OK audioState");
