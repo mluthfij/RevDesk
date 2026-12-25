@@ -580,3 +580,29 @@ final class ClickCounterTests: XCTestCase {
         XCTAssertEqual(clicks.press(.right, at: CGPoint(x: 140, y: 100), now: 2.0, interval: 0.5), 1)
     }
 }
+
+final class HardwareKeyProtocolTests: XCTestCase {
+    func testInputHardwareKeyRoundTrip() throws {
+        let key = InputHardwareKeyPayload(down: true, isRepeat: true, keyCode: 8, modifiers: [.command, .shift])
+        XCTAssertEqual(key.encode().hex, "03000809")
+        XCTAssertEqual(try InputHardwareKeyPayload.decode(key.encode()), key)
+        let up = try InputHardwareKeyPayload.decode(Data(hex: "00007b00"))
+        XCTAssertFalse(up.down)
+        XCTAssertEqual(up.keyCode, 123)
+        XCTAssertEqual(up.modifiers, [])
+        XCTAssertThrowsError(try InputHardwareKeyPayload.decode(Data(hex: "01008000")))  // past kVK range
+        XCTAssertThrowsError(try InputHardwareKeyPayload.decode(Data(hex: "010008")))    // truncated
+        XCTAssertEqual(ControlMessageType.inputHardwareKey.rawValue, 0x1C)
+        XCTAssertEqual(ClientCapabilities.hardwareKeyboard.rawValue, 0x20)
+        XCTAssertEqual(HostInputFeatures.hardwareKeyboard.rawValue, 0x02)
+    }
+
+    func testHardwareKeyClassification() {
+        XCTAssertTrue(InputHardwareKeyPayload(down: true, keyCode: 56).isModifierKey)   // Shift
+        XCTAssertFalse(InputHardwareKeyPayload(down: true, keyCode: 0).isModifierKey)   // A
+        XCTAssertTrue(InputHardwareKeyPayload(down: true, keyCode: 0).isCharacterKey)
+        XCTAssertFalse(InputHardwareKeyPayload(down: true, keyCode: 123).isCharacterKey) // ←
+        XCTAssertFalse(InputHardwareKeyPayload(down: true, keyCode: 55).isCharacterKey)  // ⌘
+        XCTAssertFalse(InputHardwareKeyPayload(down: true, keyCode: 36).isCharacterKey)  // Return
+    }
+}

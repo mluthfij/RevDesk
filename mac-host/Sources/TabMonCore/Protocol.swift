@@ -87,6 +87,10 @@ public enum ControlMessageType: UInt8, Sendable {
     /// Host → tablet: what this host understands beyond v1 touch input (InputFeaturesPayload).
     /// Only to tablets that declared `.swipeTracking`: older ones reject unknown message types.
     case inputFeatures = 0x1B
+    /// A physical key (Bluetooth / USB keyboard on the tablet) pressed or released, tablet → host
+    /// (InputHardwareKeyPayload). Only sent after the host sent `inputFeatures` with
+    /// `.hardwareKeyboard`: older hosts drop the connection on an unknown message type.
+    case inputHardwareKey = 0x1C
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -102,6 +106,8 @@ public struct ClientCapabilities: OptionSet, Equatable, Sendable {
     public static let inputLock = ClientCapabilities(rawValue: 1 << 3)
     /// The tablet can stream a three-finger swipe as it moves (`inputSwipeTrack`).
     public static let swipeTracking = ClientCapabilities(rawValue: 1 << 4)
+    /// The tablet can forward a physical keyboard key by key (`inputHardwareKey`).
+    public static let hardwareKeyboard = ClientCapabilities(rawValue: 1 << 5)
 }
 
 /// Host → tablet bit mask (`inputFeatures`).
@@ -111,6 +117,8 @@ public struct HostInputFeatures: OptionSet, Equatable, Sendable {
 
     /// The host takes `inputSwipeTrack` and moves Spaces / Mission Control with the fingers.
     public static let swipeTracking = HostInputFeatures(rawValue: 1 << 0)
+    /// The host takes `inputHardwareKey` and presses the key on macOS.
+    public static let hardwareKeyboard = HostInputFeatures(rawValue: 1 << 1)
 }
 
 /// Whether the Mac's own keyboard, trackpad and mouse are locked while the tablet drives it.
@@ -916,6 +924,79 @@ public struct InputKeyPayload: Equatable, Sendable {
             throw ProtocolError.invalidValue("special key=\(raw)")
         }
         return InputKeyPayload(key: key)
+    }
+}
+
+/// Modifier keys held with a physical key (`InputHardwareKeyPayload.modifiers`).
+public struct HardwareKeyModifiers: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    public static let shift = HardwareKeyModifiers(rawValue: 1 << 0)
+    public static let control = HardwareKeyModifiers(rawValue: 1 << 1)
+    public static let option = HardwareKeyModifiers(rawValue: 1 << 2)
+    public static let command = HardwareKeyModifiers(rawValue: 1 << 3)
+    public static let capsLock = HardwareKeyModifiers(rawValue: 1 << 4)
+    public static let function = HardwareKeyModifiers(rawValue: 1 << 5)
+}
+
+/// One key of a physical keyboard attached to the tablet, already translated to a macOS virtual
+/// key code (kVK_*): [flags:1][keyCode:u16][modifiers:1]. flags bit 0 = pressed (else released),
+/// bit 1 = auto-repeat of a held key.
+public struct InputHardwareKeyPayload: Equatable, Sendable {
+    public static let size = 4
+    public static let flagDown: UInt8 = 1 << 0
+    public static let flagRepeat: UInt8 = 1 << 1
+    /// kVK_UpArrow is 126; nothing on a Mac keyboard goes past 127.
+    public static let maxKeyCode: UInt16 = 127
+
+    public var down: Bool
+    public var isRepeat: Bool
+    public var keyCode: UInt16
+    public var modifiers: HardwareKeyModifiers
+
+    public init(down: Bool, isRepeat: Bool = false, keyCode: UInt16, modifiers: HardwareKeyModifiers = []) {
+        self.down = down
+        self.isRepeat = isRepeat
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u8((down ? Self.flagDown : 0) | (isRepeat ? Self.flagRepeat : 0))
+        w.u16(keyCode)
+        w.u8(modifiers.rawValue)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> InputHardwareKeyPayload {
+        var r = ByteReader(data)
+        let flags = try r.u8()
+        let keyCode = try r.u16()
+        let modifiers = HardwareKeyModifiers(rawValue: try r.u8())
+        guard keyCode <= maxKeyCode else { throw ProtocolError.invalidValue("hardware key=\(keyCode)") }
+        return InputHardwareKeyPayload(
+            down: flags & flagDown != 0, isRepeat: flags & flagRepeat != 0, keyCode: keyCode, modifiers: modifiers)
+    }
+
+    /// kVK codes of the modifier keys themselves: they post as flagsChanged, not keyDown / keyUp.
+    public var isModifierKey: Bool { Self.modifierKeyCodes.contains(keyCode) }
+
+    /// Command 55 / 54, Shift 56 / 60, Caps Lock 57, Option 58 / 61, Control 59 / 62, Function 63.
+    public static let modifierKeyCodes: Set<UInt16> = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+
+    /// Arrows and the navigation block carry Fn (and arrows the numeric-pad flag) on a real Mac keyboard.
+    public static let arrowKeyCodes: Set<UInt16> = [123, 124, 125, 126]
+    public static let functionFlagKeyCodes: Set<UInt16> = [114, 115, 116, 117, 119, 121, 122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+
+    /// Keys whose name is safe to log: they type no character.
+    public var isCharacterKey: Bool {
+        switch keyCode {
+        case 36, 48, 51, 53, 76, 71: return false   // Return, Tab, Backspace, Escape, keypad Enter, Clear
+        case 96...127: return false                  // F-keys, navigation block, arrows
+        default: return !isModifierKey
+        }
     }
 }
 

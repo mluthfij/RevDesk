@@ -48,6 +48,8 @@ public final class InputInjector: @unchecked Sendable {
     private var movesWhilePressed = 0
     /// A three-finger swipe that follows the fingers is under way.
     private var trackedSwipe: (axis: SwipeAxis, progress: Double)?
+    /// Physical keys the tablet pressed and has not released yet (kVK codes), released if it leaves.
+    private var heldKeys = Set<UInt16>()
 
     init(videoSize: CGSize) {
         self.videoSize = videoSize
@@ -64,6 +66,7 @@ public final class InputInjector: @unchecked Sendable {
         queue.async {
             guard newMode != self.mode else { return }
             self.finishOpenGestures()
+            self.releaseHeldKeys()
             self.mode = newMode
         }
     }
@@ -100,9 +103,16 @@ public final class InputInjector: @unchecked Sendable {
         queue.async { self.pressSpecialKey(key.key) }
     }
 
+    func handle(_ key: InputHardwareKeyPayload) {
+        queue.async { self.hardwareKey(key) }
+    }
+
     /// The tablet left: never leave a mouse button held or a scroll gesture open.
     func reset() {
-        queue.async { self.finishOpenGestures() }
+        queue.async {
+            self.finishOpenGestures()
+            self.releaseHeldKeys()
+        }
     }
 
     // MARK: - Pointer
@@ -395,6 +405,68 @@ public final class InputInjector: @unchecked Sendable {
             usleep(2_000)
         }
         if payload.submitEnter { postKey(code: SpecialKey.returnKey.macKeyCode) }
+    }
+
+    // MARK: - Physical keyboard (Bluetooth / USB keyboard on the tablet)
+
+    private func hardwareKey(_ key: InputHardwareKeyPayload) {
+        guard mode != .off else { return }
+        if key.down { heldKeys.insert(key.keyCode) } else { heldKeys.remove(key.keyCode) }
+        if mode == .dryRun {
+            // Privacy: never log which character was typed, only keys that type nothing.
+            guard !key.isRepeat else { return }
+            let name = key.isCharacterKey ? "karakter" : "kode \(key.keyCode)"
+            Log.info("Sentuhan (uji, tidak dikirim ke macOS): keyboard fisik \(key.down ? "tekan" : "lepas") \(name)\(Self.describe(key.modifiers))")
+            return
+        }
+        postHardwareKey(key)
+    }
+
+    private func postHardwareKey(_ key: InputHardwareKeyPayload) {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key.keyCode), keyDown: key.down)
+        else { return }
+        var flags = Self.flags(key.modifiers)
+        if InputHardwareKeyPayload.arrowKeyCodes.contains(key.keyCode) { flags.formUnion([.maskNumericPad, .maskSecondaryFn]) }
+        if InputHardwareKeyPayload.functionFlagKeyCodes.contains(key.keyCode) { flags.insert(.maskSecondaryFn) }
+        if key.isModifierKey {
+            // A real keyboard reports Shift / Command / … as flagsChanged with the new modifier state.
+            event.type = .flagsChanged
+        }
+        event.flags = flags
+        if key.isRepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+        event.post(tap: .cghidEventTap)
+    }
+
+    /// The tablet left mid-press: lift every key it still holds so nothing sticks on the Mac.
+    private func releaseHeldKeys() {
+        let held = heldKeys
+        heldKeys.removeAll()
+        guard mode == .post else { return }
+        for code in held {
+            postHardwareKey(InputHardwareKeyPayload(down: false, keyCode: code))
+        }
+    }
+
+    private static func flags(_ m: HardwareKeyModifiers) -> CGEventFlags {
+        var flags: CGEventFlags = []
+        if m.contains(.shift) { flags.insert(.maskShift) }
+        if m.contains(.control) { flags.insert(.maskControl) }
+        if m.contains(.option) { flags.insert(.maskAlternate) }
+        if m.contains(.command) { flags.insert(.maskCommand) }
+        if m.contains(.capsLock) { flags.insert(.maskAlphaShift) }
+        if m.contains(.function) { flags.insert(.maskSecondaryFn) }
+        return flags
+    }
+
+    private static func describe(_ m: HardwareKeyModifiers) -> String {
+        var names: [String] = []
+        if m.contains(.control) { names.append("⌃") }
+        if m.contains(.option) { names.append("⌥") }
+        if m.contains(.shift) { names.append("⇧") }
+        if m.contains(.command) { names.append("⌘") }
+        if m.contains(.capsLock) { names.append("⇪") }
+        if m.contains(.function) { names.append("fn") }
+        return names.isEmpty ? "" : " dengan " + names.joined()
     }
 
     private func pressSpecialKey(_ key: SpecialKey) {
