@@ -29,6 +29,7 @@ CGVirtualDisplay "TabMon SM-T285" 1280x800@60               NsdManager (Bonjour)
 - Kontrolnya lewat TCP: pairing PIN, konfigurasi, permintaan keyframe, PING/RTT, dan putus bersih. Videonya lewat UDP. Bila UDP tidak sampai ke tablet, tablet otomatis pindah ke TCP setelah 3 detik.
 - Paket yang hilang tidak ditunggu. Frame rusak dibuang, tablet meminta keyframe, lalu gambar pulih di keyframe berikutnya.
 - Decoder SM-T285 baru mengeluarkan sebuah frame setelah frame berikutnya datang. Karena itu, begitu layar Mac berhenti berubah, host langsung mengirim ulang frame terakhir, sehingga ketikan atau posisi kursor terakhir tidak tertahan di tablet. Bukti ukurnya ada di bagian [Diagnostik](#diagnostik).
+- Saat Space di layar laptop bergeser (swipe 3 jari atau Ctrl+←/→), ScreenCaptureKit kadang menggambar jendela laptop yang lewat sebagai blok hitam di layar TabMon. Sisa blok itu bahkan bisa tertinggal beberapa detik sesudahnya. Host mengenali pergeseran itu dari daftar jendela macOS. Selama Space bergeser, frame ditahan dan tablet tetap menampilkan gambar bersih terakhir. Sesudahnya, ScreenCaptureKit dipaksa menggambar ulang seluruh layar.
 - Sentuhan dikenali di tablet, lalu dikirim lewat koneksi TCP yang sama sebagai perintah mouse dan scroll (posisi relatif terhadap layar). Host mengubahnya menjadi event mouse macOS di layar "TabMon SM-T285".
 
 ### Latensi: target dan hasil ukur
@@ -233,7 +234,7 @@ Batasan:
   3. Status **USB** berubah menjadi `Siap · SM-T285 (127.0.0.1:47910)` dan segmen QR **`USB`** otomatis tersedia.
   4. Di tablet, ketuk tombol **Kabel USB** lalu masukkan PIN (atau ketuk **Scan QR** dan arahkan ke tab `USB`). Transport otomatis dikunci ke **TCP** langsung lewat `adb reverse` (`~1 ms`), sedangkan mode `LAN`, `VPN`, dan `WSS` tetap berfungsi seperti biasa.
 - **Unit test:**
-  - `cd mac-host && swift test` (105 test, termasuk 4 test mode kabel USB, 13 test filter kunci Mac, dan 3 test swipe mengikuti jari);
+  - `cd mac-host && swift test` (109 test, termasuk 4 test mode kabel USB, 13 test filter kunci Mac, 3 test swipe mengikuti jari, dan 4 test pengenal Space bergeser);
   - `bash android-app/test.sh` (116 test): 29 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 52 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll dan 5 test swipe mengikuti jari), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), 6 test pairing perangkat, dan 3 test geser layar di balik keyboard.
 
 ## Tuning Wi-Fi
@@ -285,6 +286,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - Foto keduanya bersamaan dengan kamera HP, ≥10 kali. Selisih angkanya adalah latensi; ambil mediannya.
   - Setelah selesai, kembalikan ke Extend.
 - [ ] **Ketik di layar yang diam** (misalnya di TextEdit di layar tablet): setiap huruf langsung muncul, tidak menunggu gerakan berikutnya.
+- [ ] **Swipe di laptop:** pindah Space di layar MacBook, termasuk ke Space yang lama tidak dibuka. Layar tablet diam dan tidak muncul blok hitam, baik saat bergeser maupun sesudahnya.
 - [ ] **Uji 30 menit:** geser jendela dan scroll teks. Pantau `adb logcat -s TabMon` (`tampil`, `hilang`, `input penuh`) dan suhu tablet.
 - [ ] **Fallback:**
   - pilih TCP di aplikasi, gambar tetap jalan;
@@ -353,6 +355,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 - Pilihan Extend dan izin Screen Recording, Local Network serta Accessibility harus diberikan manusia, sekali saja.
 - Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
 - Kontrol sentuh belum mendukung pinch-zoom dan klik tengah.
+- Pengenal Space bergeser bergantung pada cara macOS 27 menata jendela desktop selama animasi. Kalau versi macOS berikutnya mengubahnya, blok hitam bisa muncul lagi saat Space di laptop bergeser. Frame tetap dikirim seperti biasa, jadi tidak ada risiko layar tablet membeku.
 
 ## Struktur repo
 
