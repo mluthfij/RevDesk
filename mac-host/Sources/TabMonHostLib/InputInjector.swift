@@ -46,6 +46,8 @@ public final class InputInjector: @unchecked Sendable {
     private var inGesture = false
     private var inMomentum = false
     private var movesWhilePressed = 0
+    /// A three-finger swipe that follows the fingers is under way.
+    private var trackedSwipe: (axis: SwipeAxis, progress: Double)?
 
     init(videoSize: CGSize) {
         self.videoSize = videoSize
@@ -80,6 +82,10 @@ public final class InputInjector: @unchecked Sendable {
 
     func handle(_ swipe: InputSwipePayload) {
         queue.async { self.swipe(swipe) }
+    }
+
+    func handle(_ track: InputSwipeTrackPayload) {
+        queue.async { self.swipeTrack(track) }
     }
 
     func handle(_ moveRel: InputMoveRelPayload) {
@@ -282,6 +288,65 @@ public final class InputInjector: @unchecked Sendable {
         postControlArrow(keyCode: CGKeyCode(shortcut.keyCode), label: "swipe 3 jari → \(shortcut.label) di \(describe(point))")
     }
 
+    /// A swipe streamed as it moves: Spaces / Mission Control follow the fingers through dock
+    /// swipe events, the way the Mac's trackpad drives them.
+    private func swipeTrack(_ t: InputSwipeTrackPayload) {
+        guard mode != .off, let bounds = targetBounds() else { return }
+        let progress = SwipeTracking.progress(axis: t.axis, travel: t.travel)
+        let axisName = t.axis == .horizontal ? "Space" : "Mission Control"
+        switch t.phase {
+        case .began:
+            finishOpenGestures()
+            // Spaces and Mission Control act on the display under the pointer: bring it there first.
+            let point = InputMapping.point(x: t.x, y: t.y, in: bounds)
+            lastPoint = point
+            hasLastPoint = true
+            if mode == .post { mouse(.mouseMoved, at: point, button: .left) }
+            trackedSwipe = (t.axis, progress)
+            postDockSwipe(t.axis, .began, progress: progress, speed: 0,
+                          log: "swipe 3 jari mulai (\(axisName)) di \(describe(point))")
+        case .changed:
+            guard let open = trackedSwipe, open.axis == t.axis else { return }
+            trackedSwipe = (t.axis, progress)
+            postDockSwipe(t.axis, .changed, progress: progress, speed: 0, log: nil)
+        case .ended, .cancelled:
+            guard let open = trackedSwipe, open.axis == t.axis else { return }
+            trackedSwipe = nil
+            let speed = SwipeTracking.speed(axis: t.axis, velocity: t.velocity)
+            let complete = t.phase == .ended && SwipeTracking.shouldComplete(progress: progress, speed: speed)
+            let outcome = complete ? "jadi" : "batal"
+            postDockSwipe(t.axis, complete ? .ended : .cancelled, progress: progress, speed: speed,
+                          log: String(format: "swipe 3 jari selesai (%@): progress %.2f, %.2f layar/detik → %@",
+                                      axisName, progress, speed, outcome))
+        }
+    }
+
+    private func postDockSwipe(_ axis: SwipeAxis, _ phase: DockSwipeEvents.Phase, progress: Double, speed: Double, log: String?) {
+        let dock = DockSwipeEvents.shared
+        guard dock.isAvailable else {
+            // No dock swipes on this macOS: the old shortcut, once, when a swipe completes.
+            if phase == .ended {
+                let direction = SwipeTracking.direction(axis: axis, progress: progress)
+                let shortcut = InputMapping.swipeShortcut(for: direction)
+                postControlArrow(keyCode: CGKeyCode(shortcut.keyCode), label: "swipe 3 jari → \(shortcut.label)")
+            } else if mode == .dryRun, let log {
+                Log.info("Sentuhan (uji, tidak dikirim ke macOS): \(log)")
+            }
+            return
+        }
+        let motion: DockSwipeEvents.Motion = axis == .horizontal ? .horizontal : .vertical
+        switch mode {
+        case .post:
+            // Posted where the probe and Mac Mouse Fix post them; the HID tap gains nothing here.
+            dock.event(motion: motion, phase: phase, progress: progress, velocity: speed, source: source)?
+                .post(tap: .cgSessionEventTap)
+        case .dryRun:
+            if let log { Log.info("Sentuhan (uji, tidak dikirim ke macOS): \(log)") }
+        case .off:
+            break
+        }
+    }
+
     /// WindowServer honors Ctrl+Arrow from a HID source when Control is pressed as its own event.
     private func postControlArrow(keyCode: CGKeyCode, label: String) {
         let arrowFlags: CGEventFlags = [.maskControl, .maskNumericPad, .maskSecondaryFn]
@@ -403,6 +468,11 @@ public final class InputInjector: @unchecked Sendable {
         if inMomentum {
             inMomentum = false
             postScroll(dx: 0, dy: 0, phase: .momentumEnded)
+        }
+        if let open = trackedSwipe {
+            // Never leave a Space half way across: snap it back.
+            trackedSwipe = nil
+            postDockSwipe(open.axis, .cancelled, progress: open.progress, speed: 0, log: "swipe 3 jari dibatalkan")
         }
     }
 

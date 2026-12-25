@@ -80,6 +80,13 @@ public enum ControlMessageType: UInt8, Sendable {
     /// Host → tablet: local input lock state changed (InputLockStatusPayload). Only to tablets that
     /// declared CAP_INPUT_LOCK: older ones reject unknown message types.
     case inputLockStatus = 0x19
+    /// Three-finger swipe that follows the fingers, tablet → host (InputSwipeTrackPayload). Only
+    /// sent after the host sent `inputFeatures` with `.swipeTracking`: older hosts drop the
+    /// connection on an unknown message type.
+    case inputSwipeTrack = 0x1A
+    /// Host → tablet: what this host understands beyond v1 touch input (InputFeaturesPayload).
+    /// Only to tablets that declared `.swipeTracking`: older ones reject unknown message types.
+    case inputFeatures = 0x1B
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -93,6 +100,17 @@ public struct ClientCapabilities: OptionSet, Equatable, Sendable {
     public static let audio = ClientCapabilities(rawValue: 1 << 1)
     // 1 << 2 is remembered pairing (DevicePairing.swift).
     public static let inputLock = ClientCapabilities(rawValue: 1 << 3)
+    /// The tablet can stream a three-finger swipe as it moves (`inputSwipeTrack`).
+    public static let swipeTracking = ClientCapabilities(rawValue: 1 << 4)
+}
+
+/// Host → tablet bit mask (`inputFeatures`).
+public struct HostInputFeatures: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    /// The host takes `inputSwipeTrack` and moves Spaces / Mission Control with the fingers.
+    public static let swipeTracking = HostInputFeatures(rawValue: 1 << 0)
 }
 
 /// Whether the Mac's own keyboard, trackpad and mouse are locked while the tablet drives it.
@@ -205,6 +223,8 @@ public struct ByteWriter {
 
     public mutating func i16(_ value: Int16) { u16(UInt16(bitPattern: value)) }
 
+    public mutating func i32(_ value: Int32) { u32(UInt32(bitPattern: value)) }
+
     public mutating func bytes<C: Collection>(_ bytes: C) where C.Element == UInt8 { data.append(contentsOf: bytes) }
 }
 
@@ -240,6 +260,8 @@ public struct ByteReader {
     }
 
     public mutating func i16() throws -> Int16 { Int16(bitPattern: try u16()) }
+
+    public mutating func i32() throws -> Int32 { Int32(bitPattern: try u32()) }
 
     public mutating func bytes(_ count: Int) throws -> Data { Data(try take(count)) }
 
@@ -714,6 +736,84 @@ public struct InputSwipePayload: Equatable, Sendable {
             throw ProtocolError.invalidValue("swipe direction=\(rawDirection)")
         }
         return InputSwipePayload(fingers: fingers, direction: direction, x: try r.u16(), y: try r.u16())
+    }
+}
+
+/// Where a tracked three-finger swipe is in its life.
+public enum SwipeTrackPhase: UInt8, Sendable {
+    case began = 1
+    case changed = 2
+    /// The fingers lifted: the host decides from travel and speed whether the swipe completes.
+    case ended = 3
+    /// The touch was taken away (ACTION_CANCEL, touch input stopping): always snap back.
+    case cancelled = 4
+}
+
+/// The one direction a tracked swipe moves along, fixed when it begins (like the Mac trackpad).
+public enum SwipeAxis: UInt8, Sendable {
+    /// Spaces left / right.
+    case horizontal = 1
+    /// Mission Control (up) / App Exposé (down).
+    case vertical = 2
+}
+
+/// [phase:1][axis:1][travel:i32][velocity:i32][x:2][y:2].
+///
+/// `travel` is the fingers' movement along the axis since they first touched, in 1/65535 of the
+/// video width (horizontal) or height (vertical), positive right / down. `velocity` is their speed
+/// along the axis at release, in the same units per second (0 before `ended`). `x`/`y` locate the
+/// fingers on the video frame (0..65535).
+public struct InputSwipeTrackPayload: Equatable, Sendable {
+    public static let size = 14
+    public var phase: SwipeTrackPhase
+    public var axis: SwipeAxis
+    public var travel: Int32
+    public var velocity: Int32
+    public var x: UInt16
+    public var y: UInt16
+
+    public init(phase: SwipeTrackPhase, axis: SwipeAxis, travel: Int32, velocity: Int32 = 0, x: UInt16, y: UInt16) {
+        self.phase = phase
+        self.axis = axis
+        self.travel = travel
+        self.velocity = velocity
+        self.x = x
+        self.y = y
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u8(phase.rawValue)
+        w.u8(axis.rawValue)
+        w.i32(travel)
+        w.i32(velocity)
+        w.u16(x)
+        w.u16(y)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> InputSwipeTrackPayload {
+        var r = ByteReader(data)
+        let rawPhase = try r.u8(), rawAxis = try r.u8()
+        guard let phase = SwipeTrackPhase(rawValue: rawPhase) else { throw ProtocolError.invalidValue("swipe phase=\(rawPhase)") }
+        guard let axis = SwipeAxis(rawValue: rawAxis) else { throw ProtocolError.invalidValue("swipe axis=\(rawAxis)") }
+        return InputSwipeTrackPayload(
+            phase: phase, axis: axis, travel: try r.i32(), velocity: try r.i32(), x: try r.u16(), y: try r.u16())
+    }
+}
+
+/// [features:1]. Unknown bits are ignored, so later hosts can add features.
+public struct InputFeaturesPayload: Equatable, Sendable {
+    public static let size = 1
+    public var features: HostInputFeatures
+
+    public init(features: HostInputFeatures) { self.features = features }
+
+    public func encode() -> Data { Data([features.rawValue]) }
+
+    public static func decode(_ data: Data) throws -> InputFeaturesPayload {
+        var r = ByteReader(data)
+        return InputFeaturesPayload(features: HostInputFeatures(rawValue: try r.u8()))
     }
 }
 

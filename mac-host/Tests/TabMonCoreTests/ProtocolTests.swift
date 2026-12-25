@@ -17,6 +17,10 @@ enum Vectors {
     static let helloPayloadLockHex = helloPayloadV1Hex + "0b"  // touch input + audio + input lock
     static let setInputLockOnHex = "01"
     static let inputLockStatusHex = "01" + "02"  // unlocked, by Ctrl+C on the Mac
+    static let helloPayloadSwipeHex = helloPayloadV1Hex + "1b"  // touch input + audio + input lock + swipe tracking
+    // ended, horizontal, travel -32768 (half the width, leftwards), 65536 per second, at (0x8000, 0x4000)
+    static let inputSwipeTrackHex = "03" + "01" + "ffff8000" + "00010000" + "8000" + "4000"
+    static let inputFeaturesHex = "01"  // swipe tracking
     static let inputPointerHex = "01" + "00" + "8000" + "4000"  // down, left, (0x8000, 0x4000)
     static let inputScrollHex = "01" + "fed4" + "04b0" + "1234" + "abcd"  // began, dx -300, dy 1200
     static let inputStatusHex = "01"  // needs permission
@@ -233,6 +237,27 @@ final class PayloadTests: XCTestCase {
         XCTAssertTrue(hello.capabilities.contains(.inputLock))
         XCTAssertTrue(hello.capabilities.contains(.touchInput))
         XCTAssertTrue(hello.capabilities.contains(.audio))
+    }
+
+    func testSwipeTrackPayloads() throws {
+        let track = InputSwipeTrackPayload(phase: .ended, axis: .horizontal, travel: -32_768, velocity: 65_536, x: 0x8000, y: 0x4000)
+        XCTAssertEqual(track.encode().hex, Vectors.inputSwipeTrackHex)
+        XCTAssertEqual(try InputSwipeTrackPayload.decode(Data(hex: Vectors.inputSwipeTrackHex)), track)
+        XCTAssertThrowsError(try InputSwipeTrackPayload.decode(Data(hex: "05" + "01" + "00000000" + "00000000" + "0000" + "0000")))
+        XCTAssertThrowsError(try InputSwipeTrackPayload.decode(Data(hex: "01" + "03" + "00000000" + "00000000" + "0000" + "0000")))
+        XCTAssertThrowsError(try InputSwipeTrackPayload.decode(Data(hex: "01" + "01" + "0000")))  // truncated
+
+        let features = InputFeaturesPayload(features: .swipeTracking)
+        XCTAssertEqual(features.encode().hex, Vectors.inputFeaturesHex)
+        // Bits a later host adds are kept as unknown, never an error.
+        XCTAssertTrue(try InputFeaturesPayload.decode(Data(hex: "ff")).features.contains(.swipeTracking))
+        XCTAssertThrowsError(try InputFeaturesPayload.decode(Data()))
+
+        XCTAssertEqual(ControlMessageType.inputSwipeTrack.rawValue, 0x1A)
+        XCTAssertEqual(ControlMessageType.inputFeatures.rawValue, 0x1B)
+        let hello = try HelloPayload.decode(Data(hex: Vectors.helloPayloadSwipeHex))
+        XCTAssertTrue(hello.capabilities.contains(.swipeTracking))
+        XCTAssertTrue(hello.capabilities.contains(.inputLock))
     }
 
     func testInputMessagesAreKnownControlFrames() throws {

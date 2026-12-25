@@ -950,6 +950,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         injector.handle(swipe)
     }
 
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveSwipeTrack track: InputSwipeTrackPayload) {
+        injector.handle(track)
+    }
+
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMoveRel moveRel: InputMoveRelPayload) {
         injector.handle(moveRel)
     }

@@ -42,6 +42,7 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceivePointer pointer: InputPointerPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveScroll scroll: InputScrollPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveSwipe swipe: InputSwipePayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveSwipeTrack track: InputSwipeTrackPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMoveRel moveRel: InputMoveRelPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveText text: InputTextPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveKey key: InputKeyPayload)
@@ -85,7 +86,7 @@ final class ControlServer {
     private static let fromClient: Set<ControlMessageType> = [
         .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
         .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey,
-        .setAudio, .setInputLock,
+        .setAudio, .setInputLock, .inputSwipeTrack,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
@@ -459,6 +460,11 @@ final class ControlServer {
                 okPayload.append(AuthOkPairing(status: pairingStatus, hostId: pairing.hostId, hostName: serviceName).encode())
             }
             send(ControlFrame(type: .authOk, payload: okPayload), to: client)
+            if client.capabilities.contains(.swipeTracking) {
+                // Only now may the tablet stream swipes: it holds them back from hosts that never say so.
+                let features = InputFeaturesPayload(features: .swipeTracking).encode()
+                send(ControlFrame(type: .inputFeatures, payload: features), to: client)
+            }
             if let identity = request.identity, pairingStatus != .notSaved {
                 pairing?.markSeen(deviceId: identity.deviceId,
                                   connection: "\(request.connectionKind) · \(stream.transport == .udp ? "UDP" : "TCP")")
@@ -492,6 +498,12 @@ final class ControlServer {
             let swipe = try InputSwipePayload.decode(frame.payload)
             if client.capabilities.contains(.touchInput) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveSwipe: swipe)
+            }
+
+        case (.authenticated(let sessionId), .inputSwipeTrack):
+            let track = try InputSwipeTrackPayload.decode(frame.payload)
+            if client.capabilities.contains(.touchInput) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveSwipeTrack: track)
             }
 
         case (.authenticated(let sessionId), .inputMoveRel):
