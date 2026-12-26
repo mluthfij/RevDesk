@@ -18,13 +18,15 @@ public enum ScreenCaptureError: Error, LocalizedError {
                 aktifkan untuk aplikasi TabMon atau Terminal yang menjalankan host, lalu jalankan ulang.
                 """
         case .displayNotFound(let id):
-            return "ScreenCaptureKit tidak menemukan layar virtual (displayID \(id)). Pastikan layar sudah dipilih sebagai Extend di macOS."
+            return "ScreenCaptureKit tidak menemukan layar \(id). Pastikan layar TabMon sudah dipilih sebagai Extend atau Share entire screen di macOS."
         }
     }
 }
 
 /// Captures one display as NV12 (the encoder's native input, so no colour conversion happens on
 /// our side) and hands each new frame's IOSurface-backed pixel buffer straight to `onFrame`.
+/// A display of another shape (the Mac's own, when the tablet mirrors it) is scaled to fit,
+/// centered between black bars.
 ///
 /// Only frames whose status is `.complete` are forwarded: when nothing on screen changes,
 /// ScreenCaptureKit sends nothing and neither do we.
@@ -46,6 +48,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private let onFrame: (CVPixelBuffer, UInt64) -> Void
     private let onAudio: ((CMSampleBuffer) -> Void)?
     private var stream: SCStream?
+    /// Where the picture goes in the frame when the display's shape differs from the frame's.
+    private var contentRect: CGRect?
     private(set) var capturesAudio = false
     private var audioOutputAdded = false
 
@@ -95,6 +99,9 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
     func start() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw ScreenCaptureError.permissionDenied }
         let display = try await findDisplay(timeout: 5)
+        let canvas = CGSize(width: width, height: height)
+        let fitted = AspectFit.contentRect(source: CGSize(width: display.width, height: display.height), canvas: canvas)
+        contentRect = fitted.size == canvas ? nil : fitted
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: makeConfiguration(), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -107,7 +114,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
         try await stream.startCapture()
         self.stream = stream
         observeSpaceChanges()
-        Log.info("Capture layar \(displayID) berjalan: \(width)x\(height) NV12 @ \(fps) fps (audio: \(capturesAudio ? "aktif" : "mati"))")
+        let fit = contentRect.map { " (layar \(display.width)x\(display.height) pt di tengah, isi \(Int($0.width))x\(Int($0.height)))" } ?? ""
+        Log.info("Capture layar \(displayID) berjalan: \(width)x\(height) NV12 @ \(fps) fps\(fit) (audio: \(capturesAudio ? "aktif" : "mati"))")
     }
 
     func updateFps(_ fps: Int) async throws {
@@ -214,8 +222,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
     /// ScreenCaptureKit only redraws what changes, so black left behind by a slide stays until
     /// something covers it. Any change of configuration makes it compose the whole display
     /// again; toggling the aspect-ratio setting does that without changing the picture, since
-    /// the output has the display's own aspect ratio. With `holdingFrames`, frames wait until
-    /// the redraw is under way. Called on `queue`.
+    /// the picture always fills an area of the display's own shape. With `holdingFrames`,
+    /// frames wait until the redraw is under way. Called on `queue`.
     private func redrawInFull(holdingFrames: Bool) {
         guard let stream else { return }
         if holdingFrames {
@@ -344,6 +352,7 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
         config.channelCount = AudioConstants.channels
         config.excludesCurrentProcessAudio = true
         config.scalesToFit = true
+        if let contentRect { config.destinationRect = contentRect }
         return config
     }
 
