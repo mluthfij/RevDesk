@@ -94,6 +94,13 @@ public enum ControlMessageType: UInt8, Sendable {
     /// Raw relative motion, buttons and wheel of a physical mouse on the tablet, tablet → host
     /// (InputMouseRelPayload). Only after the host sent `inputFeatures` with `.mouseRelative`.
     case inputMouseRel = 0x1D
+    /// Host → tablet: start (1) or stop (0) sending the tablet's microphone (1 byte). Only to
+    /// tablets that declared `.microphone`: older ones reject unknown message types.
+    case micRequest = 0x1E
+    /// Tablet → host: one mono IMA-ADPCM microphone frame (`MicFrameCodec`). Only after `micRequest`.
+    case micFrame = 0x1F
+    /// Tablet → host: microphone state (1 byte: MicState). Only after `micRequest`.
+    case micStatus = 0x20
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -113,6 +120,50 @@ public struct ClientCapabilities: OptionSet, Equatable, Sendable {
     public static let hardwareKeyboard = ClientCapabilities(rawValue: 1 << 5)
     /// The tablet can forward a physical mouse as raw relative motion (`inputMouseRel`).
     public static let mouseRelative = ClientCapabilities(rawValue: 1 << 6)
+    /// The tablet can stream its microphone to the Mac (`micRequest` / `micFrame` / `micStatus`).
+    public static let microphone = ClientCapabilities(rawValue: 1 << 7)
+}
+
+/// The tablet's microphone as it reports it (`micStatus`).
+public enum MicState: UInt8, Sendable {
+    case off = 0
+    case active = 1
+    /// The tablet's user did not allow TabMon to record audio.
+    case denied = 2
+    /// No microphone, or Android could not open it.
+    case unavailable = 3
+
+    public init(wire: UInt8) { self = MicState(rawValue: wire) ?? .unavailable }
+}
+
+public struct MicRequestPayload: Equatable, Sendable {
+    public static let size = 1
+    public var enabled: Bool
+
+    public init(enabled: Bool) { self.enabled = enabled }
+
+    public func encode() -> Data { Data([enabled ? 1 : 0]) }
+
+    public static func decode(_ data: Data) throws -> MicRequestPayload {
+        var r = ByteReader(data)
+        let raw = try r.u8()
+        guard raw == 0 || raw == 1 else { throw ProtocolError.invalidValue("micRequest=\(raw)") }
+        return MicRequestPayload(enabled: raw == 1)
+    }
+}
+
+public struct MicStatusPayload: Equatable, Sendable {
+    public static let size = 1
+    public var state: MicState
+
+    public init(state: MicState) { self.state = state }
+
+    public func encode() -> Data { Data([state.rawValue]) }
+
+    public static func decode(_ data: Data) throws -> MicStatusPayload {
+        var r = ByteReader(data)
+        return MicStatusPayload(state: MicState(wire: try r.u8()))
+    }
 }
 
 /// Host → tablet bit mask (`inputFeatures`).
