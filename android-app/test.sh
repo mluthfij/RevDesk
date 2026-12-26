@@ -25,6 +25,7 @@ mkdir -p "$OUT"
   "$SRC/UdpVideoReceiver.java" \
   "$SRC/TouchGestures.java" \
   "$SRC/ImaAdpcmDecoder.java" \
+  "$SRC/MicEncoder.java" \
   "$SRC/SavedHostsStore.java" \
   "$SRC/QrPayload.java" \
   "$SRC/DevicePairing.java" \
@@ -39,6 +40,7 @@ mkdir -p "$OUT"
   src/test/java/com/tabmon/client/ClientLoopbackTest.java \
   src/test/java/com/tabmon/client/TouchGesturesTest.java \
   src/test/java/com/tabmon/client/ImaAdpcmDecoderTest.java \
+  src/test/java/com/tabmon/client/MicEncoderTest.java \
   src/test/java/com/tabmon/client/SavedHostsTest.java \
   src/test/java/com/tabmon/client/WebSocketStreamTest.java \
   src/test/java/com/tabmon/client/QrPayloadTest.java \
@@ -50,6 +52,7 @@ mkdir -p "$OUT"
 "$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
 "$JAVA" -cp "$OUT" com.tabmon.client.TouchGesturesTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ImaAdpcmDecoderTest
+"$JAVA" -cp "$OUT" com.tabmon.client.MicEncoderTest
 "$JAVA" -cp "$OUT" com.tabmon.client.SavedHostsTest
 "$JAVA" -cp "$OUT" com.tabmon.client.WebSocketStreamTest
 "$JAVA" -cp "$OUT" com.tabmon.client.QrPayloadTest

@@ -33,6 +33,7 @@ public final class ClientLoopbackTest {
         run("reconnects after the host disappears, then disconnect sends DISCONNECT", ClientLoopbackTest::reconnectAndDisconnect);
         run("touch input: negotiated in HELLO / AUTH_OK, status updates, pointer and scroll", ClientLoopbackTest::touchInput);
         run("audio: CAP_AUDIO, SET_AUDIO, AUDIO_STATUS, TCP and UDP TA frames", ClientLoopbackTest::audioSession);
+        run("mic: CAP_MIC, MIC_REQUEST, MIC_STATUS and MIC_FRAME", ClientLoopbackTest::micSession);
         run("remote mode: passphrase auth and WAN connect parameters", ClientLoopbackTest::remotePassphraseSession);
         run("websocket tunnel: passphrase enforced, full TM round-trip over RFC 6455", ClientLoopbackTest::wsTunnelSession);
         run("all-in-one routes: a dead route falls through to the next one at once", ClientLoopbackTest::multiRouteFallback);
@@ -459,6 +460,35 @@ public final class ClientLoopbackTest {
             } finally {
                 control.disconnect();
                 receiver.close();
+            }
+        }
+    }
+
+    static void micSession() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
+            final Events events = new Events();
+            ControlClient control = new ControlClient(null);
+            control.setMicSupported(true);
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 0, 1280, 800, 60, 2500, true, false, false, new Events() {
+                @Override public void onStateChanged(int state, String detail) { events.onStateChanged(state, detail); }
+                @Override public void onAuthenticated(Protocol.AuthOk ok, InetAddress host) { events.onAuthenticated(ok, host); }
+                @Override public void onMicRequest(boolean enabled) { events.log.add("mic " + enabled); }
+            });
+            try (HostSide host = new HostSide(server.accept())) {
+                byte[] hello = host.handshake(Protocol.TRANSPORT_TCP);
+                check((hello[10] & Protocol.CAP_MIC) != 0, "HELLO declares CAP_MIC");
+                events.await("auth");
+                host.send(Protocol.MSG_MIC_REQUEST, new byte[] {1});
+                events.await("mic true");
+                control.sendMicStatus(Protocol.MIC_ACTIVE);
+                check(Arrays.equals(host.expect(Protocol.MSG_MIC_STATUS), new byte[] {Protocol.MIC_ACTIVE}), "MIC_STATUS(active)");
+                byte[] frame = ProtocolAndReassemblerTest.fromHex(MicEncoderTest.GOLDEN_MIC_FRAME_HEX);
+                control.sendMicFrame(frame);
+                check(Arrays.equals(host.expect(Protocol.MSG_MIC_FRAME), frame), "MIC_FRAME delivered unchanged");
+                host.send(Protocol.MSG_MIC_REQUEST, new byte[] {0});
+                events.await("mic false");
+            } finally {
+                control.disconnect();
             }
         }
     }

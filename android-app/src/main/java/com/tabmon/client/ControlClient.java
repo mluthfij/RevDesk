@@ -21,6 +21,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * TCP control channel to tabmon-host: HELLO → CHALLENGE → AUTH_PROOF → AUTH_OK, then a PING
@@ -63,6 +64,9 @@ public final class ControlClient {
         /** What the host understands beyond v1 touch input (Protocol.FEATURE_* bits). */
         default void onInputFeatures(int features) {}
 
+        /** The Mac wants (or no longer wants) this tablet's microphone. Only with setMicSupported(true). */
+        default void onMicRequest(boolean enabled) {}
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -96,6 +100,8 @@ public final class ControlClient {
     private final ThreadConfigurator threadConfigurator;
     private volatile Connection current;
     private volatile PairingKeys pairingKeys;
+    private volatile boolean micSupported;
+    private static final int MAX_QUEUED_MIC_FRAMES = 10;
 
     /** Device keys for remembered Macs. Called on the control thread. */
     public interface PairingKeys {
@@ -197,6 +203,7 @@ public final class ControlClient {
         int caps = (touchInput ? Protocol.CAP_TOUCH_INPUT | Protocol.CAP_INPUT_LOCK | Protocol.CAP_SWIPE_TRACKING
                         | Protocol.CAP_HARDWARE_KEYBOARD | Protocol.CAP_MOUSE_REL : 0)
                 | (audioCap ? Protocol.CAP_AUDIO : 0)
+                | (micSupported ? Protocol.CAP_MIC : 0)
                 | (pairingKeys != null ? DevicePairing.CAP_PAIRING : 0);
         Connection connection = new Connection(Collections.unmodifiableList(routes), secret, udpPort, reqWidth,
                 reqHeight, reqFps, reqBitrateKbps, caps, listener);
@@ -284,6 +291,22 @@ public final class ControlClient {
         }
     }
 
+    /** Declares CAP_MIC in the next HELLO: the host may then ask for the microphone. */
+    public void setMicSupported(boolean supported) {
+        micSupported = supported;
+    }
+
+    /** One MicEncoder frame; dropped when the link is backed up (a live call beats a late one). */
+    public void sendMicFrame(byte[] frame) {
+        Connection connection = current;
+        if (connection != null) connection.sendMic(frame);
+    }
+
+    public void sendMicStatus(int state) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_MIC_STATUS, Protocol.encodeMicStatus(state));
+    }
+
     public void sendSetAudio(boolean enabled) {
         Connection connection = current;
         if (connection != null) connection.sendInput(Protocol.MSG_SET_AUDIO, Protocol.encodeSetAudio(enabled));
@@ -327,6 +350,7 @@ public final class ControlClient {
         private volatile int reqFps;
         private volatile int reqBitrateKbps;
         private final int capabilities;
+        private final AtomicInteger micQueued = new AtomicInteger();
         private final Listener listener;
 
         private final Thread reader;
@@ -653,6 +677,10 @@ public final class ControlClient {
                     int features = Protocol.decodeInputFeatures(payload, length);
                     if (!stopped) listener.onInputFeatures(features);
                     return true;
+                case Protocol.MSG_MIC_REQUEST:
+                    boolean micOn = Protocol.decodeMicRequest(payload, length);
+                    if (!stopped && (capabilities & Protocol.CAP_MIC) != 0) listener.onMicRequest(micOn);
+                    return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host berhenti");
                 default:
@@ -701,6 +729,30 @@ public final class ControlClient {
 
         void sendInput(int type, byte[] payload) {
             if (authenticated && !stopped) post(type, payload);
+        }
+
+        /** About 200 ms of microphone may wait for the socket; older frames are dropped. */
+        void sendMic(final byte[] frame) {
+            if (!authenticated || stopped) return;
+            if (micQueued.incrementAndGet() > MAX_QUEUED_MIC_FRAMES) {
+                micQueued.decrementAndGet();
+                return;
+            }
+            try {
+                writer.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        micQueued.decrementAndGet();
+                        try {
+                            write(Protocol.MSG_MIC_FRAME, frame);
+                        } catch (IOException e) {
+                            closeSocket();
+                        }
+                    }
+                });
+            } catch (RejectedExecutionException ignored) {
+                micQueued.decrementAndGet();
+            }
         }
 
         void updateParams(int fps, int bitrateKbps) {

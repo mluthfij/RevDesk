@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Optional rear camera for scanning TabMon pairing QR codes. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The tablet microphone as the Mac's "TabMon Mic" input, recorded only while the Mac asks. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Pair and connect Bluetooth keyboards and mice (BluetoothActivity). -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

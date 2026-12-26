@@ -96,6 +96,12 @@ public final class Protocol {
     public static final int MSG_INPUT_HARDWARE_KEY = 0x1C;
     /** Raw relative motion, buttons and wheel of a physical mouse, tablet → host; only after FEATURE_MOUSE_REL. */
     public static final int MSG_INPUT_MOUSE_REL = 0x1D;
+    /** Host → tablet: start (1) or stop (0) sending the microphone. Only to tablets with CAP_MIC. */
+    public static final int MSG_MIC_REQUEST = 0x1E;
+    /** Tablet → host: one MicEncoder frame. Only after MIC_REQUEST, so older hosts never see it. */
+    public static final int MSG_MIC_FRAME = 0x1F;
+    /** Tablet → host: one MIC_* state byte. Only after MIC_REQUEST. */
+    public static final int MSG_MIC_STATUS = 0x20;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -105,6 +111,13 @@ public final class Protocol {
     public static final int CAP_SWIPE_TRACKING = 1 << 4;
     public static final int CAP_HARDWARE_KEYBOARD = 1 << 5;
     public static final int CAP_MOUSE_REL = 1 << 6;
+    public static final int CAP_MIC = 1 << 7;
+
+    /** MSG_MIC_STATUS states. */
+    public static final int MIC_OFF = 0;
+    public static final int MIC_ACTIVE = 1;
+    public static final int MIC_DENIED = 2;
+    public static final int MIC_UNAVAILABLE = 3;
 
     /** INPUT_FEATURES bits. */
     public static final int FEATURE_SWIPE_TRACKING = 1;
@@ -319,7 +332,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_INPUT_FEATURES) {
+                if (type < MSG_HELLO || type > MSG_MIC_STATUS) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -422,6 +435,17 @@ public final class Protocol {
     public static int decodeAudioStatus(byte[] p, int length) throws WireFormatException {
         require(length >= 1, "AUDIO_STATUS");
         return knownAudioState(p[0] & 0xFF);
+    }
+
+    public static boolean decodeMicRequest(byte[] p, int length) throws WireFormatException {
+        require(length >= 1, "MIC_REQUEST");
+        int raw = p[0] & 0xFF;
+        if (raw > 1) throw new WireFormatException(WireFormatException.INVALID_VALUE, "micRequest " + raw);
+        return raw == 1;
+    }
+
+    public static byte[] encodeMicStatus(int state) {
+        return new byte[] {(byte) state};
     }
 
     public static byte[] encodeSetInputLock(boolean locked) {

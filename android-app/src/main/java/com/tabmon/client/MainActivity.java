@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.wifi.WifiManager;
@@ -78,6 +79,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final long REMOTE_UDP_SILENCE_FALLBACK_NS = 6_000_000_000L;
     private static final int MAX_TOUCH_POINTERS = 10;
     private static final int REQ_SCAN_QR = 201;
+    private static final int REQ_MIC_PERMISSION = 202;
     private static final float ZOOM_MIN = 1.0f;
     /** A touch older than this is no longer what the keyboard is for: do not follow it. */
     private static final long KBD_FOLLOW_TOUCH_MS = 60_000;
@@ -213,6 +215,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private UdpVideoReceiver receiver;
     private H264DecoderRenderer decoder;
     private AudioPlayer audioPlayer;
+    /** The tablet's microphone for the Mac's "TabMon Mic" input, started only when the Mac asks. */
+    private final MicCapture micCapture = new MicCapture();
+    private boolean micWanted;
+    /** Android's permission dialog pauses this activity; the stream must survive it. */
+    private boolean micPermissionDialogOpen;
+    /** Asked once per app run: a refusal is not asked again on every reconnect. */
+    private boolean micPermissionAsked;
+    private int micState = Protocol.MIC_OFF;
     private DiscoveryClient discovery;
     private WifiManager.WifiLock wifiLock;
     private TouchGestures gestures;
@@ -345,6 +355,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         video.getHolder().addCallback(this);
         control = new ControlClient(PRIORITIES);
         control.setPairingKeys(new PairingKeysImpl());
+        control.setMicSupported(true);
         receiver = new UdpVideoReceiver(PRIORITIES);
         decoder = new H264DecoderRenderer(this);
         audioPlayer = new AudioPlayer();
@@ -645,6 +656,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     protected void onPause() {
+        if (micPermissionDialogOpen) {
+            super.onPause(); // only Android's microphone dialog is on top: keep streaming
+            return;
+        }
         // Nothing streams in the background: free the radio, decoder and the Mac's session.
         resumeOnReturn = streaming;
         stopStreaming(null, false);
@@ -1318,6 +1333,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hostTakesMouseRel = false;
         setVideoPointerHidden(true);
         audioPlayer.stop();
+        stopMic(false);
         discovery.stop();
         panel.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
@@ -1377,6 +1393,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updateLockBadge();
         gestures.setSwipeTracking(false);
         audioPlayer.stop();
+        stopMic(false);
         resetZoom();
         kbdFab.setVisibility(View.GONE);
         ui.removeCallbacks(hudTicker);
@@ -1452,11 +1469,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String transportLabel = (request != null && request.endpoint.useWebSocket) ? "WSS"
                 : (transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP");
         hudText.setText(String.format(Locale.US,
-                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s  |  audio: %s  |  BT: %s",
+                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s  |  audio: %s  |  mic: %s  |  BT: %s",
                 transportLabel, currentFps, mbps,
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
-                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel(), audioLabel(), bluetoothLabel()));
+                receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel(), audioLabel(), micLabel(), bluetoothLabel()));
         if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon
         hudMode.setText(trackpadMode ? R.string.hud_mode_trackpad : R.string.hud_mode_touch);
         hudMode.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
@@ -2031,6 +2048,90 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
+    @Override
+    public void onMicRequest(final boolean enabled) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming) return;
+                micWanted = enabled;
+                if (!enabled) {
+                    stopMic(true);
+                } else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    startMic();
+                } else if (micPermissionAsked) {
+                    setMicState(Protocol.MIC_DENIED);
+                } else {
+                    micPermissionAsked = true;
+                    micPermissionDialogOpen = true;
+                    Toast.makeText(MainActivity.this, "Mac ingin memakai mikrofon tablet sebagai \"TabMon Mic\".",
+                            Toast.LENGTH_LONG).show();
+                    requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERMISSION);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_MIC_PERMISSION) return;
+        micPermissionDialogOpen = false;
+        if (!streaming || !micWanted) return;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startMic();
+        } else {
+            setMicState(Protocol.MIC_DENIED);
+            Toast.makeText(this, "Izin mikrofon ditolak: Mac tidak bisa memakai mic tablet.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startMic() {
+        boolean ok = micCapture.start(new MicCapture.Sink() {
+            @Override
+            public void onMicFrame(byte[] frame) {
+                control.sendMicFrame(frame);
+            }
+
+            @Override
+            public void onMicFailed() {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (streaming && micWanted) setMicState(Protocol.MIC_UNAVAILABLE);
+                    }
+                });
+            }
+        });
+        setMicState(ok ? Protocol.MIC_ACTIVE : Protocol.MIC_UNAVAILABLE);
+    }
+
+    /** report: tell the Mac (only when it asked, i.e. it knows MIC_STATUS). */
+    private void stopMic(boolean report) {
+        micCapture.stop();
+        if (report && streaming) {
+            setMicState(Protocol.MIC_OFF);
+        } else {
+            micState = Protocol.MIC_OFF;
+        }
+        if (!report) micWanted = false;
+    }
+
+    private void setMicState(int state) {
+        micState = state;
+        control.sendMicStatus(state);
+        updateHud();
+    }
+
+    private String micLabel() {
+        switch (micState) {
+            case Protocol.MIC_ACTIVE: return "aktif";
+            case Protocol.MIC_DENIED: return "izin ditolak";
+            case Protocol.MIC_UNAVAILABLE: return "tidak bisa dibuka";
+            default: return micWanted ? "menunggu" : "mati";
+        }
+    }
+
     private String audioLabel() {
         if (!audioSupported()) return "tidak didukung host";
         return audioEnabled ? "aktif" : "mati";
@@ -2131,6 +2232,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 lockState = Protocol.LOCK_UNAVAILABLE; // until the host offers the lock (INPUT_LOCK_STATUS)
                 updateLockBadge();
                 gestures.setSwipeTracking(false); // until the host says it follows swipes (INPUT_FEATURES)
+                stopMic(false); // a new session: the Mac asks again if it still wants the microphone
                 audioState = session.audioState;
                 if (audioSupported() && audioEnabled) {
                     audioPlayer.start();
