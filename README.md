@@ -92,10 +92,13 @@ tekan Ctrl+C: layar virtual dilepas dan jendela kembali ke layar MacBook. Opsi l
 2. **Local Network (Jaringan Lokal)** untuk aplikasi terminal yang sama, di System Settings → Privacy & Security → Local Network.
    - Tanpa izin ini, macOS memblokir video UDP ke tablet. Log host akan memuat `No route to host` disertai peringatan langkah-langkahnya.
    - Tablet tetap jalan lewat TCP, tetapi TCP lebih mudah tersendat saat Wi-Fi kehilangan paket.
-3. **Pilih Extend untuk layar "TabMon SM-T285".** macOS menahan setiap layar baru dalam keadaan mati sampai Anda memilih mode. Ini titik persetujuan macOS dan tidak di-bypass oleh host.
-   - Bila macOS menampilkan pilihan untuk layar baru itu, pilih Perluas/Extend.
-   - Bila tidak muncul, buka System Settings → Displays, pilih "TabMon SM-T285", lalu jadikan layar yang diperluas.
-   - macOS mengingat pilihan ini untuk berikutnya.
+3. **Pilih cara memakai layar "TabMon SM-T285".** macOS menahan setiap layar baru dalam keadaan mati sampai Anda memilih mode. Ini titik persetujuan macOS dan tidak di-bypass oleh host.
+   - **Extend / Perluas:** tablet menjadi layar tambahan dengan desktopnya sendiri. Ini cara pakai yang biasa.
+   - **Share entire screen (mirror):** tablet menampilkan salinan seluruh layar Mac. Mac tetap di resolusinya sendiri. Karena bentuk layarnya berbeda, gambar di tablet diperkecil dengan bar hitam tipis di kiri dan kanan.
+     - macOS sendiri menjadikan tablet sebagai sumber mirror, sehingga Mac turun ke 1280×800.
+     - Host membalik mirror itu sekitar 2 detik setelah dipilih, supaya tablet yang mengikuti Mac.
+   - Bila pilihan tidak muncul, buka System Settings → Displays, pilih "TabMon SM-T285", lalu pilih cara memakainya di sana.
+   - macOS memberi layar virtual identitas baru setiap kali host dijalankan, jadi pertanyaan ini muncul lagi setiap start.
 4. **Accessibility**, untuk kontrol sentuh, juga untuk aplikasi terminal yang sama: System Settings → Privacy & Security → Accessibility.
    - Saat tablet yang meminta kontrol sentuh pertama kali tersambung, macOS menampilkan permintaan izin ini sendiri.
    - Host memeriksa izin setiap detik, jadi sentuhan biasanya langsung aktif setelah diizinkan, tanpa sambung ulang. Bila belum aktif, jalankan ulang host.
@@ -196,7 +199,9 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 | Ketuk 3 jari | Tampilkan/sembunyikan HUD & tombol ganti **Mode: Trackpad / Sentuh** | Sama |
 
 - Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
-- Posisi sentuhan dipetakan ke layar "TabMon SM-T285". Dalam mode Mirror, posisi dipetakan ke layar yang dicerminkan.
+- Posisi sentuhan dipetakan ke layar "TabMon SM-T285".
+  - Dalam mode mirror (Share entire screen), posisi dipetakan ke layar Mac yang tampil di tablet, jadi sentuhan mendarat di titik yang terlihat.
+  - Sentuhan di bar hitam menempel ke tepi layar Mac.
 - Sampel sentuhan dikirim begitu datang dari panel sentuh, tanpa menunggu frame layar berikutnya.
 - **Swipe 3 jari mengikuti jari (macOS 27):** seperti di trackpad Mac, Space dan Mission Control bergerak bersama jari, bukan melompat sekali. Arahnya terkunci di awal (mendatar atau tegak). Saat jari diangkat, swipe **jadi** kalau sudah digeser ≥ 30% lebar/tinggi layar atau di-*flick* ke arah itu, dan **kembali** kalau dilepas di tengah atau ditarik balik. Swipe berlaku untuk layar TabMon, karena kursor dibawa ke sana di awal swipe. Host di macOS lama, atau host versi lama, tetap memakai cara sebelumnya: `Ctrl+↑/↓/←/→` sekali per swipe. Event *dock swipe* yang dipakai tidak didokumentasikan Apple, jadi bisa berubah di versi macOS berikutnya.
 - Belum didukung: klik tengah.
@@ -347,7 +352,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 ## Checklist verifikasi di SM-T285
 
 - [ ] **Glass-to-glass:**
-  - Untuk pengukuran, pilih sementara **Mirror** untuk layar TabMon, supaya stopwatch milidetik (misalnya di browser) tampil di MacBook dan tablet sekaligus.
+  - Untuk pengukuran, pilih sementara **Share entire screen** (mirror) untuk layar TabMon, supaya stopwatch milidetik (misalnya di browser) tampil di MacBook dan tablet sekaligus.
   - Foto keduanya bersamaan dengan kamera HP, ≥10 kali. Selisih angkanya adalah latensi; ambil mediannya.
   - Setelah selesai, kembalikan ke Extend.
 - [ ] **Ketik di layar yang diam** (misalnya di TextEdit di layar tablet): setiap huruf langsung muncul, tidak menunggu gerakan berikutnya.
@@ -419,7 +424,9 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 ## Batasan yang diketahui
 
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
-- Pilihan Extend dan izin Screen Recording, Local Network serta Accessibility harus diberikan manusia, sekali saja.
+- Izin Screen Recording, Local Network, dan Accessibility harus diberikan manusia, sekali saja.
+- Pilihan Extend atau Share entire screen juga harus diberikan manusia, tetapi setiap kali host dijalankan, karena macOS tidak mengingatnya untuk layar virtual.
+- Saat Share entire screen dipilih, layar Mac sempat turun ke ukuran tablet sekitar 2 detik sebelum host membalik mirror-nya.
 - Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
 - Kontrol sentuh belum mendukung pinch-zoom dan klik tengah. Tanpa `tabmon-inputd`, mouse Bluetooth juga belum meneruskan klik tengah dan tombol samping, dan kursornya terbatas pada layar TabMon (Android 7 belum punya *pointer capture*); dengan **Kontrol penuh Mac** keduanya teratasi.
 - Pengenal Space bergeser bergantung pada cara macOS 27 menata jendela desktop selama animasi. Kalau versi macOS berikutnya mengubahnya, blok hitam bisa muncul lagi saat Space di laptop bergeser. Frame tetap dikirim seperti biasa, jadi tidak ada risiko layar tablet membeku.
