@@ -98,15 +98,42 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
     private LinearLayout nearbyList;
     private TextView nearbyEmpty;
 
+    /**
+     * What discovery told us about a device. Kind and name come from the broadcast itself: asking
+     * the Bluetooth service per device (getName, getBluetoothClass) is a binder call that takes
+     * tens of milliseconds on this tablet, and a café can report 150+ devices in one scan.
+     */
     private static final class Found {
         final BluetoothDevice device;
         BluetoothClass btClass;
         String name;
         int rssi;
+        int kind = BluetoothKinds.KIND_UNKNOWN;
 
         Found(BluetoothDevice device) {
             this.device = device;
         }
+
+        void updateKind() {
+            kind = BluetoothKinds.kind(btClass == null ? -1 : btClass.getDeviceClass(), name);
+        }
+    }
+
+    /** At most one list rebuild per this while discovery streams results in. */
+    private static final long FOUND_REFRESH_MS = 500;
+    private boolean refreshPending;
+    private final Runnable pendingRefresh = new Runnable() {
+        @Override
+        public void run() {
+            refreshPending = false;
+            refresh();
+        }
+    };
+
+    private void refreshSoon() {
+        if (refreshPending) return;
+        refreshPending = true;
+        ui.postDelayed(pendingRefresh, FOUND_REFRESH_MS);
     }
 
     @Override
@@ -413,6 +440,9 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                 if (intent.hasExtra(BluetoothDevice.EXTRA_RSSI)) {
                     f.rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE);
                 }
+                f.updateKind();
+                refreshSoon();
+                return;
             } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action) && device != null) {
                 int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
                 int previous = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.BOND_NONE);
@@ -492,49 +522,53 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         } catch (SecurityException e) {
             bonded = Collections.emptySet();
         }
+        final Map<BluetoothDevice, Integer> pairedKinds = new LinkedHashMap<>();
+        final Map<BluetoothDevice, String> pairedNames = new LinkedHashMap<>();
         List<BluetoothDevice> paired = new ArrayList<>();
         for (BluetoothDevice d : bonded) {
-            if (showAll || BluetoothKinds.worthListing(BluetoothHid.kindOf(d, null), true)) paired.add(d);
+            int kind = BluetoothHid.kindOf(d, null);
+            if (showAll || BluetoothKinds.worthListing(kind, true)) {
+                paired.add(d);
+                pairedKinds.put(d, kind);
+                pairedNames.put(d, nameOf(d));
+            }
         }
-        sortDevices(paired, null);
+        Collections.sort(paired, new Comparator<BluetoothDevice>() {
+            @Override
+            public int compare(BluetoothDevice a, BluetoothDevice b) {
+                int ra = BluetoothKinds.sortRank(pairedKinds.get(a));
+                int rb = BluetoothKinds.sortRank(pairedKinds.get(b));
+                if (ra != rb) return ra - rb;
+                return pairedNames.get(a).compareToIgnoreCase(pairedNames.get(b));
+            }
+        });
         pairedList.removeAllViews();
-        for (BluetoothDevice d : paired) pairedList.addView(pairedRow(d));
+        for (BluetoothDevice d : paired) pairedList.addView(pairedRow(d, pairedKinds.get(d), pairedNames.get(d)));
         pairedEmpty.setVisibility(paired.isEmpty() ? View.VISIBLE : View.GONE);
         pairedEmpty.setText(enabled ? "Belum ada keyboard atau mouse yang dipasangkan." : "Nyalakan Bluetooth untuk melihat perangkat.");
 
-        List<BluetoothDevice> nearby = new ArrayList<>();
-        final Map<BluetoothDevice, BluetoothClass> classes = new LinkedHashMap<>();
+        List<Found> nearby = new ArrayList<>();
         for (Found f : found.values()) {
             if (bonded.contains(f.device)) continue;
-            int kind = BluetoothHid.kindOf(f.device, f.btClass);
-            boolean hasName = f.name != null || safeName(f.device) != null;
-            if (showAll || BluetoothKinds.worthListing(kind, hasName)) {
-                nearby.add(f.device);
-                classes.put(f.device, f.btClass);
-            }
+            if (showAll || BluetoothKinds.worthListing(f.kind, f.name != null)) nearby.add(f);
         }
-        sortDevices(nearby, classes);
+        Collections.sort(nearby, new Comparator<Found>() {
+            @Override
+            public int compare(Found a, Found b) {
+                int ra = BluetoothKinds.sortRank(a.kind);
+                int rb = BluetoothKinds.sortRank(b.kind);
+                if (ra != rb) return ra - rb;
+                return foundName(a).compareToIgnoreCase(foundName(b));
+            }
+        });
         nearbyList.removeAllViews();
-        for (BluetoothDevice d : nearby) nearbyList.addView(nearbyRow(d, classes.get(d)));
+        for (Found f : nearby) nearbyList.addView(nearbyRow(f));
         nearbyEmpty.setVisibility(nearby.isEmpty() ? View.VISIBLE : View.GONE);
         nearbyEmpty.setText(discovering ? "Mencari… nyalakan mode pairing di perangkat."
                 : "Ketuk Cari perangkat untuk menemukan mouse atau keyboard di sekitar.");
     }
 
-    private void sortDevices(List<BluetoothDevice> devices, final Map<BluetoothDevice, BluetoothClass> classes) {
-        Collections.sort(devices, new Comparator<BluetoothDevice>() {
-            @Override
-            public int compare(BluetoothDevice a, BluetoothDevice b) {
-                int ra = BluetoothKinds.sortRank(BluetoothHid.kindOf(a, classes == null ? null : classes.get(a)));
-                int rb = BluetoothKinds.sortRank(BluetoothHid.kindOf(b, classes == null ? null : classes.get(b)));
-                if (ra != rb) return ra - rb;
-                return nameOf(a).compareToIgnoreCase(nameOf(b));
-            }
-        });
-    }
-
-    private View pairedRow(final BluetoothDevice device) {
-        int kind = BluetoothHid.kindOf(device, null);
+    private View pairedRow(final BluetoothDevice device, int kind, String name) {
         int state = bt.connectionState(device);
         String status;
         switch (state) {
@@ -543,7 +577,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
             case BluetoothProfile.STATE_DISCONNECTING: status = "Memutus…"; break;
             default: status = "Tidak tersambung";
         }
-        LinearLayout row = row(BluetoothKinds.icon(kind) + "  " + nameOf(device),
+        LinearLayout row = row(BluetoothKinds.icon(kind) + "  " + name,
                 BluetoothKinds.label(kind) + " · " + status + " · " + device.getAddress(),
                 state == BluetoothProfile.STATE_CONNECTED ? 0xFF81C784 : 0xFF90A4AE);
         if (state == BluetoothProfile.STATE_CONNECTED) {
@@ -570,12 +604,12 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         return row;
     }
 
-    private View nearbyRow(final BluetoothDevice device, BluetoothClass btClass) {
-        int kind = BluetoothHid.kindOf(device, btClass);
-        Found f = found.get(device.getAddress());
+    private View nearbyRow(Found f) {
+        final BluetoothDevice device = f.device;
+        int kind = f.kind;
         boolean bonding = bondState(device) == BluetoothDevice.BOND_BONDING;
-        String signal = f != null && f.rssi != 0 && f.rssi != Short.MIN_VALUE ? " · " + f.rssi + " dBm" : "";
-        LinearLayout row = row(BluetoothKinds.icon(kind) + "  " + nameOf(device),
+        String signal = f.rssi != 0 && f.rssi != Short.MIN_VALUE ? " · " + f.rssi + " dBm" : "";
+        LinearLayout row = row(BluetoothKinds.icon(kind) + "  " + foundName(f),
                 BluetoothKinds.label(kind) + (bonding ? " · memasangkan…" : "") + signal + " · " + device.getAddress(),
                 0xFF90A4AE);
         Button pair = action(bonding ? "Memasangkan…" : "Pasangkan", new View.OnClickListener() {
@@ -595,6 +629,10 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         } catch (SecurityException e) {
             return BluetoothDevice.BOND_NONE;
         }
+    }
+
+    private static String foundName(Found f) {
+        return f.name != null ? f.name : f.device.getAddress();
     }
 
     private String nameOf(BluetoothDevice device) {
