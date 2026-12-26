@@ -200,20 +200,21 @@ if options.probeDisplay {
         name: "TabMon SM-T285", width: options.width, height: options.height, refreshRate: 60, hiDPI: options.hiDPI)
     DispatchQueue.main.async {
         do {
+            manager.rememberOwnModes()
             let displayID = try manager.start()
-            Log.info("Layar virtual dibuat: displayID=\(displayID). Jika macOS bertanya cara memakai 'TabMon SM-T285', pilih Extend/Perluas.")
-            manager.waitUntilOnline(onReminder: { Log.info("Masih menunggu pilihan Extend di macOS…") }) { online in
+            Log.info("Layar virtual dibuat: displayID=\(displayID). Jika macOS bertanya cara memakai 'TabMon SM-T285', pilih Extend/Perluas atau Share entire screen.")
+            manager.waitUntilOnline(onReminder: { Log.info("Masih menunggu pilihan Extend atau Share entire screen di macOS…") }) { online in
                 guard online else { return }
-                if manager.ensureExtended() { Log.info("Mode mirror dibatalkan; layar dijadikan extended.") }
+                manager.reconcile(firstLook: true)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                    Log.info("Online. Mode: \(manager.describeCurrentMode()), mirror=\(CGDisplayIsInMirrorSet(displayID) != 0)")
+                    Log.info("Online. \(manager.describe(manager.reconcile(firstLook: false)))")
                     manager.stop()
                     Log.info("Layar virtual dilepas.")
                     exit(0)
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + options.probeSeconds) {
-                Log.warn("Layar belum online setelah \(Int(options.probeSeconds)) detik (Extend belum dipilih di macOS).")
+                Log.warn("Layar belum dipakai setelah \(Int(options.probeSeconds)) detik (Extend atau Share entire screen belum dipilih di macOS).")
                 manager.stop()
                 exit(2)
             }

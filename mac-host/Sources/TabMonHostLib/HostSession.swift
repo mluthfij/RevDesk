@@ -140,6 +140,14 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var displayOnline = false
     private var client: ActiveClient?
     private var capture: ScreenCaptureService?
+    /// The display the running capture records: the virtual one, or the Mac display it mirrors.
+    private var captureDisplayID: CGDirectDisplayID?
+    /// Watches how macOS uses the virtual display (Extend or mirror) while it is in use.
+    private var arrangementWatch: DispatchSourceTimer?
+    private var arrangement = DisplayArrangement.offline
+    private var arrangementSteadyChecks = 0
+    /// When the virtual display was last made afresh because macOS stopped using it.
+    private var lastDisplayRemake: Date?
     private var audioRequested = false
     /// What the tablet last asked for with its Audio button, kept while the service is off.
     private var tabletWantsAudio = false
@@ -200,6 +208,16 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private static let flushRepeats = 2
     private static let tickInterval: DispatchTimeInterval = .milliseconds(50)
     private static let statsEveryTicks = 100  // 5 s
+    private static let arrangementInterval: DispatchTimeInterval = .milliseconds(500)
+    /// The Mac displays' modes are noted only once the arrangement has held this many checks, so a
+    /// mode macOS sets halfway through switching to a mirror is never taken for the Mac's own.
+    private static let arrangementSettledChecks = 2
+    /// Offline for this many checks in a row (2 s) means macOS stopped using the display; a single
+    /// one is just macOS switching between Extend and mirror.
+    private static let arrangementOfflineChecks = 4
+    /// A display that macOS stopped using is made afresh at most this often; in between, TabMon
+    /// waits for the user's choice on the one it has, so no loop can form.
+    private static let displayRemakeSpacing: TimeInterval = 60
 
     public init(config: HostConfiguration) {
         self.config = config
@@ -403,6 +421,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         stopPermissionPolling()
         injector.reset()  // a finger still down must not leave the Mac's button held
         injector.setMode(.off)
+        stopWatchingArrangement()
         let capture = self.capture
         stopStreaming()
         udpSender.close()
@@ -418,6 +437,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func ensureDisplay() {
         guard !config.testPattern, !display.isRunning else { return }
         displayOnline = false
+        // Before the new display can change anything: the Mac's own resolution, to go back to.
+        display.rememberOwnModes()
         do {
             let displayID = try display.start()
             Log.info("Layar virtual 'TabMon SM-T285' dibuat (displayID \(displayID)).")
@@ -425,29 +446,94 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             reportFatalError(error.localizedDescription)
             return
         }
-        if !display.isOnline {
-            status.displayOnline = false
-            status.displayDescription = "Pilih Extend untuk 'TabMon SM-T285' di macOS"
-            emitStatus()
-            Log.info("macOS akan menanyakan cara memakai layar baru ini: pilih Extend / Perluas (cukup sekali; macOS mengingatnya).")
-        }
+        Log.info("macOS akan menanyakan cara memakai layar baru ini: pilih Extend / Perluas untuk layar tambahan, "
+            + "atau Share entire screen untuk salinan layar Mac (resolusi Mac tidak diubah).")
+        waitForChoice()
+    }
+
+    /// Waits until the user has told macOS how to use the virtual display, then streams it.
+    private func waitForChoice() {
+        status.displayOnline = false
+        status.displayDescription = "Pilih Extend atau Share entire screen untuk 'TabMon SM-T285' di macOS"
+        emitStatus()
         display.waitUntilOnline(onReminder: {
-            Log.info("Masih menunggu: pilih Extend/Perluas untuk 'TabMon SM-T285' (Control Center → Screen Mirroring, atau System Settings → Displays).")
+            Log.info("Masih menunggu: pilih Extend atau Share entire screen untuk 'TabMon SM-T285' (Control Center → Screen Mirroring, atau System Settings → Displays).")
         }) { [weak self] online in
             guard let self, online else { return }
-            if self.display.ensureExtended() { Log.info("Mode mirror dibatalkan: layar tablet dijadikan extended display.") }
             self.displayOnline = true
             self.injector.setDisplay(self.display.displayID)
-            let desc = self.display.describeCurrentMode()
-            Log.info("Layar virtual online: \(desc)")
-            self.status.displayOnline = true
-            self.status.displayDescription = desc
-            self.emitStatus()
+            self.watchArrangement()
             self.startStreamingIfReady()
         }
     }
 
+    /// macOS stopped using the virtual display, often without calling its termination handler.
+    /// A fresh display makes macOS ask again how to use it; at most once a minute, otherwise
+    /// TabMon waits for the user's choice on the display it has.
+    private func displayLeftUse() {
+        stopWatchingArrangement()
+        stopStreaming()
+        displayOnline = false
+        if let lastDisplayRemake, Date().timeIntervalSince(lastDisplayRemake) < Self.displayRemakeSpacing {
+            Log.warn("macOS berhenti memakai layar virtual; menunggu pilihan Extend atau Share entire screen lagi.")
+            waitForChoice()
+            return
+        }
+        lastDisplayRemake = Date()
+        Log.warn("Layar virtual hilang dari macOS; membuat ulang…")
+        display.stop()
+        displayTerminated()
+    }
+
+    /// While the virtual display is in use, checks twice a second how macOS uses it: turns around
+    /// a mirror that shrank the Mac, follows the user's switches between Extend and mirror, and
+    /// moves the capture to whichever display holds the tablet's picture.
+    private func watchArrangement() {
+        stopWatchingArrangement()
+        checkArrangement(firstLook: true)
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + Self.arrangementInterval, repeating: Self.arrangementInterval)
+        timer.setEventHandler { [weak self] in self?.checkArrangement(firstLook: false) }
+        timer.resume()
+        arrangementWatch = timer
+    }
+
+    private func stopWatchingArrangement() {
+        arrangementWatch?.cancel()
+        arrangementWatch = nil
+        arrangement = .offline
+        arrangementSteadyChecks = 0
+    }
+
+    private func checkArrangement(firstLook: Bool) {
+        guard display.isRunning else { return stopWatchingArrangement() }
+        let now = display.reconcile(firstLook: firstLook)
+        if firstLook || now != arrangement {
+            arrangement = now
+            arrangementSteadyChecks = 0
+            let desc = display.describe(now)
+            Log.info("Layar virtual: \(desc)")
+            status.displayOnline = now != .offline
+            status.displayDescription = desc
+            emitStatus()
+            return  // capture follows only an arrangement that holds
+        }
+        arrangementSteadyChecks += 1
+        if now == .offline {
+            if arrangementSteadyChecks >= Self.arrangementOfflineChecks - 1 { displayLeftUse() }
+            return
+        }
+        if arrangementSteadyChecks >= Self.arrangementSettledChecks { display.rememberOwnModes() }
+        guard capture != nil else { return startStreamingIfReady() }  // e.g. it stopped while offline for a moment
+        if let target = display.captureTarget(), target != captureDisplayID {
+            Log.info("Gambar untuk tablet sekarang dari layar \(target); capture dipindah.")
+            stopStreaming()
+            startStreamingIfReady()
+        }
+    }
+
     private func displayTerminated() {
+        stopWatchingArrangement()
         displayOnline = false
         status.displayOnline = false
         status.displayDescription = "Layar virtual dihentikan macOS; membuat ulang…"
@@ -524,6 +610,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.client == nil else { return }
             Log.info("Tablet tidak kembali dalam \(self.config.graceSeconds) detik: layar virtual dilepas.")
+            self.stopWatchingArrangement()
             self.display.stop()
             self.displayOnline = false
         }
@@ -544,7 +631,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             }
             return
         }
-        guard capture == nil, let displayID = display.displayID else { return }
+        guard capture == nil, let displayID = display.captureTarget() else { return }
         generation += 1
         let generation = self.generation
         let stream = client.stream
@@ -561,6 +648,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             DispatchQueue.main.async { self?.captureStopped(generation: generation) }
         }
         self.capture = capture
+        captureDisplayID = displayID
         beginPowerAssertion()
         Task {
             do {
@@ -584,14 +672,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         guard generation == self.generation, capture != nil else { return }
         capture = nil
         videoQueue.async { self.lastPixelBuffer = nil }
-        // macOS sometimes takes the virtual display offline without calling its termination
-        // handler; capturing it again would fail forever. Make a fresh one instead.
-        if !config.testPattern, display.isRunning, !display.isOnline {
-            Log.warn("Layar virtual hilang dari macOS; membuat ulang…")
-            display.stop()
-            displayTerminated()
-            return
-        }
+        // A display macOS took offline cannot be captured; the arrangement watch notices once it
+        // stays offline and makes a fresh one (see displayLeftUse).
+        if !config.testPattern, display.isRunning, display.arrangement() == .offline { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.startStreamingIfReady() }
     }
 
