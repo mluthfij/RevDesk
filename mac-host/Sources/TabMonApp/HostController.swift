@@ -25,6 +25,10 @@ final class HostController {
         var pairedDevices: [PairedDevice]
         var autoApproveDevices: Bool
         var autoStart: Bool
+        var systemAudioEnabled: Bool
+        var micEnabled: Bool
+        var micDriver: MicDriver.State
+        var micInstalling: Bool
         var lastError: String?
     }
 
@@ -36,6 +40,8 @@ final class HostController {
         static let tunnelEnabled = "tabmon.tunnelEnabled"
         static let usbEnabled = "tabmon.usbEnabled"
         static let autoStart = "tabmon.autoStart"
+        static let systemAudio = "tabmon.systemAudioEnabled"
+        static let mic = "tabmon.micEnabled"
     }
 
     private static let maxLogLines = 250
@@ -54,6 +60,7 @@ final class HostController {
     private var lastError: String?
     private(set) var logLines: [String] = []
     private var pollTimer: Timer?
+    private var micInstalling = false
 
     var port: UInt16 {
         let saved = defaults.integer(forKey: DefaultsKey.port)
@@ -100,6 +107,56 @@ final class HostController {
             session?.setUsbEnabled(newValue)
             emit()
         }
+    }
+
+    /// Service: the Mac's sound on the tablet's speaker (the tablet still has its own Audio button).
+    var systemAudioEnabled: Bool {
+        get { defaults.object(forKey: DefaultsKey.systemAudio) as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.systemAudio)
+            session?.setSystemAudioEnabled(newValue)
+            emit()
+        }
+    }
+
+    /// Service: the tablet's microphone as the "TabMon Mic" input on the Mac. Turning it on
+    /// installs the driver first when it is missing.
+    var micEnabled: Bool {
+        get { defaults.bool(forKey: DefaultsKey.mic) }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.mic)
+            session?.setMicEnabled(newValue)
+            if newValue && MicDriver.state() != .ready { installMicDriver() }
+            emit()
+        }
+    }
+
+    /// Installs or updates the TabMon Mic driver behind macOS' administrator prompt.
+    func installMicDriver() {
+        guard !micInstalling else { return }
+        micInstalling = true
+        lastError = nil
+        emit()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let error = MicDriver.install()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.micInstalling = false
+                if let error {
+                    if error != "Pemasangan dibatalkan." { self.lastError = error }
+                    Log.warn(error)
+                } else {
+                    Log.info("Driver 'TabMon Mic' terpasang. Pilih 'TabMon Mic' sebagai mikrofon di aplikasi Mac.")
+                    self.session?.micDriverChanged()
+                }
+                self.emit()
+            }
+        }
+    }
+
+    /// Opens Sound settings so the user can pick TabMon Mic as the Mac's input.
+    func openSoundInputSettings() {
+        openSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input")
     }
 
     var autoApproveDevices: Bool {
@@ -160,6 +217,10 @@ final class HostController {
             pairedDevices: pairedDevices.devices,
             autoApproveDevices: pairedDevices.autoApprove,
             autoStart: autoStart,
+            systemAudioEnabled: systemAudioEnabled,
+            micEnabled: micEnabled,
+            micDriver: MicDriver.state(),
+            micInstalling: micInstalling,
             lastError: lastError
         )
     }
@@ -235,6 +296,8 @@ final class HostController {
             usbEnabled: usbEnabled
         )
         config.pairedDevices = pairedDevices
+        config.systemAudioEnabled = systemAudioEnabled
+        config.micEnabled = micEnabled
 
         let newSession = HostSession(config: config)
         newSession.onStatus = { [weak self, weak newSession] status in

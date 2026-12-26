@@ -53,13 +53,18 @@ final class PopoverViewController: NSViewController {
     private let lockStatusLabel = NSTextField(labelWithString: "")
     private let unlockButton = NSButton()
 
-    // Permissions
-    private let permissionsCard = NSBox()
-    private let screenIcon = NSImageView()
-    private let screenButton = NSButton()
-    private let accessIcon = NSImageView()
-    private let accessButton = NSButton()
-    private let localNetRow = NSStackView()
+    // Services
+    private let screenChip = ChipButton()
+    private let localNetChip = ChipButton()
+    private let displayServiceStatus = NSTextField(labelWithString: "")
+    private let accessChip = ChipButton()
+    private let audioScreenChip = ChipButton()
+    private let audioActiveChip = ChipButton()
+    private let systemAudioSwitch = NSSwitch()
+    private let micSwitch = NSSwitch()
+    private let micDriverChip = ChipButton()
+    private let tabletMicChip = ChipButton()
+    private let micInputChip = ChipButton()
 
     // Settings
     private let touchSwitch = NSSwitch()
@@ -119,12 +124,18 @@ final class PopoverViewController: NSViewController {
         rootStack.addArrangedSubview(buildHeader())
         rootStack.addArrangedSubview(buildErrorCard())
         rootStack.addArrangedSubview(buildConnectionCard())
-        rootStack.addArrangedSubview(buildPermissionsCard())
+        rootStack.addArrangedSubview(buildServicesSection())
         rootStack.addArrangedSubview(buildDevicesSection())
         rootStack.addArrangedSubview(buildSettingsSection())
         rootStack.addArrangedSubview(buildAwdlTip())
         rootStack.addArrangedSubview(makeSeparator())
         rootStack.addArrangedSubview(buildFooter())
+        // `.width` alignment alone is only a preference: a section whose content hugs (or overflows)
+        // would come out narrower or wider than the popover. Pin every section to the full width.
+        let insets = rootStack.edgeInsets.left + rootStack.edgeInsets.right
+        for section in rootStack.arrangedSubviews {
+            section.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -insets).isActive = true
+        }
 
         self.view = effect
         apply(controller.snapshot())
@@ -299,16 +310,13 @@ final class PopoverViewController: NSViewController {
             unlockButton.isHidden = false
         }
 
-        // Permissions
-        let showPerms = !snapshot.hasScreenRecording || (snapshot.inputEnabled && !snapshot.hasAccessibility) || snapshot.host.localNetworkBlocked
-        permissionsCard.isHidden = !showPerms
-        updatePermissionRow(icon: screenIcon, button: screenButton, granted: snapshot.hasScreenRecording)
-        updatePermissionRow(icon: accessIcon, button: accessButton, granted: snapshot.hasAccessibility)
-        localNetRow.isHidden = !snapshot.host.localNetworkBlocked
+        // Services
+        updateServices(snapshot)
 
         // Settings
         touchSwitch.state = snapshot.inputEnabled ? .on : .off
         touchSwitch.isEnabled = !running
+        touchSwitch.toolTip = running ? "Matikan host dulu untuk mengubah kontrol sentuh." : nil
         hidpiSwitch.state = snapshot.hiDPI ? .on : .off
         hidpiSwitch.isEnabled = !running
         remoteSwitch.state = snapshot.remoteMode ? .on : .off
@@ -541,49 +549,156 @@ final class PopoverViewController: NSViewController {
         return connectionCard
     }
 
-    private func buildPermissionsCard() -> NSView {
-        configureCard(permissionsCard, fill: NSColor.systemOrange.withAlphaComponent(0.10))
+    // MARK: - Services
 
-        let heading = makeCaption("IZIN MACOS")
-        let screenRow = makePermissionRow(
-            icon: screenIcon, title: "Screen Recording", button: screenButton, action: #selector(onGrantScreen)
-        )
-        let accessRow = makePermissionRow(
-            icon: accessIcon, title: "Accessibility (sentuh)", button: accessButton, action: #selector(onGrantAccessibility)
-        )
+    private func buildServicesSection() -> NSView {
+        for toggle in [touchSwitch, systemAudioSwitch, micSwitch] { toggle.controlSize = .mini }
+        touchSwitch.target = self
+        touchSwitch.action = #selector(onToggleTouch)
+        touchSwitch.setAccessibilityLabel("Kontrol sentuh")
+        systemAudioSwitch.target = self
+        systemAudioSwitch.action = #selector(onToggleSystemAudio)
+        systemAudioSwitch.setAccessibilityLabel("Suara Mac ke tablet")
+        micSwitch.target = self
+        micSwitch.action = #selector(onToggleMic)
+        micSwitch.setAccessibilityLabel("Mic tablet ke Mac")
 
-        let netIcon = NSImageView(image: symbol("wifi.exclamationmark", size: 13, weight: .semibold))
-        netIcon.contentTintColor = .systemOrange
-        netIcon.setContentHuggingPriority(.required, for: .horizontal)
-        let netTitle = NSTextField(labelWithString: "Local Network (UDP)")
-        netTitle.font = .systemFont(ofSize: 12)
-        let netButton = NSButton(title: "Buka…", target: self, action: #selector(onOpenLocalNetwork))
-        netButton.bezelStyle = .rounded
-        netButton.controlSize = .small
-        localNetRow.orientation = .horizontal
-        localNetRow.alignment = .centerY
-        localNetRow.spacing = 8
-        localNetRow.addArrangedSubview(netIcon)
-        localNetRow.addArrangedSubview(netTitle)
-        localNetRow.addArrangedSubview(NSView())
-        localNetRow.addArrangedSubview(netButton)
+        screenChip.setAction(self, #selector(onGrantScreen))
+        localNetChip.setAction(self, #selector(onOpenLocalNetwork))
+        accessChip.setAction(self, #selector(onGrantAccessibility))
+        audioScreenChip.setAction(self, #selector(onGrantScreen))
+        audioActiveChip.setAction(self, #selector(onNoop))
+        micDriverChip.setAction(self, #selector(onInstallMicDriver))
+        tabletMicChip.setAction(self, #selector(onNoop))
+        micInputChip.setAction(self, #selector(onOpenSoundInput))
 
-        let body = NSStackView(views: [heading, screenRow, accessRow, localNetRow])
-        body.orientation = .vertical
-        body.alignment = .width
-        body.spacing = 6
-        body.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
-        body.translatesAutoresizingMaskIntoConstraints = false
+        displayServiceStatus.font = .systemFont(ofSize: 10.5, weight: .medium)
+        displayServiceStatus.textColor = .secondaryLabelColor
 
-        guard let content = permissionsCard.contentView else { return permissionsCard }
-        content.addSubview(body)
-        NSLayoutConstraint.activate([
-            body.topAnchor.constraint(equalTo: content.topAnchor),
-            body.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            body.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        let stack = NSStackView(views: [
+            makeCaption("LAYANAN"),
+            makeServiceRow(icon: "display", title: "Layar kedua", trailing: displayServiceStatus,
+                           chips: [screenChip, localNetChip]),
+            makeServiceRow(icon: "hand.tap", title: "Kontrol sentuh & keyboard", trailing: touchSwitch,
+                           chips: [accessChip]),
+            makeServiceRow(icon: "speaker.wave.2", title: "Suara Mac ke tablet", trailing: systemAudioSwitch,
+                           chips: [audioScreenChip, audioActiveChip]),
+            makeServiceRow(icon: "mic", title: "Mic tablet ke Mac", trailing: micSwitch,
+                           chips: [micDriverChip, tabletMicChip, micInputChip]),
+            makeSeparator(),
         ])
-        return permissionsCard
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 10
+        stack.detachesHiddenViews = true
+        stack.setContentHuggingPriority(.required, for: .vertical)
+        for row in stack.arrangedSubviews {
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        return stack
+    }
+
+    private func makeServiceRow(icon: String, title: String, trailing: NSView, chips: [ChipButton]) -> NSView {
+        let tile = NSBox()
+        tile.boxType = .custom
+        tile.cornerRadius = 7
+        tile.borderWidth = 1
+        tile.borderColor = NSColor.separatorColor
+        tile.fillColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.12)
+        tile.contentViewMargins = .zero
+        let image = NSImageView(image: symbol(icon, size: 13, weight: .medium))
+        image.contentTintColor = .labelColor
+        image.translatesAutoresizingMaskIntoConstraints = false
+        tile.contentView?.addSubview(image)
+        tile.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            tile.widthAnchor.constraint(equalToConstant: 28),
+            tile.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        if let content = tile.contentView {
+            NSLayoutConstraint.activate([
+                image.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+                image.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            ])
+        }
+
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let header = NSStackView(views: [label, NSView(), trailing])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 6
+
+        let chipStack = NSStackView(views: chips)
+        chipStack.orientation = .vertical
+        chipStack.alignment = .leading
+        chipStack.spacing = 4
+        chipStack.detachesHiddenViews = true
+
+        let texts = NSStackView(views: [header, chipStack])
+        texts.orientation = .vertical
+        texts.alignment = .width
+        texts.spacing = 5
+        texts.detachesHiddenViews = true
+
+        let row = NSStackView(views: [tile, texts])
+        row.orientation = .horizontal
+        row.alignment = .top
+        row.spacing = 10
+        texts.trailingAnchor.constraint(equalTo: row.trailingAnchor).isActive = true  // toggles line up on the right
+        header.widthAnchor.constraint(equalTo: texts.widthAnchor).isActive = true
+        chipStack.widthAnchor.constraint(equalTo: texts.widthAnchor).isActive = true  // chips stay on the left
+        return row
+    }
+
+    private func updateServices(_ snapshot: HostController.Snapshot) {
+        let running = snapshot.host.running
+        let connected = snapshot.host.clientIP != nil
+
+        screenChip.show(snapshot.hasScreenRecording ? .ok : .missing, "Screen Recording")
+        localNetChip.isHidden = !snapshot.host.localNetworkBlocked
+        localNetChip.show(.missing, "Local Network (buka pengaturan)")
+        if !running {
+            displayServiceStatus.stringValue = "Host mati"
+            displayServiceStatus.textColor = .secondaryLabelColor
+        } else if connected {
+            displayServiceStatus.stringValue = "Dipakai tablet"
+            displayServiceStatus.textColor = .systemGreen
+        } else {
+            displayServiceStatus.stringValue = "Siap"
+            displayServiceStatus.textColor = .secondaryLabelColor
+        }
+
+        accessChip.show(snapshot.hasAccessibility ? .ok : (snapshot.inputEnabled ? .missing : .neutral), "Accessibility")
+
+        systemAudioSwitch.state = snapshot.systemAudioEnabled ? .on : .off
+        audioScreenChip.show(snapshot.hasScreenRecording ? .ok : .missing, "Screen Recording")
+        audioActiveChip.isHidden = !(snapshot.systemAudioEnabled && snapshot.host.systemAudioActive)
+        audioActiveChip.show(.info, "Sedang diputar di tablet")
+
+        micSwitch.state = snapshot.micEnabled ? .on : .off
+        if snapshot.micInstalling {
+            micDriverChip.show(.neutral, "Memasang driver TabMon Mic…")
+        } else {
+            switch snapshot.micDriver {
+            case .ready: micDriverChip.show(.ok, "Driver TabMon Mic")
+            case .outdated: micDriverChip.show(.missing, "Perbarui driver TabMon Mic")
+            case .notInstalled: micDriverChip.show(snapshot.micEnabled ? .missing : .neutral, "Pasang driver TabMon Mic")
+            }
+        }
+        let micOn = snapshot.micEnabled && snapshot.micDriver != .notInstalled
+        tabletMicChip.isHidden = !(micOn && connected)
+        switch snapshot.host.tabletMic {
+        case .some(.active): tabletMicChip.show(.ok, "Mic tablet aktif")
+        case .some(.denied): tabletMicChip.show(.missing, "Izinkan mikrofon di tablet")
+        case .some(.unavailable): tabletMicChip.show(.missing, "Mic tablet tidak bisa dibuka")
+        case .some(.off): tabletMicChip.show(.neutral, "Menunggu mic tablet…")
+        case .none: tabletMicChip.show(.neutral, "Perbarui aplikasi TabMon di tablet")
+        }
+        micInputChip.isHidden = !micOn
+        micInputChip.show(.info, "Pilih \u{201C}TabMon Mic\u{201D} di aplikasi")
     }
 
     // MARK: - Remembered devices
@@ -602,8 +717,11 @@ final class PopoverViewController: NSViewController {
 
         let lock = NSImageView(image: symbol("lock", size: 11, weight: .medium) ?? NSImage())
         lock.contentTintColor = .secondaryLabelColor
-        let autoLabel = NSTextField(labelWithString: "Simpan otomatis perangkat baru (setelah PIN benar)")
+        let autoLabel = NSTextField(labelWithString: "Simpan perangkat baru otomatis")
         autoLabel.font = .systemFont(ofSize: 12)
+        autoLabel.toolTip = "Tablet yang memasukkan PIN benar disimpan, lalu tersambung tanpa PIN berikutnya."
+        autoLabel.lineBreakMode = .byTruncatingTail
+        autoLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let autoRow = NSStackView(views: [lock, autoLabel, NSView(), autoApproveSwitch])
         autoRow.orientation = .horizontal
         autoRow.alignment = .centerY
@@ -679,6 +797,8 @@ final class PopoverViewController: NSViewController {
         detail.font = .systemFont(ofSize: 10.5)
         detail.textColor = online ? .labelColor : .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        detail.toolTip = detailText
 
         let texts = NSStackView(views: [titleRow, detail])
         texts.orientation = .vertical
@@ -766,7 +886,6 @@ final class PopoverViewController: NSViewController {
 
         let stack = NSStackView(views: [
             makeCaption("PENGATURAN"),
-            makeSettingRow(title: "Kontrol sentuh (klik, scroll, swipe)", toggle: touchSwitch),
             makeSettingRow(title: "Mode Retina (HiDPI)", toggle: hidpiSwitch),
             makeSettingRow(title: "Mode Remote (VPN / lintas jaringan)", toggle: remoteSwitch),
             makeSettingRow(title: "Cloudflare Tunnel (WSS :443)", toggle: tunnelSwitch),
@@ -869,28 +988,6 @@ final class PopoverViewController: NSViewController {
         row.alignment = .centerY
         row.spacing = 6
         return row
-    }
-
-    private func makePermissionRow(icon: NSImageView, title: String, button: NSButton, action: Selector) -> NSStackView {
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 12)
-        button.title = "Izinkan…"
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.target = self
-        button.action = action
-        let row = NSStackView(views: [icon, label, NSView(), button])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        return row
-    }
-
-    private func updatePermissionRow(icon: NSImageView, button: NSButton, granted: Bool) {
-        icon.image = symbol(granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill", size: 13, weight: .semibold)
-        icon.contentTintColor = granted ? .systemGreen : .systemOrange
-        button.isHidden = granted
     }
 
     private func makeSettingRow(title: String, toggle: NSSwitch) -> NSStackView {
@@ -1078,6 +1175,11 @@ final class PopoverViewController: NSViewController {
     @objc private func onGrantAccessibility() { controller.requestAccessibility() }
     @objc private func onOpenLocalNetwork() { controller.openLocalNetworkSettings() }
     @objc private func onToggleTouch() { controller.inputEnabled = touchSwitch.state == .on }
+    @objc private func onToggleSystemAudio() { controller.systemAudioEnabled = systemAudioSwitch.state == .on }
+    @objc private func onToggleMic() { controller.micEnabled = micSwitch.state == .on }
+    @objc private func onInstallMicDriver() { controller.installMicDriver() }
+    @objc private func onOpenSoundInput() { controller.openSoundInputSettings() }
+    @objc private func onNoop() {}
     @objc private func onToggleHiDPI() { controller.hiDPI = hidpiSwitch.state == .on }
     @objc private func onToggleRemote() { controller.remoteMode = remoteSwitch.state == .on }
     @objc private func onToggleTunnel() { controller.tunnelEnabled = tunnelSwitch.state == .on }
@@ -1118,5 +1220,79 @@ final class PopoverViewController: NSViewController {
         } else if response == .alertSecondButtonReturn {
             controller.clearCustomPin()
         }
+    }
+}
+
+/// A small rounded pill under a service: a green check when ready, orange when it needs the user
+/// (click to fix), grey for waiting, blue for plain information.
+final class ChipButton: NSButton {
+    enum Kind { case ok, missing, neutral, info }
+
+    private var kind: Kind = .neutral
+    private var text = ""
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        bezelStyle = .inline
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.borderWidth = 1
+        imagePosition = .imageLeading
+        imageHugsTitle = true
+        setContentHuggingPriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func setAction(_ target: AnyObject, _ action: Selector) {
+        self.target = target
+        self.action = action
+    }
+
+    func show(_ kind: Kind, _ text: String) {
+        guard kind != self.kind || text != self.text else { return }
+        self.kind = kind
+        self.text = text
+        let color: NSColor
+        let symbolName: String
+        switch kind {
+        case .ok: color = .systemGreen; symbolName = "checkmark.circle"
+        case .missing: color = .systemOrange; symbolName = "exclamationmark.circle"
+        case .neutral: color = .secondaryLabelColor; symbolName = "circle.dashed"
+        case .info: color = .systemBlue; symbolName = "info.circle"
+        }
+        let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        contentTintColor = color
+        attributedTitle = NSAttributedString(string: " " + text, attributes: [
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+            .foregroundColor: color,
+        ])
+        isEnabled = kind == .missing || kind == .info || action != nil
+        toolTip = kind == .missing ? "Klik untuk memperbaiki" : nil
+        updateLayer()
+        invalidateIntrinsicContentSize()
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let color: NSColor
+        switch kind {
+        case .ok: color = .systemGreen
+        case .missing: color = .systemOrange
+        case .neutral: color = .secondaryLabelColor
+        case .info: color = .systemBlue
+        }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = color.withAlphaComponent(0.10).cgColor
+            layer?.borderColor = color.withAlphaComponent(0.28).cgColor
+        }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: base.width + 14, height: max(20, base.height + 4))
     }
 }
