@@ -65,6 +65,9 @@ python3 tools/make_app_icon.py "$ICONSET"
 iconutil -c icns "$ICONSET" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET"
 
+echo "[3b/4] Build TabMon Mic driver (installed from the menu when the mic service is turned on)"
+Drivers/TabMonMic/build-driver.sh "$PWD/$APP_BUNDLE/Contents/Resources"
+
 echo "[4/4] Code sign $APP_BUNDLE"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
