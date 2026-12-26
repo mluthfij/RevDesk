@@ -387,6 +387,8 @@ public final class ControlClient {
         private long tcpLastSeq;
         private long tcpLastDelivered;
         private boolean tcpAwaitingKeyframe;
+        /** The host paces TCP video by our acknowledgements (INPUT_FEATURES said so). */
+        private volatile boolean videoAck;
 
         Connection(List<Route> routes, String pin, int udpPort, int reqWidth, int reqHeight, int reqFps,
                 int reqBitrateKbps, int capabilities, Listener listener) {
@@ -621,6 +623,7 @@ public final class ControlClient {
             tcpLastSeq = -1;
             tcpLastDelivered = -1;
             tcpAwaitingKeyframe = true;
+            videoAck = false;
             synchronized (this) {
                 idrSent = false;
             }
@@ -697,6 +700,7 @@ public final class ControlClient {
                     return true;
                 case Protocol.MSG_INPUT_FEATURES:
                     int features = Protocol.decodeInputFeatures(payload, length);
+                    videoAck = (features & Protocol.FEATURE_VIDEO_ACK) != 0;
                     if (!stopped) listener.onInputFeatures(features);
                     return true;
                 case Protocol.MSG_MIC_REQUEST:
@@ -714,6 +718,14 @@ public final class ControlClient {
             if (!tcpHeader.parseTcpVideo(payload, length)) {
                 throw new Protocol.WireFormatException(Protocol.WireFormatException.TRUNCATED, "TCP_VIDEO_FRAME");
             }
+            deliverTcpVideo(payload, length);
+            // Only after the decoder took (or refused) the frame: the host then never queues more
+            // video than the link and the decoder keep up with, which is what keeps a slow route
+            // (Cloudflare) from lagging seconds behind.
+            if (videoAck) post(Protocol.MSG_VIDEO_ACK, Protocol.encodeVideoAck(tcpHeader.frameSeq));
+        }
+
+        private void deliverTcpVideo(byte[] payload, int length) {
             if (transport != Protocol.TRANSPORT_TCP || length == Protocol.TCP_VIDEO_HEADER_SIZE) return;
             long seq = tcpHeader.frameSeq;
             boolean keyframe = tcpHeader.isKeyframe();

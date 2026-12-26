@@ -171,6 +171,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var flushTimer: DispatchSourceTimer?
     private var flushRemaining = 0
     private var streamFps = 60
+    /// A screen change waits for the tablet's acknowledgements (see `ControlServer.videoPipeHasRoom`).
+    private var encodeDeferred = false
+    private var deferredSinceStats = 0
+    private var idrRequestsSinceStats = 0
 
     // Encoder-thread state (guarded by targetLock).
     private let targetLock = NSLock()
@@ -771,6 +775,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         lastPixelBuffer = nil
         refinementsSent = Self.maxRefinements
         keyframePending = false
+        encodeDeferred = false
         keyframeThrottle.reset()
     }
 
@@ -829,6 +834,13 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     private func encode(_ pixelBuffer: CVPixelBuffer) {
         guard let encoder else { return }
+        guard server.videoPipeHasRoom() else {
+            // Only the newest screen matters: `lastPixelBuffer` is encoded once the tablet catches up.
+            if !encodeDeferred { deferredSinceStats += 1 }
+            encodeDeferred = true
+            return
+        }
+        encodeDeferred = false
         var ptsUs = Self.now() / 1_000
         if ptsUs <= lastPtsUs { ptsUs = lastPtsUs + 1 }
         lastPtsUs = ptsUs
@@ -851,6 +863,13 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             encode(pixelBuffer)
             scheduleFlush(repeats: Self.flushRepeats)
         }
+    }
+
+    /// Runs on `videoQueue` after the tablet acknowledged video.
+    private func resumeDeferredEncode() {
+        guard encodeDeferred, let pixelBuffer = lastPixelBuffer else { return }
+        encode(pixelBuffer)
+        if !encodeDeferred { scheduleFlush(repeats: Self.flushRepeats) }
     }
 
     private func tick() {
@@ -876,10 +895,14 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             let fps = Int((Double(e.frames) / seconds).rounded())
             let kbps = Int((Double(e.bytes) * 8 / seconds / 1_000).rounded())
             let encodeMs = e.frames > 0 ? Double(e.encodeLatencyUsTotal) / Double(e.frames) / 1_000 : 0
+            let deferred = deferredSinceStats, idrRequests = idrRequestsSinceStats
+            deferredSinceStats = 0
+            idrRequestsSinceStats = 0
             Log.info(String(
-                format: "Stream: %.0f fps, %.0f kbps, %d keyframe, encode %.1f ms, frame gagal kirim %d",
-                Double(e.frames) / seconds, Double(e.bytes) * 8 / seconds / 1_000, e.keyframes,
-                encodeMs, u.abortedFrames))
+                format: "Stream: %.0f fps, %.0f kbps, %d keyframe (diminta tablet %d, encoder buang %d), encode %.1f ms, "
+                    + "frame gagal kirim %d, menunggu tablet %d",
+                Double(e.frames) / seconds, Double(e.bytes) * 8 / seconds / 1_000, e.keyframes, idrRequests, e.dropped,
+                encodeMs, u.abortedFrames, deferred))
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.client != nil else { return }
                 self.status.actualFps = fps
@@ -1038,7 +1061,14 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     }
 
     func controlServer(_ server: ControlServer, didRequestKeyframeFor sessionId: UInt64) {
-        videoQueue.async { self.requestKeyframe() }
+        videoQueue.async {
+            self.idrRequestsSinceStats += 1
+            self.requestKeyframe()
+        }
+    }
+
+    func controlServer(_ server: ControlServer, videoPipeDrainedFor sessionId: UInt64) {
+        videoQueue.async { self.resumeDeferredEncode() }
     }
 
     func controlServer(_ server: ControlServer, sessionId: UInt64, didRequestFps fps: Int, bitrateKbps: Int) {

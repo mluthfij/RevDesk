@@ -53,6 +53,8 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicFrame frame: Data)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicStatus state: MicState)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
+    /// The tablet acknowledged TCP video, so a frame held back by `videoPipeHasRoom()` may go now.
+    func controlServer(_ server: ControlServer, videoPipeDrainedFor sessionId: UInt64)
 }
 
 /// TCP control channel: Bonjour advertising, PIN challenge-response, one active tablet,
@@ -90,7 +92,7 @@ final class ControlServer {
     private static let fromClient: Set<ControlMessageType> = [
         .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
         .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey, .inputHardwareKey, .inputMouseRel,
-        .setAudio, .setInputLock, .inputSwipeTrack, .micFrame, .micStatus,
+        .setAudio, .setInputLock, .inputSwipeTrack, .micFrame, .micStatus, .videoAck,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
@@ -268,9 +270,20 @@ final class ControlServer {
         payload.append(data)
         let bytes = ControlFrame(type: .tcpVideoFrame, payload: payload).encode()
         let activePolicy = effectivePolicy(for: client)
-        guard client.reserve(bytes.count, limit: activePolicy.maxTcpInflightBytes) else { return false }
+        guard client.reserveVideo(bytes.count, frameSeq: frameSeq, limit: activePolicy.maxTcpInflightBytes, nowNs: Self.now())
+        else { return false }
         sendBytes(bytes, to: client) { _ in client.release(bytes.count) }
         return true
+    }
+
+    /// Whether the encoder should make a new frame now. False only while a tablet that acknowledges
+    /// TCP video still has about a round trip's worth on its way; the host then encodes the newest
+    /// screen once an acknowledgement arrives instead of queueing frames the link cannot carry.
+    func videoPipeHasRoom() -> Bool {
+        activeLock.lock()
+        let client = activeSnapshot
+        activeLock.unlock()
+        return client?.videoHasRoom(nowNs: Self.now()) ?? true
     }
 
     private func effectivePolicy(for client: ClientConnection) -> RemotePolicy {
@@ -473,11 +486,19 @@ final class ControlServer {
                 okPayload.append(AuthOkPairing(status: pairingStatus, hostId: pairing.hostId, hostName: serviceName).encode())
             }
             send(ControlFrame(type: .authOk, payload: okPayload), to: client)
+            var features: HostInputFeatures = []
             if !client.capabilities.isDisjoint(with: [.swipeTracking, .hardwareKeyboard, .mouseRelative]) {
                 // Only now may the tablet stream swipes or physical keys: it holds them back from
                 // hosts that never say so.
-                let features = InputFeaturesPayload(features: [.swipeTracking, .hardwareKeyboard, .mouseRelative]).encode()
-                send(ControlFrame(type: .inputFeatures, payload: features), to: client)
+                features.formUnion([.swipeTracking, .hardwareKeyboard, .mouseRelative])
+            }
+            // Every tablet that declares one of these also reads `inputFeatures` (the microphone
+            // came after it); older ones keep unknown bits and never acknowledge video.
+            if !client.capabilities.isDisjoint(with: [.swipeTracking, .hardwareKeyboard, .mouseRelative, .microphone]) {
+                features.insert(.videoAck)
+            }
+            if !features.isEmpty {
+                send(ControlFrame(type: .inputFeatures, payload: InputFeaturesPayload(features: features).encode()), to: client)
             }
             if let identity = request.identity, pairingStatus != .notSaved {
                 pairing?.markSeen(deviceId: identity.deviceId,
@@ -571,6 +592,12 @@ final class ControlServer {
             let status = try MicStatusPayload.decode(frame.payload)
             if client.capabilities.contains(.microphone) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveMicStatus: status.state)
+            }
+
+        case (.authenticated(let sessionId), .videoAck):
+            let ack = try VideoAckPayload.decode(frame.payload)
+            if client.ackVideo(upTo: ack.frameSeq, nowNs: Self.now()) {
+                delegate?.controlServer(self, videoPipeDrainedFor: sessionId)
             }
 
         case (.authenticated, .ping):
@@ -713,6 +740,9 @@ private final class ClientConnection {
 
     private let inflightLock = NSLock()
     private var inflightBytes = 0
+    /// Set by the first `videoAck`: from then on TCP video is paced by `pacer` (inflightLock).
+    private var acksVideo = false
+    private var pacer = VideoPacer()
 
     init(connection: NWConnection, host: NWEndpoint.Host, ip: String, isWebSocket: Bool) {
         self.connection = connection
@@ -728,6 +758,36 @@ private final class ClientConnection {
         guard inflightBytes == 0 || inflightBytes + bytes <= limit else { return false }
         inflightBytes += bytes
         return true
+    }
+
+    /// TCP video. Until the tablet acknowledges frames this is `reserve`; after, the frame counts
+    /// against what the tablet has not received yet (still released from `inflightBytes` once the
+    /// socket took it, so audio keeps its own cap).
+    func reserveVideo(_ bytes: Int, frameSeq: UInt32, limit: Int, nowNs: UInt64) -> Bool {
+        inflightLock.lock()
+        defer { inflightLock.unlock() }
+        if acksVideo {
+            guard pacer.accepts(bytes: bytes) else { return false }
+            pacer.noteSent(seq: frameSeq, bytes: bytes, nowNs: nowNs)
+        } else {
+            guard inflightBytes == 0 || inflightBytes + bytes <= limit else { return false }
+        }
+        inflightBytes += bytes
+        return true
+    }
+
+    func videoHasRoom(nowNs: UInt64) -> Bool {
+        inflightLock.lock()
+        defer { inflightLock.unlock() }
+        return !acksVideo || pacer.hasRoom(nowNs: nowNs)
+    }
+
+    /// Returns whether the acknowledgement freed a frame.
+    func ackVideo(upTo frameSeq: UInt32, nowNs: UInt64) -> Bool {
+        inflightLock.lock()
+        defer { inflightLock.unlock() }
+        acksVideo = true
+        return pacer.ack(upTo: frameSeq, nowNs: nowNs)
     }
 
     func release(_ bytes: Int) {

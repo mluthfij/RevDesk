@@ -28,6 +28,7 @@ public final class ClientLoopbackTest {
     public static void main(String[] args) {
         run("udp session: handshake, video config, frames, idr on loss, rtt", ClientLoopbackTest::udpSession);
         run("tcp fallback: frames gated until keyframe after a drop", ClientLoopbackTest::tcpSession);
+        run("tcp video is acknowledged once the host asks for it", ClientLoopbackTest::tcpVideoAcks);
         run("wrong pin is fatal and stops reconnecting", ClientLoopbackTest::badPin);
         run("busy host is retried with backoff", ClientLoopbackTest::busyRetries);
         run("reconnects after the host disappears, then disconnect sends DISCONNECT", ClientLoopbackTest::reconnectAndDisconnect);
@@ -327,6 +328,30 @@ public final class ClientLoopbackTest {
                 byte[] params = host.expect(Protocol.MSG_UPDATE_PARAMS);
                 assertEq(params[0] & 0xFF, 30, "fps");
                 assertEq(Protocol.u16(params, 1), 4000, "bitrate");
+            } finally {
+                control.disconnect();
+            }
+        }
+    }
+
+    static void tcpVideoAcks() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
+            Events events = new Events();
+            ControlClient control = new ControlClient(null);
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 5555, 1280, 800, 30, 1500, true, false, events);
+            try (HostSide host = new HostSide(server.accept())) {
+                host.handshake(Protocol.TRANSPORT_TCP);
+                events.await("auth");
+                byte[] pFrame = {0, 0, 1, 0x41, 9};
+                host.send(Protocol.MSG_TCP_VIDEO_FRAME, tcpVideo(1, true, keyframe(500, 3)));
+                assertEq(events.frames.poll(3, TimeUnit.SECONDS), 1L, "keyframe 1");
+                host.send(Protocol.MSG_INPUT_FEATURES, new byte[] {(byte) Protocol.FEATURE_VIDEO_ACK});
+                host.send(Protocol.MSG_TCP_VIDEO_FRAME, tcpVideo(2, false, pFrame));
+                assertEq(Protocol.u32(host.expect(Protocol.MSG_VIDEO_ACK), 0), 2L,
+                        "the first ack is for frame 2: none before the host asked");
+                host.send(Protocol.MSG_TCP_VIDEO_FRAME, tcpVideo(4, false, pFrame)); // gap: held back
+                assertEq(Protocol.u32(host.expect(Protocol.MSG_VIDEO_ACK), 0), 4L,
+                        "a frame held back for a keyframe is still acknowledged");
             } finally {
                 control.disconnect();
             }

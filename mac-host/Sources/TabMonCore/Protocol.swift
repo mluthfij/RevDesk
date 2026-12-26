@@ -101,6 +101,10 @@ public enum ControlMessageType: UInt8, Sendable {
     case micFrame = 0x1F
     /// Tablet → host: microphone state (1 byte: MicState). Only after `micRequest`.
     case micStatus = 0x20
+    /// Tablet → host: the TCP video frame with this sequence number reached the tablet's decoder
+    /// (VideoAckPayload). Only after `inputFeatures` with `.videoAck`: older hosts drop the
+    /// connection on an unknown message type.
+    case videoAck = 0x21
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -177,6 +181,8 @@ public struct HostInputFeatures: OptionSet, Equatable, Sendable {
     public static let hardwareKeyboard = HostInputFeatures(rawValue: 1 << 1)
     /// The host takes `inputMouseRel` and moves the macOS cursor across every display.
     public static let mouseRelative = HostInputFeatures(rawValue: 1 << 2)
+    /// The host paces TCP video by `videoAck`, so the tablet should send one per TCP video frame.
+    public static let videoAck = HostInputFeatures(rawValue: 1 << 3)
 }
 
 /// Whether the Mac's own keyboard, trackpad and mouse are locked while the tablet drives it.
@@ -595,6 +601,24 @@ public struct RequestIdrPayload: Equatable {
     public static func decode(_ data: Data) throws -> RequestIdrPayload {
         var r = ByteReader(data)
         return RequestIdrPayload(lastGoodSeq: try r.u32())
+    }
+}
+
+public struct VideoAckPayload: Equatable, Sendable {
+    public static let size = 4
+    public var frameSeq: UInt32
+
+    public init(frameSeq: UInt32) { self.frameSeq = frameSeq }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u32(frameSeq)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> VideoAckPayload {
+        var r = ByteReader(data)
+        return VideoAckPayload(frameSeq: try r.u32())
     }
 }
 

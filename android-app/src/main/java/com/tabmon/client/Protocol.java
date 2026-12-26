@@ -102,6 +102,8 @@ public final class Protocol {
     public static final int MSG_MIC_FRAME = 0x1F;
     /** Tablet → host: one MIC_* state byte. Only after MIC_REQUEST. */
     public static final int MSG_MIC_STATUS = 0x20;
+    /** Tablet → host: a TCP video frame reached the decoder. Only after FEATURE_VIDEO_ACK. */
+    public static final int MSG_VIDEO_ACK = 0x21;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -123,6 +125,8 @@ public final class Protocol {
     public static final int FEATURE_SWIPE_TRACKING = 1;
     public static final int FEATURE_HARDWARE_KEYBOARD = 1 << 1;
     public static final int FEATURE_MOUSE_REL = 1 << 2;
+    /** The host paces TCP video by MSG_VIDEO_ACK: acknowledge every TCP video frame. */
+    public static final int FEATURE_VIDEO_ACK = 1 << 3;
 
     /** INPUT_MOUSE_REL button bits. */
     public static final int MOUSE_LEFT = 1;
@@ -332,7 +336,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_MIC_STATUS) {
+                if (type < MSG_HELLO || type > MSG_VIDEO_ACK) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -649,6 +653,12 @@ public final class Protocol {
     public static byte[] encodeRequestIdr(long lastGoodSeq) {
         byte[] p = new byte[4];
         putU32(p, 0, lastGoodSeq);
+        return p;
+    }
+
+    public static byte[] encodeVideoAck(long frameSeq) {
+        byte[] p = new byte[4];
+        putU32(p, 0, frameSeq);
         return p;
     }
 
