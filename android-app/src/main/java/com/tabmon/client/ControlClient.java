@@ -89,8 +89,12 @@ public final class ControlClient {
     static final long HANDSHAKE_TIMEOUT_NS = 5_000_000_000L;
     static final long REMOTE_HANDSHAKE_TIMEOUT_NS = 20_000_000_000L;
     static final int READ_TICK_MS = 250;
-    /** Matches the host: no inbound byte for this long means the link is dead. */
-    static final long DEAD_AFTER_NS = 4_000_000_000L;
+    /**
+     * Matches the host: no inbound byte for this long means the link is dead. Busy public Wi-Fi
+     * often goes silent for several seconds and then recovers; waiting it out keeps the session
+     * (and keys typed meanwhile, held by TCP) instead of dropping them in a reconnect.
+     */
+    static final long DEAD_AFTER_NS = 8_000_000_000L;
     static final long REMOTE_DEAD_AFTER_NS = 12_000_000_000L;
     static final long PING_INTERVAL_MS = 1_000;
     static final long REMOTE_PING_INTERVAL_MS = 2_000;
@@ -465,6 +469,9 @@ public final class ControlClient {
                     reason = describe(e, endpoint);
                 } finally {
                     boolean wasAuth = authenticated;
+                    // A session that logged in and then died (timeout, Wi-Fi blip) still proved
+                    // this route works: retry it first instead of walking through stale routes.
+                    if (wasAuth) wasAuthenticated = true;
                     authenticated = false;
                     // Leave the socket open only when disconnect() queued a goodbye on an authenticated session.
                     if (!userStopped || !wasAuth) closeSocket();
