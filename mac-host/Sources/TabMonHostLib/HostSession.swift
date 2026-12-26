@@ -580,6 +580,14 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         guard generation == self.generation, capture != nil else { return }
         capture = nil
         videoQueue.async { self.lastPixelBuffer = nil }
+        // macOS sometimes takes the virtual display offline without calling its termination
+        // handler; capturing it again would fail forever. Make a fresh one instead.
+        if !config.testPattern, display.isRunning, !display.isOnline {
+            Log.warn("Layar virtual hilang dari macOS; membuat ulang…")
+            display.stop()
+            displayTerminated()
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.startStreamingIfReady() }
     }
 
