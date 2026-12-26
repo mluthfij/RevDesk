@@ -14,7 +14,7 @@ final class UsbCableTests: XCTestCase {
 
         let lan = RemotePolicy.forMode(remote: false)
         XCTAssertEqual(lan.maxTcpInflightBytes, 96 * 1_024)
-        XCTAssertEqual(lan.staleAfterNs, 4_000_000_000)
+        XCTAssertEqual(lan.staleAfterNs, 8_000_000_000)
 
         let remote = RemotePolicy.forMode(remote: true)
         XCTAssertEqual(remote.maxTcpInflightBytes, 192 * 1_024)

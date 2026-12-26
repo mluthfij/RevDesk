@@ -107,8 +107,10 @@ public struct RemotePolicy: Equatable, Sendable {
                 authCooldownMs: 120_000
             )
         }
+        // 8 s, not 4: busy Wi-Fi often stalls for a few seconds and recovers, and a session that
+        // waits it out keeps the keys typed meanwhile instead of losing them in a reconnect.
         return RemotePolicy(
-            staleAfterNs: 4_000_000_000,
+            staleAfterNs: 8_000_000_000,
             handshakeTimeoutNs: 10_000_000_000,
             maxTcpInflightBytes: 96 * 1_024,
             maxTcpAudioInflightBytes: 112 * 1_024,

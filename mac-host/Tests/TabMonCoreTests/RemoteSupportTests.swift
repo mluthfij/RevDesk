@@ -71,7 +71,7 @@ final class RemoteSupportTests: XCTestCase {
 
     func testRemotePolicyAdjustsTimeoutsInflightAndRateLimits() {
         let lan = RemotePolicy.forMode(remote: false)
-        XCTAssertEqual(lan.staleAfterNs, 4_000_000_000)
+        XCTAssertEqual(lan.staleAfterNs, 8_000_000_000)
         XCTAssertEqual(lan.handshakeTimeoutNs, 10_000_000_000)
         XCTAssertEqual(lan.maxTcpInflightBytes, 96 * 1_024)
         XCTAssertEqual(lan.maxTcpAudioInflightBytes, 112 * 1_024)
