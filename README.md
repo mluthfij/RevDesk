@@ -149,7 +149,8 @@ aplikasi terbuka.
 | `lewati` | Frame usang yang dilewati demi frame terbaru |
 | `input penuh` | Decoder tidak sempat menerima frame. Bila terjadi 3 kali dalam 5 detik, aplikasi otomatis turun ke 30 fps dan memberi tahu |
 | `sentuh` | `aktif`; `menunggu izin Accessibility di Mac`; `mode uji` (host `--test-pattern`: sentuhan hanya dicatat di log host); `tidak didukung host` (host versi lama atau `--no-input`); `mati` (dimatikan di tablet) |
-| `audio` | `aktif` (IMA-ADPCM 48 kHz stereo); `mati` (dimatikan di tablet); `tidak didukung host` (host lama atau `--test-pattern`) |
+| `audio` | `aktif` (IMA-ADPCM 48 kHz stereo); `mati` (dimatikan di tablet); `tidak didukung host` (host lama, `--test-pattern`, atau layanan *Suara Mac ke tablet* dimatikan di Mac) |
+| `mic` | `aktif` (mic tablet terkirim ke TabMon Mic); `menunggu`; `izin ditolak`; `tidak bisa dibuka`; `mati` (Mac tidak meminta mic) |
 
 ### Perangkat tersimpan (tanpa PIN berikutnya)
 
@@ -159,6 +160,25 @@ aplikasi terbuka.
 - **IP Mac berubah (DHCP) tidak masalah:** Mac mengumumkan ID pairing-nya di Bonjour (TXT `id`). **Sambung** (dan sambung otomatis) untuk Mac yang terakhir lewat LAN mencari Mac itu dulu, hingga 3 detik, lalu menyambung ke alamatnya yang sekarang. Kalau belum terlihat, tablet mencoba alamat tersimpan; begitu Mac muncul di alamat lain (misalnya TabMon di Mac baru dinyalakan), tablet pindah sendiri. Hal yang sama berlaku saat koneksi putus dan Mac kembali di alamat baru. Mac lewat USB, VPN, dan WSS langsung memakai alamat tersimpan. Host lama tanpa `id` dicocokkan lewat nama Bonjour.
 - Agar tablet bisa langsung tersambung setelah TabMon di Mac dibuka ulang, nyalakan **Mulai otomatis** di menu TabMon. Tanpa itu, host baru berjalan setelah switch utama dinyalakan.
 - Keamanan: kunci perangkat diturunkan di kedua sisi dari PIN + nonce handshake (HMAC-SHA256), jadi tidak ada rahasia baru yang dikirim lewat jaringan. Kekuatannya sama dengan PIN/passphrase saat pairing. Tablet/host versi lama tetap memakai PIN seperti biasa.
+
+### Layanan: layar, sentuhan, suara, dan mic tablet
+
+Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya sebagai chip: hijau ✓ berarti siap, oranye berarti perlu tindakan (klik chip untuk membuka pengaturan yang tepat atau memasang driver).
+
+| Layanan | Switch | Syarat |
+|---|---|---|
+| **Layar kedua** | switch utama di atas | Screen Recording (+ Local Network bila diblokir) |
+| **Kontrol sentuh & keyboard** | ya (ubah saat host mati) | Accessibility |
+| **Suara Mac ke tablet** | ya, live | Screen Recording. Tablet tetap memakai tombol **Audio** miliknya; switch ini hanya mengizinkan atau melarang. |
+| **Mic tablet ke Mac** | ya, live | Driver **TabMon Mic** (dipasang sekali; macOS meminta password admin) + izin mikrofon di tablet |
+
+**Mic tablet ke Mac:**
+- Nyalakan switch **Mic tablet ke Mac**. Bila driver belum ada, TabMon memasangnya ke `/Library/Audio/Plug-Ins/HAL/TabMonMic.driver` dan memulai ulang Core Audio (suara Mac hilang sesaat).
+- Di Zoom, Meet, Discord, QuickTime, dan aplikasi lain, pilih mikrofon **TabMon Mic**. Driver ini juga punya perangkat "TabMon Mic Feed" yang disembunyikan, tempat TabMon memutar suara tablet. Perangkat itu tidak muncul di daftar output.
+- Saat tablet tersambung, Mac meminta mic tablet. Pertama kali, Android menanyakan izin mikrofon. Suara dikirim 16 kHz mono IMA-ADPCM (~70 kbps) lewat kanal kontrol, sehingga jalan sama baiknya lewat LAN, USB, VPN, dan Cloudflare (WSS).
+- Chip **Mic tablet aktif** menandakan suara sedang masuk. **Izinkan mikrofon di tablet** berarti izin di tablet ditolak: aktifkan di Settings → Apps → TabMon → Permissions, lalu sambung ulang.
+- Tablet memakai sumber suara panggilan (dengan echo canceller bila perangkat punya). Bila suara Mac juga diputar di speaker tablet, gema tetap mungkin terdengar; pakai earphone atau matikan **Suara Mac ke tablet** saat menelepon.
+- CLI: `tabmon-host --mic` (driver harus sudah terpasang). Menghapus driver: `sudo rm -rf /Library/Audio/Plug-Ins/HAL/TabMonMic.driver && sudo killall coreaudiod`.
 
 ## Kontrol sentuh
 
@@ -409,7 +429,8 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 ```text
 mac-host/      Swift package: TabMonCore (protokol, Annex-B, rewrite SPS), TabMonHostLib (runtime host bersama),
                TabMonApp (menu bar app tanpa Terminal), TabMonHost (CLI),
-               TabMonVirtualDisplay (shim Obj-C CGVirtualDisplay), build-app.sh, tools/, Tests/
+               TabMonVirtualDisplay (shim Obj-C CGVirtualDisplay), Drivers/TabMonMic (driver audio "TabMon Mic"),
+               build-app.sh, tools/, Tests/
 android-app/   AndroidManifest.xml, res/, libs/ (zxing-core-3.5.4.jar), src/main (aplikasi), src/test (unit test, smoke client),
                tools/ (probe decoder, probe sentuh, generator ikon), build.sh, test.sh, smoke.sh
 docs/          Spesifikasi desain dan rencana implementasi
