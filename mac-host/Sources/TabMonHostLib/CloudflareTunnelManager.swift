@@ -75,6 +75,7 @@ public final class CloudflareTunnelManager {
 
             switch mode {
             case .quick:
+                Self.reapOrphanedQuickTunnels(localPort: localPort)
                 proc.arguments = ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:\(localPort)"]
             case .namedToken:
                 guard let token = token?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
@@ -128,6 +129,23 @@ public final class CloudflareTunnelManager {
             }
             timeoutWork = work
             queue.asyncAfter(deadline: .now() + 20, execute: work)
+        }
+    }
+
+    /// A TabMon that was killed or crashed instead of quitting leaves its quick tunnel running,
+    /// adopted by launchd: a dead URL that still holds a connection to Cloudflare. Only processes
+    /// with exactly the arguments TabMon uses and launchd as parent are stopped, never a tunnel
+    /// someone runs from a terminal.
+    private static func reapOrphanedQuickTunnels(localPort: UInt16) {
+        let reaper = Process()
+        reaper.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        reaper.arguments = ["-P", "1", "-f", "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:\(localPort)$"]
+        reaper.standardOutput = FileHandle.nullDevice
+        reaper.standardError = FileHandle.nullDevice
+        guard (try? reaper.run()) != nil else { return }
+        reaper.waitUntilExit()
+        if reaper.terminationStatus == 0 {
+            Log.info("Quick Tunnel lama yang tertinggal dari TabMon sebelumnya dihentikan.")
         }
     }
 

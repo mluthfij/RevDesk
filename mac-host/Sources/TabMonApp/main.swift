@@ -8,9 +8,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popoverVC: PopoverViewController!
     private var logWindow: LogWindowController?
     private var terminating = false
+    private var termSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // `kill` or a launcher stopping TabMon: quit like the menu does, so the virtual display and
+        // cloudflared are stopped instead of left behind.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            // From the run loop, not from inside this main-queue block: quitting waits for blocks
+            // that the host's shutdown puts on the main queue, which cannot run while this one does.
+            NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+        }
+        source.resume()
+        termSource = source
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
