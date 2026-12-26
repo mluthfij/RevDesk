@@ -96,10 +96,20 @@ public final class ControlClient {
      */
     static final long DEAD_AFTER_NS = 8_000_000_000L;
     static final long REMOTE_DEAD_AFTER_NS = 12_000_000_000L;
+    /** A keyframe request waits at most this long for the previous one, however slow the link. */
+    static final long MAX_IDR_INTERVAL_NS = 3_000_000_000L;
     static final long PING_INTERVAL_MS = 1_000;
     static final long REMOTE_PING_INTERVAL_MS = 2_000;
     static final long[] BACKOFF_MS = {1_000, 2_000, 4_000};
     static final long[] REMOTE_BACKOFF_MS = {1_000, 2_000, 4_000, 8_000};
+
+    /**
+     * The keyframe asked for cannot arrive sooner than a round trip. On a slow link asking again every
+     * 150 ms only makes the host send more large keyframes, which slows the link further.
+     */
+    static long idrIntervalNs(long rttNs) {
+        return Math.min(MAX_IDR_INTERVAL_NS, Math.max(Protocol.MIN_IDR_INTERVAL_NS, 2 * rttNs));
+    }
 
     private final ThreadConfigurator threadConfigurator;
     private volatile Connection current;
@@ -369,6 +379,8 @@ public final class ControlClient {
         private volatile int transport;
         private boolean idrSent;
         private long lastIdrNs;
+        /** Last ping round trip; a keyframe asked for takes at least this long to arrive. */
+        private volatile long lastRttNs;
 
         // TCP fallback gate (reader thread only).
         private final Protocol.VideoHeader tcpHeader = new Protocol.VideoHeader();
@@ -657,7 +669,10 @@ public final class ControlClient {
                     return true;
                 case Protocol.MSG_PONG:
                     long rtt = nowMs() - Protocol.decodePing(payload, length);
-                    if (!stopped && rtt >= 0 && rtt < 60_000) listener.onRtt((int) rtt);
+                    if (rtt >= 0 && rtt < 60_000) {
+                        lastRttNs = rtt * 1_000_000L;
+                        if (!stopped) listener.onRtt((int) rtt);
+                    }
                     return true;
                 case Protocol.MSG_PING:
                     post(Protocol.MSG_PONG, frames.copyPayload());
@@ -726,7 +741,7 @@ public final class ControlClient {
             if (!authenticated || stopped) return false;
             synchronized (this) {
                 long now = System.nanoTime();
-                if (idrSent && now - lastIdrNs < Protocol.MIN_IDR_INTERVAL_NS) return false;
+                if (idrSent && now - lastIdrNs < idrIntervalNs(lastRttNs)) return false;
                 idrSent = true;
                 lastIdrNs = now;
             }

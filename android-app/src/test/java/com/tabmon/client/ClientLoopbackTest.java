@@ -37,6 +37,7 @@ public final class ClientLoopbackTest {
         run("remote mode: passphrase auth and WAN connect parameters", ClientLoopbackTest::remotePassphraseSession);
         run("websocket tunnel: passphrase enforced, full TM round-trip over RFC 6455", ClientLoopbackTest::wsTunnelSession);
         run("all-in-one routes: a dead route falls through to the next one at once", ClientLoopbackTest::multiRouteFallback);
+        run("keyframe requests wait about two round trips on a slow link", ClientLoopbackTest::idrIntervalFollowsRtt);
 
         System.out.println();
         if (failures.isEmpty()) {
@@ -703,6 +704,13 @@ public final class ClientLoopbackTest {
     }
 
     static void fail(String message) { throw new AssertionError(message); }
+
+    static void idrIntervalFollowsRtt() {
+        assertEq(ControlClient.idrIntervalNs(0), Protocol.MIN_IDR_INTERVAL_NS, "LAN keeps the 150 ms throttle");
+        assertEq(ControlClient.idrIntervalNs(3_000_000L), Protocol.MIN_IDR_INTERVAL_NS, "3 ms RTT keeps 150 ms");
+        assertEq(ControlClient.idrIntervalNs(800_000_000L), 1_600_000_000L, "800 ms RTT waits two round trips");
+        assertEq(ControlClient.idrIntervalNs(7_000_000_000L), ControlClient.MAX_IDR_INTERVAL_NS, "capped at 3 s");
+    }
 
     static void check(boolean condition, String message) {
         if (!condition) fail(message);
