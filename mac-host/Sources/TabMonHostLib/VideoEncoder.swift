@@ -160,7 +160,9 @@ final class VideoEncoder {
             presentationTimeStamp: CMTime(value: CMTimeValue(ptsUs), timescale: 1_000_000),
             duration: .invalid, frameProperties: properties, infoFlagsOut: nil
         ) { [weak self] status, flags, sampleBuffer in
-            self?.handleOutput(status: status, flags: flags, sampleBuffer: sampleBuffer, ptsUs: ptsUs, submittedNs: submittedNs)
+            self?.handleOutput(
+                status: status, flags: flags, sampleBuffer: sampleBuffer, ptsUs: ptsUs, submittedNs: submittedNs,
+                wasForcedKeyframe: forceKey)
         }
         if status != noErr {
             Log.debug("VTCompressionSessionEncodeFrame gagal: \(status)")
@@ -190,14 +192,27 @@ final class VideoEncoder {
         return status == noErr
     }
 
-    private func handleOutput(status: OSStatus, flags: VTEncodeInfoFlags, sampleBuffer: CMSampleBuffer?, ptsUs: UInt64, submittedNs: UInt64) {
-        guard status == noErr, let sampleBuffer, !flags.contains(.frameDropped),
-              let block = CMSampleBufferGetDataBuffer(sampleBuffer)
-        else {
+    private func handleOutput(
+        status: OSStatus, flags: VTEncodeInfoFlags, sampleBuffer: CMSampleBuffer?, ptsUs: UInt64, submittedNs: UInt64,
+        wasForcedKeyframe: Bool
+    ) {
+        if status == noErr, flags.contains(.frameDropped) {
             lock.lock()
             stats.dropped += 1
             lock.unlock()
-            forceKeyframe()  // a dropped reference frame would corrupt everything after it
+            // The rate controller skipped this frame on purpose: it never became a reference, so the
+            // next frame still predicts from the last one sent and the tablet decodes on. Forcing a
+            // keyframe here made every skip cost a frame several times larger, which made the rate
+            // controller skip more: at 1 Mbps nearly every frame sent was a keyframe. Only a skipped
+            // keyframe that was asked for has to be asked for again.
+            if wasForcedKeyframe { forceKeyframe() }
+            return
+        }
+        guard status == noErr, let sampleBuffer, let block = CMSampleBufferGetDataBuffer(sampleBuffer) else {
+            lock.lock()
+            stats.dropped += 1
+            lock.unlock()
+            forceKeyframe()  // an encoder error may have lost a reference frame
             return
         }
 
