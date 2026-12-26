@@ -37,6 +37,10 @@ public struct HostConfiguration {
     public var usbSerial: String?
     /// Remembered tablets (pairing without PIN). nil keeps the host PIN-only.
     public var pairedDevices: PairedDeviceStore?
+    /// Let the tablet turn on the Mac's sound on its speaker (it still has its own Audio button).
+    public var systemAudioEnabled = true
+    /// Ask the tablet for its microphone and play it into the "TabMon Mic" virtual input.
+    public var micEnabled = false
 
     public init(
         port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
@@ -88,6 +92,10 @@ public struct HostStatus: Equatable, Sendable {
     public var activeDeviceId: String?
     /// "USB", "LAN", "VPN" or "WSS" for the connected tablet.
     public var activeConnection: String?
+    /// The connected tablet's microphone; nil when no tablet is connected or its app cannot send one.
+    public var tabletMic: MicState?
+    /// The Mac's sound is playing on the tablet right now.
+    public var systemAudioActive = false
 
     public init() {}
 }
@@ -133,6 +141,11 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var client: ActiveClient?
     private var capture: ScreenCaptureService?
     private var audioRequested = false
+    /// What the tablet last asked for with its Audio button, kept while the service is off.
+    private var tabletWantsAudio = false
+    private var micEnabled: Bool
+    private let micPlayer = MicFeedPlayer()
+    private var micPlayerFailed = false
     private var generation = 0
     private var graceWorkItem: DispatchWorkItem?
     private var powerAssertion: IOPMAssertionID = 0
@@ -162,6 +175,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     // Encoder-thread state (guarded by targetLock).
     private let targetLock = NSLock()
     private var target: StreamTarget?
+    /// Read on the control queue during negotiation, so it sits behind targetLock too.
+    private var systemAudioAllowed: Bool
     private var nextFrameSeq: UInt32 = 0
     /// After a frame is lost the tablet cannot decode anything until the next IDR, so P-frames are
     /// not even sent: that bandwidth goes to the keyframe instead.
@@ -184,6 +199,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     public init(config: HostConfiguration) {
         self.config = config
+        micEnabled = config.micEnabled
+        systemAudioAllowed = config.systemAudioEnabled
         status.targetFps = config.defaultFps
         status.bitrateKbps = config.defaultBitrateKbps
         injector = InputInjector(videoSize: CGSize(width: config.width, height: config.height))
@@ -274,6 +291,76 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
     }
 
+    /// Lets the tablet play the Mac's sound, or stops it, while the host keeps running.
+    public func setSystemAudioEnabled(_ enabled: Bool) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        targetLock.lock()
+        let changed = systemAudioAllowed != enabled
+        systemAudioAllowed = enabled
+        targetLock.unlock()
+        guard changed, let client else { return }
+        if enabled {
+            // Back to what the tablet's own Audio button says.
+            server.sendAudioStatus(.off, sessionId: client.sessionId)
+            if tabletWantsAudio { updateAudioEnabled(true, sessionId: client.sessionId) }
+        } else {
+            let wanted = tabletWantsAudio
+            if audioRequested { updateAudioEnabled(false, sessionId: client.sessionId) }
+            tabletWantsAudio = wanted
+            server.sendAudioStatus(.unavailable, sessionId: client.sessionId)
+        }
+    }
+
+    /// Turns the tablet-microphone service on or off while the host keeps running.
+    public func setMicEnabled(_ enabled: Bool) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        micEnabled = enabled
+        micPlayerFailed = false
+        refreshMicRequest()
+    }
+
+    /// Call after the driver was installed: a waiting tablet can start sending.
+    public func micDriverChanged() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        micPlayerFailed = false
+        refreshMicRequest()
+    }
+
+    private func refreshMicRequest() {
+        guard let client, client.request.hello.capabilities.contains(.microphone) else {
+            micPlayer.stop()
+            return
+        }
+        let want = micEnabled && MicDriver.device(uid: MicDriver.feedUID) != nil
+        server.sendMicRequest(want, sessionId: client.sessionId)
+        if !want {
+            micPlayer.stop()
+            status.tabletMic = .off
+            emitStatus()
+        }
+    }
+
+    private func micStatusChanged(_ state: MicState, sessionId: UInt64) {
+        guard client?.sessionId == sessionId else { return }
+        status.tabletMic = state
+        if state == .active && micEnabled {
+            if let error = micPlayer.start() {
+                if !micPlayerFailed { Log.error("Mic tablet: \(error)") }
+                micPlayerFailed = true
+            } else {
+                Log.info("Mic tablet aktif: suaranya masuk ke input 'TabMon Mic'.")
+            }
+        } else {
+            micPlayer.stop()
+            switch state {
+            case .denied: Log.warn("Mic tablet: izin rekam suara ditolak di tablet.")
+            case .unavailable: Log.warn("Mic tablet: tablet tidak bisa membuka mikrofonnya.")
+            default: break
+            }
+        }
+        emitStatus()
+    }
+
     private func startUsbBridge() {
         usbBridge.onState = { [weak self] state in
             guard let self, self.status.running else { return }
@@ -296,6 +383,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.clientIP = nil
         status.activeDeviceId = nil
         status.activeConnection = nil
+        status.tabletMic = nil
+        status.systemAudioActive = false
+        micPlayer.stop()
         status.displayOnline = false
         status.inputState = .unavailable
         status.tunnelState = .stopped
@@ -368,7 +458,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         graceWorkItem?.cancel()
         graceWorkItem = nil
         audioRequested = false
+        tabletWantsAudio = false
         audioQueue.async { self.audioEncoder.reset() }
+        micPlayer.stop()
         // A lock belongs to the tablet that asked for it; a new tablet starts unlocked.
         inputLock.release(.inputUnavailable, note: "tablet baru tersambung")
         client = ActiveClient(sessionId: sessionId, request: request, stream: stream)
@@ -380,7 +472,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.bitrateKbps = stream.bitrateKbps
         status.inputState = stream.inputState
         status.localNetworkBlocked = false
+        status.tabletMic = request.hello.capabilities.contains(.microphone) ? .off : nil
+        status.systemAudioActive = false
         emitStatus()
+        refreshMicRequest()
         if stream.transport == .udp {
             do {
                 try udpSender.open(host: request.host, port: request.hello.udpPort)
@@ -398,7 +493,11 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         guard client?.sessionId == sessionId else { return }
         client = nil
         audioRequested = false
+        tabletWantsAudio = false
         audioQueue.async { self.audioEncoder.reset() }
+        micPlayer.stop()
+        status.tabletMic = nil
+        status.systemAudioActive = false
         status.clientIP = nil
         status.activeDeviceId = nil
         status.activeConnection = nil
@@ -846,18 +945,24 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func updateAudioEnabled(_ enabled: Bool, sessionId: UInt64) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard var activeClient = client, activeClient.sessionId == sessionId else { return }
-        guard !config.testPattern, activeClient.request.hello.capabilities.contains(.audio) else {
+        tabletWantsAudio = enabled
+        targetLock.lock()
+        let allowed = systemAudioAllowed
+        targetLock.unlock()
+        guard !config.testPattern, activeClient.request.hello.capabilities.contains(.audio), allowed || !enabled else {
             server.sendAudioStatus(.unavailable, sessionId: sessionId)
             return
         }
         audioRequested = enabled
+        status.systemAudioActive = enabled
+        emitStatus()
         audioQueue.async { self.audioEncoder.reset() }
         setTarget(StreamTarget(sessionId: sessionId, transport: activeClient.stream.transport, audioEnabled: enabled))
         activeClient.stream.audioState = enabled ? .active : .off
         client = activeClient
         guard let capture else {
             // Capture not started yet (e.g. display coming online); startStreamingIfReady will apply it and emit .active.
-            if !enabled { server.sendAudioStatus(.off, sessionId: sessionId) }
+            if !enabled { server.sendAudioStatus(allowed ? .off : .unavailable, sessionId: sessionId) }
             return
         }
         Task {
@@ -865,13 +970,18 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                 try await capture.setAudioEnabled(enabled)
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.client?.sessionId == sessionId else { return }
-                    self.server.sendAudioStatus(self.audioRequested ? .active : .off, sessionId: sessionId)
+                    self.targetLock.lock()
+                    let allowed = self.systemAudioAllowed
+                    self.targetLock.unlock()
+                    self.server.sendAudioStatus(self.audioRequested ? .active : (allowed ? .off : .unavailable), sessionId: sessionId)
                 }
             } catch {
                 Log.warn("Audio gagal \(enabled ? "diaktifkan" : "dimatikan"): \(error.localizedDescription)")
                 DispatchQueue.main.async { [weak self] in
                     guard let self, var current = self.client, current.sessionId == sessionId else { return }
                     self.audioRequested = false
+                    self.status.systemAudioActive = false
+                    self.emitStatus()
                     self.audioQueue.async { self.audioEncoder.reset() }
                     self.setTarget(StreamTarget(sessionId: sessionId, transport: current.stream.transport, audioEnabled: false))
                     current.stream.audioState = .unavailable
@@ -906,7 +1016,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         let fps = ProtocolConstants.validFps.contains(Int(hello.fps)) ? Int(hello.fps) : config.defaultFps
         let bitrate = ProtocolConstants.bitrateRangeKbps.contains(Int(hello.bitrateKbps)) ? Int(hello.bitrateKbps) : config.defaultBitrateKbps
         let transport: TransportMode = (!request.viaTunnel && hello.transport == .udp && hello.udpPort != 0) ? .udp : .tcp
-        let audioState: AudioState = (!config.testPattern && hello.capabilities.contains(.audio)) ? .off : .unavailable
+        targetLock.lock()
+        let audioAllowed = systemAudioAllowed
+        targetLock.unlock()
+        let audioState: AudioState = (!config.testPattern && audioAllowed && hello.capabilities.contains(.audio)) ? .off : .unavailable
         return NegotiatedStream(
             width: config.width, height: config.height, fps: fps, bitrateKbps: bitrate, transport: transport,
             inputState: inputState(for: hello), audioState: audioState)
@@ -980,6 +1093,18 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetInputLock locked: Bool) {
         DispatchQueue.main.async { self.setInputLock(locked, sessionId: sessionId) }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicFrame frame: Data) {
+        do {
+            try micPlayer.enqueue(frame: frame)
+        } catch {
+            Log.warn("Frame mic tablet rusak: \(error)")
+        }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicStatus state: MicState) {
+        DispatchQueue.main.async { self.micStatusChanged(state, sessionId: sessionId) }
     }
 
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {

@@ -16,6 +16,7 @@ struct CLIOptions {
     var name: String?
     var testPattern = false
     var inputEnabled = true
+    var micEnabled = false
     var remoteMode = false
     var tunnelMode: TunnelMode = .off
     var tunnelPort: UInt16?
@@ -51,6 +52,7 @@ struct CLIOptions {
           --usb-serial SERIAL  pilih serial adb tertentu bila lebih dari 1 perangkat terhubung
           --name TEKS          nama Bonjour (default: "TabMon @ <nama Mac>")
           --no-input           tablet hanya menampilkan layar; sentuhan tidak mengontrol Mac
+          --mic                minta mic tablet dan putar ke input 'TabMon Mic' (driver harus terpasang)
           --verbose            log debug
           --test-pattern       kirim pola bergerak sintetis (tanpa layar virtual, tanpa rekam layar):
                                uji Wi-Fi, decoder dan latensi tablet
@@ -131,6 +133,7 @@ struct CLIOptions {
             case "--verbose": options.verbose = true
             case "--test-pattern": options.testPattern = true
             case "--no-input": options.inputEnabled = false
+            case "--mic": options.micEnabled = true
             case "--probe-display": options.probeDisplay = true
             case "--probe-seconds": options.probeSeconds = Double(try integer(argument, 1...600))
             case "--selftest-encode": options.selftestOutput = try value(argument)
@@ -268,6 +271,10 @@ var hostConfig = HostConfiguration(
     usbEnabled: options.usbEnabled, usbSerial: options.usbSerial)
 // Remembered tablets are shared with TabMon.app (~/Library/Application Support/TabMon).
 hostConfig.pairedDevices = PairedDeviceStore(url: PairedDeviceStore.defaultURL())
+hostConfig.micEnabled = options.micEnabled
+if options.micEnabled && MicDriver.device(uid: MicDriver.feedUID) == nil {
+    Log.warn("--mic: driver 'TabMon Mic' belum terpasang (pasang dari menu TabMon, atau mac-host/Drivers/TabMonMic).")
+}
 let session = HostSession(config: hostConfig)
 
 let touchLine: String

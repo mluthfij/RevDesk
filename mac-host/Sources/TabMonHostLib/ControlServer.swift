@@ -50,6 +50,8 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMouseRel mouse: InputMouseRelPayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetAudioEnabled enabled: Bool)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetInputLock locked: Bool)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicFrame frame: Data)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicStatus state: MicState)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
 }
 
@@ -88,7 +90,7 @@ final class ControlServer {
     private static let fromClient: Set<ControlMessageType> = [
         .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
         .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey, .inputHardwareKey, .inputMouseRel,
-        .setAudio, .setInputLock, .inputSwipeTrack,
+        .setAudio, .setInputLock, .inputSwipeTrack, .micFrame, .micStatus,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
@@ -216,6 +218,15 @@ final class ControlServer {
         queue.async { [self] in
             guard let active, active.sessionId == sessionId, active.capabilities.contains(.audio) else { return }
             send(ControlFrame(type: .audioStatus, payload: AudioStatusPayload(state: state).encode()), to: active)
+        }
+    }
+
+    /// Asks the tablet to start or stop sending its microphone (only tablets declaring
+    /// `.microphone`: older ones reject unknown message types).
+    func sendMicRequest(_ enabled: Bool, sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilities.contains(.microphone) else { return }
+            send(ControlFrame(type: .micRequest, payload: MicRequestPayload(enabled: enabled).encode()), to: active)
         }
     }
 
@@ -549,6 +560,17 @@ final class ControlServer {
             let toggle = try SetInputLockPayload.decode(frame.payload)
             if client.capabilities.contains(.inputLock) {
                 delegate?.controlServer(self, sessionId: sessionId, didSetInputLock: toggle.locked)
+            }
+
+        case (.authenticated(let sessionId), .micFrame):
+            if client.capabilities.contains(.microphone) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveMicFrame: frame.payload)
+            }
+
+        case (.authenticated(let sessionId), .micStatus):
+            let status = try MicStatusPayload.decode(frame.payload)
+            if client.capabilities.contains(.microphone) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveMicStatus: status.state)
             }
 
         case (.authenticated, .ping):
