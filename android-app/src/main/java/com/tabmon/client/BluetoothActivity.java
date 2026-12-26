@@ -368,13 +368,15 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                 ? "Penyebab yang paling mungkin: ROM Android tablet ini tidak memberi layanan Bluetooth akses ke /dev/uhid, "
                         + "jadi mouse/keyboard apa pun ditolak, juga dari Pengaturan Android. Ini perlu diperbaiki di sistem "
                         + "(root), bukan di mouse."
-                : "Coba matikan lalu nyalakan Bluetooth tablet, lalu ketuk Hubungkan lagi.";
+                : "Biasanya pairing lamanya sudah tidak dikenali perangkat (misalnya perangkat dipasangkan ke "
+                        + "HP/Mac lain, atau alamat Bluetooth tablet berubah). Ketuk Lupakan, nyalakan mode pairing "
+                        + "di perangkat, lalu pasangkan ulang lewat Cari perangkat.";
         new AlertDialog.Builder(this)
-                .setTitle(nameOf(device) + " ditolak oleh tablet")
-                .setMessage(nameOf(device) + " menjawab, tetapi Android tablet langsung memutusnya. " + detail)
+                .setTitle(nameOf(device) + " langsung terputus")
+                .setMessage(nameOf(device) + " menjawab, tetapi sambungannya langsung putus. " + detail)
                 .setPositiveButton("OK", null)
                 .show();
-        showMessage(nameOf(device) + " ditolak oleh Android tablet (bukan oleh mouse).");
+        showMessage(nameOf(device) + " langsung terputus. Coba Lupakan lalu pasangkan ulang.");
     }
 
     /** /dev/uhid readable only by system and net_bt_stack: the setup that fails on this ROM. */

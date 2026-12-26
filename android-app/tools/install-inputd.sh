@@ -6,7 +6,12 @@
 #   bash android-app/tools/install-inputd.sh             build, install, start
 #   bash android-app/tools/install-inputd.sh --uninstall stop and remove
 #
-# Also (re)installs the /dev/uhid fix this ROM needs for any Bluetooth mouse or keyboard to connect.
+# Also (re)installs the Bluetooth fixes this ROM needs before any mouse or keyboard stays connected:
+#  - /dev/uhid and /efs/bluetooth/bt_addr belong to net_bt_stack, a group the Bluetooth stack lacks.
+#    Without the address file the controller runs as 00:00:00:00:00:00: devices pair, then forget
+#    the tablet, refuse to reconnect, and links drop a few seconds after connecting.
+#  - The Marlin controller may sleep while it holds a link; links then die within seconds
+#    (g_sys_sleep_master/slave_supported = 0; sleep while idle stays on).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
@@ -27,7 +32,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   remount_rw
   "$ADB" shell "rm -f /system/bin/tabmon-inputd /system/etc/init/tabmon-inputd.rc"
   remount_ro
-  echo "tabmon-inputd dihapus (perbaikan /dev/uhid tetap terpasang)."
+  echo "tabmon-inputd dihapus (perbaikan Bluetooth tetap terpasang)."
   exit 0
 fi
 
@@ -44,15 +49,21 @@ service tabmon-inputd /system/bin/tabmon-inputd
     seclabel u:r:su:s0
 RC
 cat > "$TMP/tabmon-uhid.rc" <<'RC'
-# TabMon: this ROM gives /dev/uhid to net_bt_stack, a group the Bluetooth stack does not have,
-# so no Bluetooth mouse or keyboard can connect. Hand it to the bluetooth group instead.
+# TabMon: this ROM gives /dev/uhid and the Bluetooth address file to net_bt_stack, a group the
+# Bluetooth stack does not have. Without /dev/uhid no Bluetooth mouse or keyboard can connect;
+# without /efs/bluetooth/bt_addr the controller runs with address 00:00:00:00:00:00, so devices
+# forget their pairing and links drop. Hand both to the bluetooth group instead.
 on boot
     chown system bluetooth /dev/uhid
     chmod 0660 /dev/uhid
+    chown radio bluetooth /efs/bluetooth/bt_addr
+    chmod 0640 /efs/bluetooth/bt_addr
 
 on property:sys.boot_completed=1
     chown system bluetooth /dev/uhid
     chmod 0660 /dev/uhid
+    chown radio bluetooth /efs/bluetooth/bt_addr
+    chmod 0640 /efs/bluetooth/bt_addr
 RC
 
 remount_rw
@@ -62,14 +73,23 @@ remount_rw
 "$ADB" shell "chown root:shell /system/bin/tabmon-inputd && chmod 0755 /system/bin/tabmon-inputd \
   && chmod 0644 /system/etc/init/tabmon-inputd.rc /system/etc/init/tabmon-uhid.rc \
   && chcon u:object_r:system_file:s0 /system/bin/tabmon-inputd"
+# Keep the controller awake while it holds a link (original kept as *.tabmon-orig).
+INI=/system/etc/connectivity_configure.ini
+"$ADB" shell "[ -f $INI.tabmon-orig ] || cp $INI $INI.tabmon-orig; \
+  sed -i -e 's/^g_sys_sleep_master_supported = 1/g_sys_sleep_master_supported = 0/' \
+         -e 's/^g_sys_sleep_slave_supported = 1/g_sys_sleep_slave_supported = 0/' $INI; \
+  chcon u:object_r:system_file:s0 $INI"
 remount_ro
-"$ADB" shell "chown system:bluetooth /dev/uhid; chmod 0660 /dev/uhid"
+"$ADB" shell "chown system:bluetooth /dev/uhid; chmod 0660 /dev/uhid; \
+  chown radio:bluetooth /efs/bluetooth/bt_addr; chmod 0640 /efs/bluetooth/bt_addr"
 
 # init only reads new .rc files at boot: until then, run it now (it drops root to system:input).
 "$ADB" shell "pkill -x tabmon-inputd 2>/dev/null; setsid /system/bin/tabmon-inputd </dev/null >/dev/null 2>&1 &"
 sleep 1
 if "$ADB" shell "pgrep -x tabmon-inputd" >/dev/null; then
   echo "tabmon-inputd berjalan. Log: adb logcat -s TabMonInputd"
+  echo "Perbaikan Bluetooth aktif setelah tablet di-restart. Lalu lupakan dan pasangkan ulang"
+  echo "keyboard/mouse yang dipasangkan sebelumnya (pairing lama terikat ke alamat 00:00:00:00:00:00)."
 else
   echo "tabmon-inputd tidak berjalan; lihat adb logcat -s TabMonInputd" >&2
   exit 1
