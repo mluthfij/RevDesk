@@ -745,10 +745,7 @@ final class PopoverViewController: NSViewController {
         cameraFacingChip.isHidden = !snapshot.cameraEnabled
         webcamChip.isHidden = !snapshot.cameraEnabled
         switch snapshot.cameraExtension {
-        case .notBundled:
-            // No paid Apple team signed the camera extension: apps share the window instead.
-            webcamChip.isHidden = !(snapshot.cameraEnabled && snapshot.host.tabletCamera?.state == .active)
-            webcamChip.show(.info, "Discord: bagikan jendela \u{201C}Kamera Tablet\u{201D}")
+        case .notBundled: webcamChip.show(.neutral, "TabMon Camera butuh akun Apple Developer")
         case .notInApplications: webcamChip.show(.missing, "Pindahkan TabMon ke Applications")
         case .installing: webcamChip.show(.neutral, "Memasang TabMon Camera…")
         case .needsApproval: webcamChip.show(.missing, "Izinkan TabMon Camera di System Settings")
@@ -1247,7 +1244,6 @@ final class PopoverViewController: NSViewController {
     @objc private func onToggleCamera() { controller.cameraEnabled = cameraSwitch.state == .on }
     @objc private func onWebcamChip() {
         switch controller.cameraInstaller.state {
-        case .notBundled: controller.onShowCameraWindow?()
         case .needsApproval: controller.cameraInstaller.openSettings()
         case .failed, .idle: controller.cameraInstaller.activate()
         default: break

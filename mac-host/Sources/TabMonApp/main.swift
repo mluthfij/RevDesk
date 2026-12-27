@@ -55,7 +55,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         cameraWindow = CameraWindowController { [weak self] in self?.controller.cameraEnabled = false }
         controller.onCameraSample = { [weak self] sample in self?.cameraWindow.enqueue(sample) }
-        controller.onShowCameraWindow = { [weak self] in self?.cameraWindow.bringForward() }
         controller.onChange = { [weak self] snapshot in
             self?.updateStatusIcon(snapshot)
             self?.cameraWindow.apply(snapshot)
