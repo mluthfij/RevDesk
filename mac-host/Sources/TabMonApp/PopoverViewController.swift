@@ -1276,12 +1276,13 @@ final class PopoverViewController: NSViewController {
             macOS baru memuat TabMon Camera setelah satu pengaturan diubah dari Recovery:
 
             1. Matikan Mac. Tekan dan tahan tombol power sampai muncul "Loading startup options", pilih Options, lalu Continue.
-            2. Buka menu Utilities → Terminal.
-            3. Ketik perintah di bawah, tekan Return, dan masukkan password bila diminta:
+            2. Bila diminta, pilih akun admin dan masukkan password-nya.
+            3. Buka menu Utilities → Terminal.
+            4. Ketik perintah di bawah, tekan Return, dan masukkan password bila diminta:
                \(DalCameraPlugin.recoveryCommand)
-            4. Ketik reboot, lalu Return.
+            5. Ketik reboot, lalu Return.
 
-            Setelah itu TabMon Camera muncul di Discord dan Chrome. Indikator kamera di menu bar tidak menyala untuk kamera ini.
+            Setelah Mac menyala, buka TabMon dan buka ulang Discord atau Chrome, lalu pilih TabMon Camera. Indikator kamera di menu bar tidak menyala untuk kamera ini.
             """
         alert.addButton(withTitle: "Salin perintah")
         alert.addButton(withTitle: "Tutup")
