@@ -25,8 +25,8 @@ public enum ScreenCaptureError: Error, LocalizedError {
 
 /// Captures one display as NV12 (the encoder's native input, so no colour conversion happens on
 /// our side) and hands each new frame's IOSurface-backed pixel buffer straight to `onFrame`.
-/// A display of another shape (the Mac's own, when the tablet mirrors it) is scaled to fit,
-/// centered between black bars.
+/// A display of another shape (the Mac's own, when the tablet mirrors it) is stretched to fill
+/// the frame, so the tablet shows all of it with no bars.
 ///
 /// Only frames whose status is `.complete` are forwarded: when nothing on screen changes,
 /// ScreenCaptureKit sends nothing and neither do we.
@@ -48,8 +48,9 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private let onFrame: (CVPixelBuffer, UInt64) -> Void
     private let onAudio: ((CMSampleBuffer) -> Void)?
     private var stream: SCStream?
-    /// Where the picture goes in the frame when the display's shape differs from the frame's.
-    private var contentRect: CGRect?
+    /// Whether the display's shape differs from the frame's, so its picture is stretched. Set
+    /// before capture starts.
+    private var stretched = false
     private(set) var capturesAudio = false
     private var audioOutputAdded = false
 
@@ -63,6 +64,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private var slideWatch: DispatchSourceTimer?
     private var redrawPending = false
     private var redrawRequestedAt: UInt64 = 0
+    /// Until then, a frame between bars is one composed by `redrawInFull`'s toggle.
+    private var redrawBarsUntil: UInt64 = 0
     private var cleanFrame: CVPixelBuffer?
     private var forwardedSinceClean = false
     private var framePool: CVPixelBufferPool?
@@ -99,9 +102,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
     func start() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw ScreenCaptureError.permissionDenied }
         let display = try await findDisplay(timeout: 5)
-        let canvas = CGSize(width: width, height: height)
-        let fitted = AspectFit.contentRect(source: CGSize(width: display.width, height: display.height), canvas: canvas)
-        contentRect = fitted.size == canvas ? nil : fitted
+        stretched = !AspectRatio.matches(CGSize(width: display.width, height: display.height),
+                                         CGSize(width: width, height: height))
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: makeConfiguration(), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -114,8 +116,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
         try await stream.startCapture()
         self.stream = stream
         observeSpaceChanges()
-        let fit = contentRect.map { " (layar \(display.width)x\(display.height) pt di tengah, isi \(Int($0.width))x\(Int($0.height)))" } ?? ""
-        Log.info("Capture layar \(displayID) berjalan: \(width)x\(height) NV12 @ \(fps) fps\(fit) (audio: \(capturesAudio ? "aktif" : "mati"))")
+        let shape = stretched ? " (layar \(display.width)x\(display.height) pt diregang penuh)" : ""
+        Log.info("Capture layar \(displayID) berjalan: \(width)x\(height) NV12 @ \(fps) fps\(shape) (audio: \(capturesAudio ? "aktif" : "mati"))")
     }
 
     func updateFps(_ fps: Int) async throws {
@@ -221,17 +223,20 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
     /// ScreenCaptureKit only redraws what changes, so black left behind by a slide stays until
     /// something covers it. Any change of configuration makes it compose the whole display
-    /// again; toggling the aspect-ratio setting does that without changing the picture, since
-    /// the picture always fills an area of the display's own shape. With `holdingFrames`,
+    /// again. Keeping the aspect ratio for a moment does that, and changes nothing for a display
+    /// of the frame's shape. A stretched display gets one frame between bars from it, which can
+    /// arrive after the toggle is undone; `isRedrawToggleFrame` drops it. With `holdingFrames`,
     /// frames wait until the redraw is under way. Called on `queue`.
     private func redrawInFull(holdingFrames: Bool) {
         guard let stream else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
         if holdingFrames {
             redrawPending = true
-            redrawRequestedAt = DispatchTime.now().uptimeNanoseconds
+            redrawRequestedAt = now
         }
+        if stretched { redrawBarsUntil = now + Self.redrawHoldLimitNs }
         let toggled = makeConfiguration()
-        toggled.preservesAspectRatio.toggle()
+        toggled.preservesAspectRatio = true
         let normal = makeConfiguration()
         Task {
             do {
@@ -352,7 +357,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
         config.channelCount = AudioConstants.channels
         config.excludesCurrentProcessAudio = true
         config.scalesToFit = true
-        if let contentRect { config.destinationRect = contentRect }
+        // A display of another shape fills the frame instead of sitting between bars.
+        config.preservesAspectRatio = false
         return config
     }
 
@@ -373,8 +379,10 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
         case .screen:
             guard sampleBuffer.isValid,
                   let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-                  let rawStatus = attachments.first?[.status] as? Int,
+                  let info = attachments.first,
+                  let rawStatus = info[.status] as? Int,
                   SCFrameStatus(rawValue: rawStatus) == .complete,
+                  !isRedrawToggleFrame(info),
                   let pixelBuffer = sampleBuffer.imageBuffer
             else { return }
             let pts = sampleBuffer.presentationTimeStamp
@@ -387,6 +395,16 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
         @unknown default:
             break
         }
+    }
+
+    /// On `queue`: whether this is the frame between bars that `redrawInFull` composes for a
+    /// stretched display. The frame's content rectangle has the display's shape then.
+    private func isRedrawToggleFrame(_ info: [SCStreamFrameInfo: Any]) -> Bool {
+        guard stretched, DispatchTime.now().uptimeNanoseconds < redrawBarsUntil,
+              let dictionary = info[.contentRect] as? NSDictionary,
+              let content = CGRect(dictionaryRepresentation: dictionary as CFDictionary)
+        else { return false }
+        return !AspectRatio.matches(content.size, CGSize(width: width, height: height))
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

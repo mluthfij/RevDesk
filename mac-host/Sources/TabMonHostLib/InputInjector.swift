@@ -35,8 +35,6 @@ public final class InputInjector: @unchecked Sendable {
     // Queue state.
     private var mode = Mode.off
     private var displayID: CGDirectDisplayID?
-    /// The display the frame shows, in global points; absolute touches stay on it.
-    private var targetDisplay = CGRect.zero
     private var pressed: PointerButton?
     private var pressedClicks = 1
     private var lastPoint = CGPoint.zero
@@ -141,7 +139,7 @@ public final class InputInjector: @unchecked Sendable {
         } else if atCursor {
             point = currentCursor(fallbackBounds: bounds, preferLast: p.action == .downDragHere)
         } else {
-            point = absolutePoint(x: p.x, y: p.y, in: bounds)
+            point = InputMapping.point(x: p.x, y: p.y, in: bounds)
         }
         let previous = hasLastPoint ? lastPoint : point
         lastPoint = point
@@ -231,7 +229,7 @@ public final class InputInjector: @unchecked Sendable {
         case .began:
             finishOpenGestures()
             // The window under the fingers is the one that scrolls.
-            let point = absolutePoint(x: s.x, y: s.y, in: bounds)
+            let point = InputMapping.point(x: s.x, y: s.y, in: bounds)
             lastPoint = point
             mouse(.mouseMoved, at: point, button: .left)
             scrollRemainder = (0, 0)
@@ -304,7 +302,7 @@ public final class InputInjector: @unchecked Sendable {
     private func swipe(_ s: InputSwipePayload) {
         guard mode != .off, s.fingers == 3, let bounds = targetBounds() else { return }
         finishOpenGestures()
-        let point = absolutePoint(x: s.x, y: s.y, in: bounds)
+        let point = InputMapping.point(x: s.x, y: s.y, in: bounds)
         lastPoint = point
         let shortcut = InputMapping.swipeShortcut(for: s.direction)
         // Focus the display under the fingers so Mission Control / Spaces acts on it.
@@ -322,7 +320,7 @@ public final class InputInjector: @unchecked Sendable {
         case .began:
             finishOpenGestures()
             // Spaces and Mission Control act on the display under the pointer: bring it there first.
-            let point = absolutePoint(x: t.x, y: t.y, in: bounds)
+            let point = InputMapping.point(x: t.x, y: t.y, in: bounds)
             lastPoint = point
             hasLastPoint = true
             if mode == .post { mouse(.mouseMoved, at: point, button: .left) }
@@ -698,26 +696,15 @@ public final class InputInjector: @unchecked Sendable {
     }
 
     /// The area in global points that the whole video frame stands for: the virtual display's,
-    /// or, when it mirrors a Mac display, that display's widened by the bars around its fitted
-    /// picture. Notes the display itself in `targetDisplay`. In dry-run mode, the frame itself.
+    /// or, when it mirrors a Mac display, that display's, whose picture is stretched to fill the
+    /// frame. In dry-run mode, the video frame itself.
     private func targetBounds() -> CGRect? {
-        if mode == .dryRun {
-            targetDisplay = CGRect(origin: .zero, size: videoSize)
-            return targetDisplay
-        }
+        if mode == .dryRun { return CGRect(origin: .zero, size: videoSize) }
         guard var id = displayID else { return nil }
         let mirrored = CGDisplayMirrorsDisplay(id)
         if mirrored != kCGNullDirectDisplay { id = mirrored }
         let bounds = CGDisplayBounds(id)
-        guard !bounds.isEmpty else { return nil }
-        targetDisplay = bounds
-        return AspectFit.canvasArea(display: bounds, canvas: videoSize)
-    }
-
-    /// Where a touch at an absolute tablet position lands: what the tablet shows there, and the
-    /// nearest edge of the display for a touch on the bars beside a mirrored Mac picture.
-    private func absolutePoint(x: UInt16, y: UInt16, in bounds: CGRect) -> CGPoint {
-        InputMapping.clamp(InputMapping.point(x: x, y: y, in: bounds), to: [targetDisplay])
+        return bounds.isEmpty ? nil : bounds
     }
 
     private func currentCursor(fallbackBounds: CGRect, preferLast: Bool) -> CGPoint {

@@ -70,39 +70,16 @@ public enum ArrangementFix: Equatable, Sendable {
     }
 }
 
-/// Fitting one picture inside another without distortion.
-public enum AspectFit {
-    /// Below this relative difference two shapes count as the same, so rounding never adds bars.
-    static let sameShapeTolerance = 0.005
+/// Comparing the shapes of a display and the video frame. A display of another shape (the
+/// Mac's own, when the tablet mirrors it) is stretched to fill the frame, so the tablet shows
+/// all of it with no bars.
+public enum AspectRatio {
+    /// Below this relative difference two shapes count as the same, so rounding is ignored.
+    static let tolerance = 0.005
 
-    /// Where a picture of `source` size lands inside `canvas` when scaled to fit and centered.
-    /// Edges fall on even pixels so the 4:2:0 chroma of the video lines up with them.
-    public static func contentRect(source: CGSize, canvas: CGSize) -> CGRect {
-        let full = CGRect(origin: .zero, size: canvas)
-        guard source.width > 0, source.height > 0, canvas.width > 0, canvas.height > 0 else { return full }
-        let sourceShape = source.width / source.height
-        let canvasShape = canvas.width / canvas.height
-        guard abs(sourceShape / canvasShape - 1) > sameShapeTolerance else { return full }
-        let scale = min(canvas.width / source.width, canvas.height / source.height)
-        let width = min(canvas.width, even(source.width * scale))
-        let height = min(canvas.height, even(source.height * scale))
-        let x = evenDown((canvas.width - width) / 2)
-        let y = evenDown((canvas.height - height) / 2)
-        return CGRect(x: x, y: y, width: width, height: height)
+    /// Whether `a` and `b` have the same shape. An empty size matches anything.
+    public static func matches(_ a: CGSize, _ b: CGSize) -> Bool {
+        guard a.width > 0, a.height > 0, b.width > 0, b.height > 0 else { return true }
+        return abs((a.width / a.height) / (b.width / b.height) - 1) <= tolerance
     }
-
-    /// The area in global points that a whole `canvas` stands for when `display` is shown fitted
-    /// inside it: `display` itself when the shapes match, a little larger when there are bars.
-    public static func canvasArea(display: CGRect, canvas: CGSize) -> CGRect {
-        let content = contentRect(source: display.size, canvas: canvas)
-        guard content.size != canvas, content.width > 0, content.height > 0 else { return display }
-        let sx = display.width / content.width
-        let sy = display.height / content.height
-        return CGRect(
-            x: display.minX - content.minX * sx, y: display.minY - content.minY * sy,
-            width: canvas.width * sx, height: canvas.height * sy)
-    }
-
-    private static func even(_ value: Double) -> Double { (value / 2).rounded() * 2 }
-    private static func evenDown(_ value: Double) -> Double { (value / 2).rounded(.down) * 2 }
 }

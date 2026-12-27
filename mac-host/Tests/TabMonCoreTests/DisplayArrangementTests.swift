@@ -59,45 +59,27 @@ final class DisplayArrangementTests: XCTestCase {
         XCTAssertEqual(a.captureSource(tablet: tablet), builtin)
     }
 
-    func testMacBookScreenFitsTheTabletWithEvenSideBars() {
-        let content = AspectFit.contentRect(source: CGSize(width: 1512, height: 982), canvas: CGSize(width: 1280, height: 800))
-        XCTAssertEqual(content, CGRect(x: 24, y: 0, width: 1232, height: 800))
+    func testMacBookScreenIsNotTheTabletsShape() {
+        XCTAssertFalse(AspectRatio.matches(CGSize(width: 1512, height: 982), CGSize(width: 1280, height: 800)))
+        XCTAssertFalse(AspectRatio.matches(CGSize(width: 1280, height: 1024), CGSize(width: 1280, height: 800)))
     }
 
-    func testSameShapeFillsTheCanvas() {
-        let canvas = CGSize(width: 1280, height: 800)
-        XCTAssertEqual(AspectFit.contentRect(source: CGSize(width: 1280, height: 800), canvas: canvas), CGRect(origin: .zero, size: canvas))
-        XCTAssertEqual(AspectFit.contentRect(source: CGSize(width: 640, height: 400), canvas: canvas), CGRect(origin: .zero, size: canvas))
-        XCTAssertEqual(AspectFit.contentRect(source: CGSize(width: 1440, height: 900), canvas: canvas), CGRect(origin: .zero, size: canvas))
+    func testSameShapeMatchesDespiteRounding() {
+        let frame = CGSize(width: 1280, height: 800)
+        XCTAssertTrue(AspectRatio.matches(CGSize(width: 1280, height: 800), frame))
+        XCTAssertTrue(AspectRatio.matches(CGSize(width: 640, height: 400), frame))
+        XCTAssertTrue(AspectRatio.matches(CGSize(width: 1440, height: 900), frame))
+        XCTAssertTrue(AspectRatio.matches(CGSize(width: 1279, height: 800), frame))
+        XCTAssertTrue(AspectRatio.matches(.zero, frame))
     }
 
-    func testTallerScreenGetsBarsTopAndBottomOrSides() {
-        let content = AspectFit.contentRect(source: CGSize(width: 1280, height: 1024), canvas: CGSize(width: 1280, height: 800))
-        XCTAssertEqual(content, CGRect(x: 140, y: 0, width: 1000, height: 800))
-        let wide = AspectFit.contentRect(source: CGSize(width: 3440, height: 1440), canvas: CGSize(width: 1280, height: 800))
-        XCTAssertEqual(wide.width, 1280)
-        XCTAssertEqual(wide.minY, (800 - wide.height) / 2, accuracy: 1)
-        XCTAssertEqual(wide.minX, 0)
-    }
-
-    func testCanvasAreaIsTheDisplayWhenShapesMatch() {
-        let display = CGRect(x: 1512, y: 0, width: 1280, height: 800)
-        XCTAssertEqual(AspectFit.canvasArea(display: display, canvas: CGSize(width: 1280, height: 800)), display)
-    }
-
-    func testTouchesOnTheMirroredMacLandWhereTheyAreSeen() {
-        let display = CGRect(x: 0, y: 0, width: 1512, height: 982)
-        let canvas = CGSize(width: 1280, height: 800)
-        let area = AspectFit.canvasArea(display: display, canvas: canvas)
-        // The left edge of the picture (x = 24 px on the tablet) is the Mac's left edge.
-        let leftEdge = InputMapping.point(x: UInt16((24.0 / 1280 * InputMapping.fullScale).rounded()), y: 0, in: area)
-        XCTAssertEqual(leftEdge.x, 0, accuracy: 1)
-        // The middle of the tablet is the middle of the Mac.
-        let middle = InputMapping.point(x: 32_768, y: 32_768, in: area)
+    func testTouchesOnTheStretchedMacLandWhereTheyAreSeen() {
+        // The Mac's picture fills the whole tablet, so the tablet's edges are the Mac's edges.
+        let mac = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        XCTAssertEqual(InputMapping.point(x: 0, y: 0, in: mac), CGPoint(x: 0, y: 0))
+        let middle = InputMapping.point(x: 32_768, y: 32_768, in: mac)
         XCTAssertEqual(middle.x, 756, accuracy: 1)
         XCTAssertEqual(middle.y, 491, accuracy: 1)
-        // A tap on the right-hand bar stays on the Mac's right edge once clamped to the display.
-        let bar = InputMapping.clamp(InputMapping.point(x: 65_535, y: 32_768, in: area), to: [display])
-        XCTAssertEqual(bar.x, 1511)
+        XCTAssertEqual(InputMapping.point(x: 65_535, y: 65_535, in: mac), CGPoint(x: 1511, y: 981))
     }
 }
