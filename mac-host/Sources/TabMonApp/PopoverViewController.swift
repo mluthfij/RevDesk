@@ -66,6 +66,9 @@ final class PopoverViewController: NSViewController {
     private let micSwitch = NSSwitch()
     private let micDriverChip = ChipButton()
     private let tabletMicChip = ChipButton()
+    private let cameraSwitch = NSSwitch()
+    private let tabletCameraChip = ChipButton()
+    private let cameraFacingChip = ChipButton()
     private let micInputChip = ChipButton()
 
     // Settings
@@ -573,7 +576,7 @@ final class PopoverViewController: NSViewController {
     // MARK: - Services
 
     private func buildServicesSection() -> NSView {
-        for toggle in [touchSwitch, systemAudioSwitch, micSwitch] { toggle.controlSize = .mini }
+        for toggle in [touchSwitch, systemAudioSwitch, micSwitch, cameraSwitch] { toggle.controlSize = .mini }
         touchSwitch.target = self
         touchSwitch.action = #selector(onToggleTouch)
         touchSwitch.setAccessibilityLabel("Kontrol sentuh")
@@ -583,6 +586,11 @@ final class PopoverViewController: NSViewController {
         micSwitch.target = self
         micSwitch.action = #selector(onToggleMic)
         micSwitch.setAccessibilityLabel("Mic tablet ke Mac")
+        cameraSwitch.target = self
+        cameraSwitch.action = #selector(onToggleCamera)
+        cameraSwitch.setAccessibilityLabel("Kamera tablet ke Mac")
+        tabletCameraChip.setAction(self, #selector(onNoop))
+        cameraFacingChip.setAction(self, #selector(onSwitchCameraFacing))
 
         screenChip.setAction(self, #selector(onGrantScreen))
         localNetChip.setAction(self, #selector(onOpenLocalNetwork))
@@ -606,6 +614,8 @@ final class PopoverViewController: NSViewController {
                            chips: [audioScreenChip, audioActiveChip]),
             makeServiceRow(icon: "mic", title: "Mic tablet ke Mac", trailing: micSwitch,
                            chips: [micDriverChip, tabletMicChip, micInputChip]),
+            makeServiceRow(icon: "camera", title: "Kamera tablet ke Mac", trailing: cameraSwitch,
+                           chips: [tabletCameraChip, cameraFacingChip]),
             makeSeparator(),
         ])
         stack.orientation = .vertical
@@ -720,6 +730,18 @@ final class PopoverViewController: NSViewController {
         }
         micInputChip.isHidden = !micOn
         micInputChip.show(.info, "Pilih \u{201C}TabMon Mic\u{201D} di aplikasi")
+
+        cameraSwitch.state = snapshot.cameraEnabled ? .on : .off
+        tabletCameraChip.isHidden = !(snapshot.cameraEnabled && connected)
+        switch snapshot.host.tabletCamera?.state {
+        case .some(.active): tabletCameraChip.show(.ok, "Tampil di jendela \u{201C}Kamera Tablet\u{201D}")
+        case .some(.denied): tabletCameraChip.show(.missing, "Izinkan kamera di tablet")
+        case .some(.unavailable): tabletCameraChip.show(.missing, "Kamera tablet tidak bisa dibuka")
+        case .some(.off): tabletCameraChip.show(.neutral, "Menunggu kamera tablet…")
+        case .none: tabletCameraChip.show(.neutral, "Perbarui aplikasi TabMon di tablet")
+        }
+        cameraFacingChip.isHidden = !snapshot.cameraEnabled
+        cameraFacingChip.show(.info, snapshot.cameraFacing == .front ? "Kamera depan · ganti" : "Kamera belakang · ganti")
     }
 
     // MARK: - Remembered devices
@@ -1203,6 +1225,10 @@ final class PopoverViewController: NSViewController {
     @objc private func onToggleTouch() { controller.inputEnabled = touchSwitch.state == .on }
     @objc private func onToggleSystemAudio() { controller.systemAudioEnabled = systemAudioSwitch.state == .on }
     @objc private func onToggleMic() { controller.micEnabled = micSwitch.state == .on }
+    @objc private func onToggleCamera() { controller.cameraEnabled = cameraSwitch.state == .on }
+    @objc private func onSwitchCameraFacing() {
+        controller.cameraFacing = controller.cameraFacing == .front ? .back : .front
+    }
     @objc private func onInstallMicDriver() { controller.installMicDriver() }
     @objc private func onOpenSoundInput() { controller.openSoundInputSettings() }
     @objc private func onNoop() {}

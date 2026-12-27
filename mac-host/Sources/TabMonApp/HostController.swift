@@ -1,3 +1,4 @@
+import CoreMedia
 import AppKit
 import CoreGraphics
 import Foundation
@@ -29,6 +30,8 @@ final class HostController {
         var micEnabled: Bool
         var micDriver: MicDriver.State
         var micInstalling: Bool
+        var cameraEnabled: Bool
+        var cameraFacing: CameraFacing
         var lastError: String?
     }
 
@@ -42,6 +45,8 @@ final class HostController {
         static let autoStart = "tabmon.autoStart"
         static let systemAudio = "tabmon.systemAudioEnabled"
         static let mic = "tabmon.micEnabled"
+        static let camera = "tabmon.cameraEnabled"
+        static let cameraBack = "tabmon.cameraBack"
     }
 
     private static let maxLogLines = 250
@@ -130,6 +135,28 @@ final class HostController {
             emit()
         }
     }
+
+    /// Service: the tablet's camera in the "Kamera Tablet" window on the Mac.
+    var cameraEnabled: Bool {
+        get { defaults.bool(forKey: DefaultsKey.camera) }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.camera)
+            session?.setCameraEnabled(newValue)
+            emit()
+        }
+    }
+
+    var cameraFacing: CameraFacing {
+        get { defaults.bool(forKey: DefaultsKey.cameraBack) ? .back : .front }
+        set {
+            defaults.set(newValue == .back, forKey: DefaultsKey.cameraBack)
+            session?.setCameraFacing(newValue)
+            emit()
+        }
+    }
+
+    /// Compressed camera samples from the tablet, on the main queue.
+    var onCameraSample: ((CMSampleBuffer) -> Void)?
 
     /// Installs or updates the TabMon Mic driver behind macOS' administrator prompt.
     func installMicDriver() {
@@ -221,6 +248,8 @@ final class HostController {
             micEnabled: micEnabled,
             micDriver: MicDriver.state(),
             micInstalling: micInstalling,
+            cameraEnabled: cameraEnabled,
+            cameraFacing: cameraFacing,
             lastError: lastError
         )
     }
@@ -298,6 +327,8 @@ final class HostController {
         config.pairedDevices = pairedDevices
         config.systemAudioEnabled = systemAudioEnabled
         config.micEnabled = micEnabled
+        config.cameraEnabled = cameraEnabled
+        config.cameraFacing = cameraFacing
 
         let newSession = HostSession(config: config)
         newSession.onStatus = { [weak self, weak newSession] status in
@@ -305,6 +336,7 @@ final class HostController {
             self.hostStatus = status
             self.emit()
         }
+        newSession.onCameraSample = { [weak self] sample in self?.onCameraSample?(sample) }
         newSession.onFatalError = { [weak self, weak newSession] message in
             guard let self, let newSession, self.session === newSession else { return }
             self.lastError = message

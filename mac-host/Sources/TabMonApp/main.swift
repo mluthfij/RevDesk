@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var popoverVC: PopoverViewController!
     private var logWindow: LogWindowController?
+    private var cameraWindow: CameraWindowController!
     private var terminating = false
     private var termSource: DispatchSourceSignal?
 
@@ -52,8 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.animates = true
         popover.delegate = self
 
+        cameraWindow = CameraWindowController { [weak self] in self?.controller.cameraEnabled = false }
+        controller.onCameraSample = { [weak self] sample in self?.cameraWindow.enqueue(sample) }
         controller.onChange = { [weak self] snapshot in
             self?.updateStatusIcon(snapshot)
+            self?.cameraWindow.apply(snapshot)
             if self?.popover.isShown == true {
                 self?.popoverVC.apply(snapshot)
             }

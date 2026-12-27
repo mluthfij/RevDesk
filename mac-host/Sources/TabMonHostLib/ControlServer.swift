@@ -52,6 +52,8 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didSetInputLock locked: Bool)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicFrame frame: Data)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicStatus state: MicState)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraFrame frame: CameraFramePayload)
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraStatus status: CameraStatusPayload)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
     /// The tablet acknowledged TCP video, so a frame held back by `videoPipeHasRoom()` may go now.
     func controlServer(_ server: ControlServer, videoPipeDrainedFor sessionId: UInt64)
@@ -93,6 +95,7 @@ final class ControlServer {
         .hello, .authProof, .requestIdr, .updateParams, .ping, .pong, .disconnect,
         .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey, .inputHardwareKey, .inputMouseRel,
         .setAudio, .setInputLock, .inputSwipeTrack, .micFrame, .micStatus, .videoAck,
+        .cameraFrame, .cameraStatus,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
@@ -229,6 +232,15 @@ final class ControlServer {
         queue.async { [self] in
             guard let active, active.sessionId == sessionId, active.capabilities.contains(.microphone) else { return }
             send(ControlFrame(type: .micRequest, payload: MicRequestPayload(enabled: enabled).encode()), to: active)
+        }
+    }
+
+    /// Asks the tablet to start or stop its camera (only tablets declaring `.camera`: older ones
+    /// reject unknown message types).
+    func sendCameraRequest(_ request: CameraRequestPayload, sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilitiesExt.contains(.camera) else { return }
+            send(ControlFrame(type: .cameraRequest, payload: request.encode()), to: active)
         }
     }
 
@@ -474,6 +486,7 @@ final class ControlServer {
             client.state = .authenticated(sessionId: sessionId)
             client.sessionId = sessionId
             client.capabilities = request.hello.capabilities
+            client.capabilitiesExt = request.hello.capabilitiesExt
             client.deviceIdHex = request.identity.map { DevicePairing.hex($0.deviceId) }
             setActive(client)
             idrThrottle.reset()
@@ -592,6 +605,18 @@ final class ControlServer {
             let status = try MicStatusPayload.decode(frame.payload)
             if client.capabilities.contains(.microphone) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveMicStatus: status.state)
+            }
+
+        case (.authenticated(let sessionId), .cameraFrame):
+            if client.capabilitiesExt.contains(.camera) {
+                delegate?.controlServer(self, sessionId: sessionId,
+                                        didReceiveCameraFrame: try CameraFramePayload.decode(frame.payload))
+            }
+
+        case (.authenticated(let sessionId), .cameraStatus):
+            let status = try CameraStatusPayload.decode(frame.payload)
+            if client.capabilitiesExt.contains(.camera) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveCameraStatus: status)
             }
 
         case (.authenticated(let sessionId), .videoAck):
@@ -733,6 +758,7 @@ private final class ClientConnection {
     var state: State = .awaitingHello
     var sessionId: UInt64?
     var capabilities: ClientCapabilities = []
+    var capabilitiesExt: ClientCapabilitiesExt = []
     var deviceIdHex: String?
     var buffer = Data()
     var lastInboundNs = ControlServer.now()

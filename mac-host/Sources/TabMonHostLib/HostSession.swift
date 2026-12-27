@@ -41,6 +41,9 @@ public struct HostConfiguration {
     public var systemAudioEnabled = true
     /// Ask the tablet for its microphone and play it into the "TabMon Mic" virtual input.
     public var micEnabled = false
+    /// Ask the tablet for its camera and show it in the Mac's "Kamera Tablet" window.
+    public var cameraEnabled = false
+    public var cameraFacing: CameraFacing = .front
 
     public init(
         port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
@@ -94,6 +97,8 @@ public struct HostStatus: Equatable, Sendable {
     public var activeConnection: String?
     /// The connected tablet's microphone; nil when no tablet is connected or its app cannot send one.
     public var tabletMic: MicState?
+    /// The connected tablet's camera; nil when no tablet is connected or its app cannot send one.
+    public var tabletCamera: CameraStatusPayload?
     /// The Mac's sound is playing on the tablet right now.
     public var systemAudioActive = false
 
@@ -154,6 +159,12 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var micEnabled: Bool
     private let micPlayer = MicFeedPlayer()
     private var micPlayerFailed = false
+    private var cameraEnabled: Bool
+    private var cameraFacing: CameraFacing
+    private let cameraQueue = DispatchQueue(label: "tabmon.camera")
+    private let cameraFeed = CameraFeed()
+    /// Decoded-ready camera samples for the "Kamera Tablet" window, on the main queue.
+    public var onCameraSample: ((CMSampleBuffer) -> Void)?
     private var generation = 0
     private var graceWorkItem: DispatchWorkItem?
     private var powerAssertion: IOPMAssertionID = 0
@@ -222,6 +233,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     public init(config: HostConfiguration) {
         self.config = config
         micEnabled = config.micEnabled
+        cameraEnabled = config.cameraEnabled
+        cameraFacing = config.cameraFacing
         systemAudioAllowed = config.systemAudioEnabled
         status.targetFps = config.defaultFps
         status.bitrateKbps = config.defaultBitrateKbps
@@ -348,6 +361,46 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         refreshMicRequest()
     }
 
+    /// Turns the tablet-camera service on or off while the host keeps running.
+    public func setCameraEnabled(_ enabled: Bool) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        cameraEnabled = enabled
+        refreshCameraRequest()
+    }
+
+    public func setCameraFacing(_ facing: CameraFacing) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard facing != cameraFacing else { return }
+        cameraFacing = facing
+        if cameraEnabled { refreshCameraRequest() }
+    }
+
+    private func refreshCameraRequest() {
+        cameraQueue.async { self.cameraFeed.reset() }
+        guard let client, client.request.hello.capabilitiesExt.contains(.camera) else { return }
+        server.sendCameraRequest(CameraRequestPayload(enabled: cameraEnabled, facing: cameraFacing),
+                                 sessionId: client.sessionId)
+        if !cameraEnabled {
+            status.tabletCamera = CameraStatusPayload(state: .off, facing: cameraFacing)
+            emitStatus()
+        }
+    }
+
+    private func cameraStatusChanged(_ camera: CameraStatusPayload, sessionId: UInt64) {
+        guard client?.sessionId == sessionId else { return }
+        let was = status.tabletCamera?.state
+        status.tabletCamera = camera
+        if camera.state != was {
+            switch camera.state {
+            case .active: Log.info("Kamera tablet aktif: \(camera.width)×\(camera.height).")
+            case .denied: Log.warn("Kamera tablet: izin kamera ditolak di tablet.")
+            case .unavailable: Log.warn("Kamera tablet: tablet tidak bisa membuka kameranya.")
+            case .off: break
+            }
+        }
+        emitStatus()
+    }
+
     private func refreshMicRequest() {
         guard let client, client.request.hello.capabilities.contains(.microphone) else {
             micPlayer.stop()
@@ -406,6 +459,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.activeDeviceId = nil
         status.activeConnection = nil
         status.tabletMic = nil
+        status.tabletCamera = nil
         status.systemAudioActive = false
         micPlayer.stop()
         status.displayOnline = false
@@ -563,9 +617,12 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.inputState = stream.inputState
         status.localNetworkBlocked = false
         status.tabletMic = request.hello.capabilities.contains(.microphone) ? .off : nil
+        status.tabletCamera = request.hello.capabilitiesExt.contains(.camera)
+            ? CameraStatusPayload(state: .off, facing: cameraFacing) : nil
         status.systemAudioActive = false
         emitStatus()
         refreshMicRequest()
+        if cameraEnabled { refreshCameraRequest() }
         if stream.transport == .udp {
             do {
                 try udpSender.open(host: request.host, port: request.hello.udpPort)
@@ -587,6 +644,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         audioQueue.async { self.audioEncoder.reset() }
         micPlayer.stop()
         status.tabletMic = nil
+        status.tabletCamera = nil
+        cameraQueue.async { self.cameraFeed.reset() }
         status.systemAudioActive = false
         status.clientIP = nil
         status.activeDeviceId = nil
@@ -1226,6 +1285,20 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicStatus state: MicState) {
         DispatchQueue.main.async { self.micStatusChanged(state, sessionId: sessionId) }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraFrame frame: CameraFramePayload) {
+        cameraQueue.async {
+            guard let sample = self.cameraFeed.sampleBuffer(for: frame) else { return }
+            DispatchQueue.main.async {
+                guard self.client?.sessionId == sessionId, self.cameraEnabled else { return }
+                self.onCameraSample?(sample)
+            }
+        }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraStatus status: CameraStatusPayload) {
+        DispatchQueue.main.async { self.cameraStatusChanged(status, sessionId: sessionId) }
     }
 
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {
