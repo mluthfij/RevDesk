@@ -52,6 +52,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
   <true/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>TabMon membutuhkan akses jaringan lokal untuk mengirim video layar kedua ke tablet SM-T285 lewat Wi-Fi.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>TabMon mengirim kamera tablet ke "TabMon Camera" agar bisa dipakai sebagai webcam di Discord, Zoom, dan FaceTime.</string>
   <key>NSBonjourServices</key>
   <array>
     <string>_tabmon._tcp</string>
@@ -68,13 +70,52 @@ rm -rf "$ICONSET"
 echo "[3b/4] Build TabMon Mic driver (installed from the menu when the mic service is turned on)"
 Drivers/TabMonMic/build-driver.sh "$PWD/$APP_BUNDLE/Contents/Resources"
 
+echo "[3c/4] TabMon Camera (camera extension; needs a paid Apple Developer Program team)"
+# A system extension is signed with a provisioning profile that Personal Teams cannot get. The
+# first paid team Xcode knows is used (override with TABMON_TEAM); without one TabMon is built
+# without the extension and the tablet camera only shows in its "Kamera Tablet" window.
+APP_ENTITLEMENTS=""
+TEAM="${TABMON_TEAM:-$(defaults export com.apple.dt.Xcode - 2>/dev/null | python3 -c '
+import plistlib, sys
+teams = plistlib.loads(sys.stdin.buffer.read()).get("IDEProvisioningTeamByIdentifier", {})
+paid = [t["teamID"] for ts in teams.values() for t in ts if not t.get("isFreeProvisioningTeam")]
+print(paid[0] if paid else "")' 2>/dev/null || true)}"
+if [[ "${TABMON_CAMERA:-1}" == "0" ]]; then
+  echo "  dilewati (TABMON_CAMERA=0)"
+elif [[ -z "$TEAM" ]]; then
+  echo "  dilewati: Xcode belum punya tim Apple Developer Program berbayar (Personal Team tidak boleh System Extension)"
+elif ! command -v xcodegen >/dev/null; then
+  echo "  dilewati: xcodegen tidak ada (brew install xcodegen)"
+else
+  CAMERA_DD="$OUT_DIR/camera-dd"
+  (cd CameraExtension && xcodegen generate -q)
+  if xcodebuild -project CameraExtension/TabMonCamera.xcodeproj -scheme TabMonCameraHost -configuration Release \
+      -derivedDataPath "$CAMERA_DD" -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" \
+      CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD 2>/dev/null || echo 1)" build >"$OUT_DIR/camera-build.log" 2>&1; then
+    HOST_APP="$CAMERA_DD/Build/Products/Release/TabMon.app"
+    mkdir -p "$APP_BUNDLE/Contents/Library/SystemExtensions"
+    cp -R "$HOST_APP/Contents/Library/SystemExtensions/com.tabmon.host.camera.systemextension" \
+      "$APP_BUNDLE/Contents/Library/SystemExtensions/"
+    cp "$HOST_APP/Contents/embedded.provisionprofile" "$APP_BUNDLE/Contents/embedded.provisionprofile"
+    APP_ENTITLEMENTS="$OUT_DIR/TabMon.entitlements"
+    codesign -d --entitlements - --xml "$HOST_APP" >"$APP_ENTITLEMENTS" 2>/dev/null
+    # Sign TabMon with the identity that matches the profile Xcode fetched.
+    SIGN_IDENTITY="${SIGN_IDENTITY:-$(codesign -dvv "$HOST_APP" 2>&1 | sed -n 's/^Authority=\(Apple Development:.*\)$/\1/p' | head -n 1)}"
+    echo "  disertakan (tim $TEAM)"
+  else
+    grep -m 1 "error:" "$OUT_DIR/camera-build.log" | sed 's/^.*error: /  gagal: /' || true
+    echo "  TabMon dibangun tanpa TabMon Camera; log: mac-host/$OUT_DIR/camera-build.log"
+  fi
+fi
+
 echo "[4/4] Code sign $APP_BUNDLE"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
 fi
 if [[ -n "$SIGN_IDENTITY" ]]; then
   echo "  signing with Apple Development identity"
-  codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+  codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" \
+    ${APP_ENTITLEMENTS:+--entitlements "$APP_ENTITLEMENTS"} "$APP_BUNDLE"
 else
   echo "  no Apple Development cert found; using ad-hoc signature"
   codesign --force --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
@@ -84,4 +125,4 @@ codesign --verify --verbose "$APP_BUNDLE"
 echo ""
 echo "App siap: mac-host/$APP_BUNDLE"
 echo "Buka:     open mac-host/$APP_BUNDLE"
-echo "Pasang:   cp -R mac-host/$APP_BUNDLE /Applications/"
+echo "Pasang:   cp -R mac-host/$APP_BUNDLE /Applications/   (TabMon Camera hanya terpasang dari /Applications)"
