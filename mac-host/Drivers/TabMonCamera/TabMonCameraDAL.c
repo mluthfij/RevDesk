@@ -142,9 +142,15 @@ static void tick(void *unused) {
     CMTime now = CMClockGetTime(CMClockGetHostTimeClock());
     CMIOStreamClockPostTimingEvent(now, hostTime, true, gClock);
     CMSampleTimingInfo timing = {CMTimeMake(1, FPS), now, kCMTimeInvalid};
+    // Described from the buffer itself, so it always matches what the pool made.
+    CMVideoFormatDescriptionRef format = NULL;
     CMSampleBufferRef sample = NULL;
-    OSStatus status = CMIOSampleBufferCreateForImageBuffer(kCFAllocatorDefault, buffer, gFormat, &timing, gSequence++,
-                                                           kCMIOSampleBufferNoDiscontinuities, &sample);
+    OSStatus status = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, buffer, &format);
+    if (status == noErr) {
+        status = CMIOSampleBufferCreateForImageBuffer(kCFAllocatorDefault, buffer, format, &timing, gSequence++,
+                                                      kCMIOSampleBufferNoDiscontinuities, &sample);
+    }
+    if (format) CFRelease(format);
     CVPixelBufferRelease(buffer);
     if (status == noErr && sample) {
         if (CMSimpleQueueEnqueue(queue, sample) == noErr) {
@@ -188,8 +194,13 @@ static Boolean hasProperty(CMIOObjectID object, CMIOObjectPropertySelector sel) 
     return false;
 }
 
-static UInt32 propertySize(CMIOObjectID object, CMIOObjectPropertySelector sel) {
-    switch (sel) {
+/// The one stream is an input stream: the output and play-through scopes have none.
+static UInt32 streamCount(const CMIOObjectPropertyAddress *address) {
+    return address->mScope == kCMIODevicePropertyScopeOutput || address->mScope == kCMIODevicePropertyScopePlayThrough ? 0 : 1;
+}
+
+static UInt32 propertySize(CMIOObjectID object, const CMIOObjectPropertyAddress *address) {
+    switch (address->mSelector) {
     case kCMIOObjectPropertyName: case kCMIOObjectPropertyManufacturer: case kCMIODevicePropertyDeviceUID:
     case kCMIODevicePropertyModelUID:
         return sizeof(CFStringRef);
@@ -198,7 +209,7 @@ static UInt32 propertySize(CMIOObjectID object, CMIOObjectPropertySelector sel) 
     case kCMIODevicePropertyCanProcessAVCCommand: case kCMIODevicePropertyCanProcessRS422Command:
         return sizeof(Boolean);
     case kCMIODevicePropertyStreams:
-        return sizeof(CMIOStreamID);
+        return streamCount(address) * sizeof(CMIOStreamID);
     case kCMIOStreamPropertyFormatDescription:
         return sizeof(CMFormatDescriptionRef);
     case kCMIOStreamPropertyFormatDescriptions:
@@ -214,8 +225,8 @@ static UInt32 propertySize(CMIOObjectID object, CMIOObjectPropertySelector sel) 
     return sizeof(UInt32);
 }
 
-static void getProperty(CMIOObjectID object, CMIOObjectPropertySelector sel, void *data) {
-    switch (sel) {
+static void getProperty(CMIOObjectID object, const CMIOObjectPropertyAddress *address, void *data) {
+    switch (address->mSelector) {
     case kCMIOObjectPropertyName: putString(data, object == gStreamID ? "TabMon Camera Stream" : object == gPlugInID ? "TabMon Camera Plug-In" : "TabMon Camera"); return;
     case kCMIOObjectPropertyManufacturer: putString(data, "TabMon"); return;
     case kCMIODevicePropertyDeviceUID: putString(data, "com.tabmon.camera.dal"); return;
@@ -228,10 +239,10 @@ static void getProperty(CMIOObjectID object, CMIOObjectPropertySelector sel, voi
     case kCMIODevicePropertyHogMode: *(pid_t *)data = -1; return;
     case kCMIODevicePropertyDeviceMaster: *(pid_t *)data = gDeviceMaster; return;
     case kCMIODevicePropertyLatency: *(UInt32 *)data = 0; return;  // same selector as kCMIOStreamPropertyLatency
-    case kCMIODevicePropertyStreams: *(CMIOStreamID *)data = gStreamID; return;
+    case kCMIODevicePropertyStreams: if (streamCount(address)) *(CMIOStreamID *)data = gStreamID; return;
     case kCMIODevicePropertyExcludeNonDALAccess: *(UInt32 *)data = gExcludeNonDAL; return;
     case kCMIODevicePropertyCanProcessAVCCommand: case kCMIODevicePropertyCanProcessRS422Command: *(Boolean *)data = false; return;
-    case kCMIOStreamPropertyDirection: *(UInt32 *)data = 0; return;
+    case kCMIOStreamPropertyDirection: *(UInt32 *)data = 1; return;  // 1: input (a camera), 0: output
     case kCMIOStreamPropertyTerminalType: *(UInt32 *)data = 0; return;
     case kCMIOStreamPropertyStartingChannel: *(UInt32 *)data = 1; return;
     case kCMIOStreamPropertyFormatDescription: *(CMFormatDescriptionRef *)data = (CMFormatDescriptionRef)CFRetain(gFormat); return;
@@ -309,7 +320,7 @@ static OSStatus ObjectGetPropertyDataSize(CMIOHardwarePlugInRef self, CMIOObject
                                           const void *qualifierData, UInt32 *dataSize) {
     (void)self; (void)qualifierDataSize; (void)qualifierData;
     if (!hasProperty(objectID, address->mSelector)) return kCMIOHardwareUnknownPropertyError;
-    *dataSize = propertySize(objectID, address->mSelector);
+    *dataSize = propertySize(objectID, address);
     return noErr;
 }
 
@@ -318,9 +329,9 @@ static OSStatus ObjectGetPropertyData(CMIOHardwarePlugInRef self, CMIOObjectID o
                                       const void *qualifierData, UInt32 dataSize, UInt32 *dataUsed, void *data) {
     (void)self; (void)qualifierDataSize; (void)qualifierData;
     if (!hasProperty(objectID, address->mSelector)) return kCMIOHardwareUnknownPropertyError;
-    UInt32 size = propertySize(objectID, address->mSelector);
+    UInt32 size = propertySize(objectID, address);
     if (dataSize < size) return kCMIOHardwareBadPropertySizeError;
-    getProperty(objectID, address->mSelector, data);
+    if (size > 0) getProperty(objectID, address, data);
     *dataUsed = size;
     return noErr;
 }
@@ -355,6 +366,7 @@ static OSStatus DeviceStartStream(CMIOHardwarePlugInRef self, CMIODeviceID devic
         dispatch_resume(gTimer);
     });
     gRunning = 1;
+    os_log(gLog, "TabMon Camera started in %{public}s", getprogname());
     return noErr;
 }
 
@@ -366,6 +378,7 @@ static OSStatus DeviceStopStream(CMIOHardwarePlugInRef self, CMIODeviceID device
         closeFrames();
     });
     gRunning = 0;
+    os_log(gLog, "TabMon Camera stopped in %{public}s", getprogname());
     return noErr;
 }
 
