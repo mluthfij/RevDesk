@@ -208,7 +208,9 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
     4. Cek dari macOS: `system-override legacy-camera-plugins-without-sw-camera-indication` harus menulis `= on`.
   - Setelah itu buka ulang aplikasinya, lalu pilih **TabMon Camera**.
   - Plug-in hanya dimuat oleh aplikasi yang menerima kode tim lain (`disable-library-validation`). Dicek di Mac ini pada 2026-12-28 (tanda tangan aplikasi, dan proses uji bertanda tangan tim lain yang tidak melihat TabMon Camera):
-    - Bisa: browser berbasis Firefox (Zen), CapCut, Microsoft Outlook dan PowerPoint (sandbox tanpa library validation; proses uji serupa melihat TabMon Camera). Discord versi web di Zen seharusnya ikut bisa, tetapi belum diuji.
+    - Bisa: browser berbasis Firefox (Zen), CapCut, Microsoft Outlook dan PowerPoint (sandbox tanpa library validation; proses uji serupa melihat TabMon Camera).
+      - Zen: plug-in termuat di proses utamanya, tempat Firefox membaca kamera. Proses konten (`plugin-container`) tidak menyentuh kamera. Dicek dengan salinan Zen yang dijalankan tanpa jendela (`--headless`) dan halaman yang memanggil `enumerateDevices()`.
+      - Discord versi web (discord.com/app) di Zen belum diuji, karena butuh akun Discord.
     - **Discord desktop tidak bisa.** Daftar kamera panggilannya dibuat di proses renderer (yang memuat `discord_voice.node`), dan proses itu memakai library validation. Plug-in memang termuat di proses VideoCaptureService Discord, tetapi menu kamera panggilan tidak memakai proses itu.
     - Tidak bisa: Chrome (semua helper-nya memakai library validation), Safari, aplikasi Zoom, Microsoft Teams, WhatsApp, Telegram, FaceTime, Photo Booth, QuickTime.
     - Untuk aplikasi itu, bagikan jendela **Kamera Tablet** sebagai berbagi layar, atau pakai Camera Extension di atas (satu-satunya cara untuk semua aplikasi).
