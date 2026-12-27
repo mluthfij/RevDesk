@@ -208,7 +208,7 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
     4. Cek dari macOS: `system-override legacy-camera-plugins-without-sw-camera-indication` harus menulis `= on`.
   - Setelah itu buka ulang Discord (Settings → Voice & Video → Camera), lalu pilih **TabMon Camera**.
   - Plug-in hanya dimuat oleh aplikasi yang menerima kode tim lain (`disable-library-validation`). Dicek di Mac ini pada 2026-12-28 (tanda tangan aplikasi, dan proses uji bertanda tangan tim lain yang tidak melihat TabMon Camera):
-    - Bisa: **Discord**, browser berbasis Firefox (Zen), CapCut.
+    - Bisa: **Discord** (dicek langsung: plug-in termuat di proses kamera Discord), browser berbasis Firefox (Zen), CapCut, Microsoft Outlook dan PowerPoint (sandbox tanpa library validation; proses uji serupa melihat TabMon Camera).
     - Tidak bisa: Chrome (semua helper-nya memakai library validation), Safari, aplikasi Zoom, Microsoft Teams, WhatsApp, Telegram, FaceTime, Photo Booth, QuickTime.
     - Untuk aplikasi itu, bagikan jendela **Kamera Tablet** sebagai berbagi layar, atau pakai Camera Extension di atas (satu-satunya cara untuk semua aplikasi).
   - Konsekuensi override: indikator kamera di menu bar tidak menyala saat TabMon Camera dipakai.
