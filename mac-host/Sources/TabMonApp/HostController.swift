@@ -368,7 +368,8 @@ final class HostController {
         config.micEnabled = micEnabled
         config.cameraEnabled = cameraEnabled
         config.cameraFacing = cameraFacing
-        config.virtualCameraEnabled = cameraInstaller.state != .notBundled
+        config.virtualCameraTargets = cameraInstaller.state == .notBundled
+            ? [.dalPlugin] : [.cameraExtension, .dalPlugin]
 
         let newSession = HostSession(config: config)
         newSession.onStatus = { [weak self, weak newSession] status in

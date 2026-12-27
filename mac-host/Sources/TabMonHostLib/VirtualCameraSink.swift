@@ -20,6 +20,17 @@ public final class VirtualCameraSink {
         case sending
     }
 
+    /// Where frames may go.
+    public struct Targets: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        /// The camera extension, looked up in CoreMediaIO: only builds signed by a paid Apple team
+        /// carry it.
+        public static let cameraExtension = Targets(rawValue: 1 << 0)
+        /// The DAL plug-in, once it is installed.
+        public static let dalPlugin = Targets(rawValue: 1 << 1)
+    }
+
     public static let deviceName = "TabMon Camera"
     /// What the extension advertises (CameraExtension/Extension/TabMonCameraProvider.swift).
     public static let width = 1280
@@ -42,8 +53,11 @@ public final class VirtualCameraSink {
     private var dalInstalled = false
     private let dal = DalFrameWriter()
     private var rotationDegrees = 0
+    private let targets: Targets
 
-    public init() {}
+    public init(targets: Targets) {
+        self.targets = targets
+    }
 
     /// Looks for the device again (at most every 3 s) and reports whether it exists.
     @discardableResult
@@ -51,8 +65,8 @@ public final class VirtualCameraSink {
         guard queue == nil else { return state }
         if !force, Date().timeIntervalSince(lastLookup) < 3 { return state }
         lastLookup = Date()
-        extensionFound = Self.findDevice() != nil
-        dalInstalled = DalCameraPlugin.isInstalled
+        extensionFound = targets.contains(.cameraExtension) && Self.findDevice() != nil
+        dalInstalled = targets.contains(.dalPlugin) && DalCameraPlugin.isInstalled
         if state == .sending, dalInstalled { return state }
         state = extensionFound || dalInstalled ? .ready : .unavailable
         return state

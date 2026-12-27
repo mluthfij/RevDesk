@@ -44,9 +44,10 @@ public struct HostConfiguration {
     /// Ask the tablet for its camera and show it in the Mac's "Kamera Tablet" window.
     public var cameraEnabled = false
     public var cameraFacing: CameraFacing = .front
-    /// Also feed the camera into "TabMon Camera". Only builds signed with a paid Apple team carry
-    /// that extension; without it the host never touches CoreMediaIO.
-    public var virtualCameraEnabled = false
+    /// Where else the camera goes besides the window: "TabMon Camera" as the camera extension
+    /// (only builds that carry it; otherwise the host never looks it up in CoreMediaIO) and/or as
+    /// the DAL plug-in.
+    public var virtualCameraTargets: VirtualCameraSink.Targets = []
 
     public init(
         port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
@@ -243,7 +244,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         micEnabled = config.micEnabled
         cameraEnabled = config.cameraEnabled
         cameraFacing = config.cameraFacing
-        virtualCamera = config.virtualCameraEnabled ? VirtualCameraSink() : nil
+        virtualCamera = config.virtualCameraTargets.isEmpty
+            ? nil : VirtualCameraSink(targets: config.virtualCameraTargets)
         systemAudioAllowed = config.systemAudioEnabled
         status.targetFps = config.defaultFps
         status.bitrateKbps = config.defaultBitrateKbps
@@ -409,8 +411,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         guard status.virtualCamera != state else { return }
         status.virtualCamera = state
         switch state {
-        case .sending: Log.info("Kamera tablet dikirim ke \"\(VirtualCameraSink.deviceName)\": pilih kamera itu di Discord/Zoom.")
-        case .unavailable: Log.info("\(VirtualCameraSink.deviceName) belum terpasang: izinkan di System Settings → Camera Extensions.")
+        case .sending: Log.info("Kamera tablet dikirim ke \"\(VirtualCameraSink.deviceName)\": pilih kamera itu di aplikasi.")
+        case .unavailable: Log.info("\(VirtualCameraSink.deviceName) belum terpasang.")
         case .ready: break
         }
         emitStatus()
