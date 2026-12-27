@@ -174,6 +174,7 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 | **Kontrol sentuh & keyboard** | ya (ubah saat host mati) | Accessibility |
 | **Suara Mac ke tablet** | ya, live | Screen Recording. Tablet tetap memakai tombol **Audio** miliknya; switch ini hanya mengizinkan atau melarang. |
 | **Mic tablet ke Mac** | ya, live | Driver **TabMon Mic** (dipasang sekali; macOS meminta password admin) + izin mikrofon di tablet |
+| **Kamera tablet ke Mac** | ya, live | Izin kamera di tablet. Gambar tampil di jendela **Kamera Tablet** (belum sebagai webcam, lihat Batasan) |
 
 **Mic tablet ke Mac:**
 - Nyalakan switch **Mic tablet ke Mac**. Bila driver belum ada, TabMon memasangnya ke `/Library/Audio/Plug-Ins/HAL/TabMonMic.driver` dan memulai ulang Core Audio (suara Mac hilang sesaat).
@@ -182,6 +183,15 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 - Chip **Mic tablet aktif** menandakan suara sedang masuk. **Izinkan mikrofon di tablet** berarti izin di tablet ditolak: aktifkan di Settings → Apps → TabMon → Permissions, lalu sambung ulang.
 - Tablet memakai sumber suara panggilan (dengan echo canceller bila perangkat punya). Bila suara Mac juga diputar di speaker tablet, gema tetap mungkin terdengar; pakai earphone atau matikan **Suara Mac ke tablet** saat menelepon.
 - CLI: `tabmon-host --mic` (driver harus sudah terpasang). Menghapus driver: `sudo rm -rf /Library/Audio/Plug-Ins/HAL/TabMonMic.driver && sudo killall coreaudiod`.
+
+**Kamera tablet ke Mac:**
+- Nyalakan switch **Kamera tablet ke Mac**. Saat tablet tersambung, jendela **Kamera Tablet** muncul di Mac dengan gambar live. Pertama kali, Android menanyakan izin kamera.
+- Chip **Kamera depan · ganti** berpindah ke kamera belakang dan kembali. Kamera depan ditampilkan seperti cermin.
+- Menutup jendela **Kamera Tablet** mematikan switch-nya. Bila tablet terputus, jendela disembunyikan dan muncul lagi saat tablet tersambung kembali.
+- Tablet mengirim H.264 1280×720 hingga 30 fps (~2,5 Mbps) lewat kanal kontrol, jadi jalan lewat LAN, USB, VPN, dan Cloudflare (WSS). Bila jaringan tersendat, tablet membuang frame dan mulai lagi dari keyframe.
+- Untuk rapat: bagikan jendela **Kamera Tablet** di Zoom/Meet, atau tangkap jendela itu di OBS lalu pakai **OBS Virtual Camera**.
+- **Izinkan kamera di tablet** berarti izinnya ditolak: aktifkan di Settings → Apps → TabMon → Permissions, lalu sambung ulang. **Kamera tablet tidak bisa dibuka** biasanya berarti aplikasi lain di tablet sedang memakai kamera.
+- Tablet dengan aplikasi TabMon lama tidak mengumumkan kamera, sehingga Mac tidak memintanya.
 
 ## Kontrol sentuh
 
@@ -303,8 +313,8 @@ layar tablet dan layar MacBook.
   3. Status **USB** berubah menjadi `Siap · SM-T285 (127.0.0.1:47910)` dan segmen QR **`USB`** otomatis tersedia.
   4. Di tablet, ketuk tombol **Kabel USB** lalu masukkan PIN (atau ketuk **Scan QR** dan arahkan ke tab `USB`). Transport otomatis dikunci ke **TCP** langsung lewat `adb reverse` (`~1 ms`), sedangkan mode `LAN`, `VPN`, dan `WSS` tetap berfungsi seperti biasa.
 - **Unit test:**
-  - `cd mac-host && swift test` (109 test, termasuk 4 test mode kabel USB, 13 test filter kunci Mac, 3 test swipe mengikuti jari, dan 4 test pengenal Space bergeser);
-  - `bash android-app/test.sh` (116 test): 29 test protokol/reassembler, 9 test loopback klien (termasuk sesi WebSocket), 52 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll dan 5 test swipe mengikuti jari), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), 6 test pairing perangkat, dan 3 test geser layar di balik keyboard.
+  - `cd mac-host && swift test` (142 test, termasuk 4 test protokol kamera, 4 test mode kabel USB, 13 test filter kunci Mac, 3 test swipe mengikuti jari, dan 4 test pengenal Space bergeser);
+  - `bash android-app/test.sh` (117 test): 29 test protokol/reassembler, 1 test protokol kamera, 9 test loopback klien (termasuk sesi WebSocket), 52 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll dan 5 test swipe mengikuti jari), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), 6 test pairing perangkat, dan 3 test geser layar di balik keyboard.
 
 ## Tuning Wi-Fi
 
@@ -422,6 +432,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 
 ## Batasan yang diketahui
 
+- Kamera tablet belum muncul sebagai **webcam** di FaceTime, Zoom, atau Meet. macOS 14 ke atas hanya menerima kamera virtual berupa *Camera Extension* (System Extension), dan Apple hanya mengizinkan kapabilitas itu untuk akun Apple Developer Program berbayar. Xcode menolaknya untuk *Personal Team* ("Personal development teams … do not support the System Extension capability"). Sampai ada akun berbayar, gambar kamera tampil di jendela **Kamera Tablet**.
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
 - Izin Screen Recording, Local Network, dan Accessibility harus diberikan manusia, sekali saja.
 - Pilihan Extend atau Share entire screen juga harus diberikan manusia, tetapi setiap kali host dijalankan, karena macOS tidak mengingatnya untuk layar virtual.
