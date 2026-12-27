@@ -5,7 +5,8 @@ import Foundation
 /// The "TabMon Camera" DAL plug-in (Drivers/TabMonCamera): it needs no paid developer team, but
 /// macOS loads it only after `system-override legacy-camera-plugins-without-sw-camera-indication=on`
 /// in Recovery, and only into apps that accept other teams' code (`disable-library-validation`):
-/// Discord, Firefox-based browsers, CapCut. Chrome, Safari, Zoom, Teams and Apple's apps refuse it.
+/// Firefox-based browsers, CapCut, Microsoft Office. Discord's calls (its renderer lists the cameras),
+/// Chrome, Safari, Zoom, Teams and Apple's apps refuse it.
 public enum DalCameraPlugin {
     public static let installDir = "/Library/CoreMediaIO/Plug-Ins/DAL"
     public static let installedPath = installDir + "/TabMonCamera.plugin"
@@ -60,7 +61,7 @@ public enum DalCameraPlugin {
             "chown -R root:wheel \(quoted(installedPath))",
         ].joined(separator: " && ")
         let script = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" "
-            + "with prompt \"TabMon akan memasang kamera 'TabMon Camera' agar kamera tablet bisa dipakai di Discord.\" "
+            + "with prompt \"TabMon akan memasang kamera 'TabMon Camera' agar kamera tablet bisa dipakai di aplikasi Mac yang menerimanya.\" "
             + "with administrator privileges"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")

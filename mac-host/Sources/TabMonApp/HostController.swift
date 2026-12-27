@@ -172,7 +172,8 @@ final class HostController {
     /// Puts "TabMon Camera" (the tablet camera for every Mac app) into macOS.
     let cameraInstaller = CameraExtensionInstaller()
 
-    /// The free route to "TabMon Camera": the DAL plug-in, for apps that accept it (Discord).
+    /// The free route to "TabMon Camera": the DAL plug-in, for the apps that accept it (Firefox-based
+    /// browsers, CapCut, Office; not Discord's calls).
     private(set) lazy var dalPlugin = DalCameraPlugin.state()
     private var dalInstalling = false
 

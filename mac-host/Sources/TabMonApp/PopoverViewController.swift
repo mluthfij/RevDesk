@@ -748,14 +748,14 @@ final class PopoverViewController: NSViewController {
         switch snapshot.cameraExtension {
         case .notBundled where snapshot.dalInstalling: webcamChip.show(.neutral, "Memasang TabMon Camera…")
         case .notBundled where snapshot.dalPlugin == .notInstalled:
-            webcamChip.show(.missing, "Pasang TabMon Camera untuk Discord")
+            webcamChip.show(.missing, "Pasang TabMon Camera")
         case .notBundled where snapshot.dalPlugin == .blocked:
             webcamChip.show(.missing, "TabMon Camera: izinkan sekali di Recovery (klik)")
         case .notBundled:
             if snapshot.host.virtualCamera == .sending {
-                webcamChip.show(.ok, "Pilih \u{201C}TabMon Camera\u{201D} di Discord")
+                webcamChip.show(.ok, "TabMon Camera aktif \u{00B7} Zen, CapCut")
             } else {
-                webcamChip.show(.info, "TabMon Camera siap untuk Discord")
+                webcamChip.show(.info, "TabMon Camera siap \u{00B7} Zen, CapCut")
             }
         case .notInApplications: webcamChip.show(.missing, "Pindahkan TabMon ke Applications")
         case .installing: webcamChip.show(.neutral, "Memasang TabMon Camera…")
@@ -1283,7 +1283,7 @@ final class PopoverViewController: NSViewController {
                \(DalCameraPlugin.recoveryCommand)
             5. Ketik reboot, lalu Return.
 
-            Setelah Mac menyala, buka TabMon dan buka ulang Discord, lalu pilih TabMon Camera. Kamera ini hanya bisa dipakai aplikasi yang menerima plug-in (Discord, browser berbasis Firefox, CapCut), bukan Chrome, Safari, Zoom, Teams, atau FaceTime. Indikator kamera di menu bar tidak menyala untuk kamera ini.
+            Setelah Mac menyala, buka TabMon, lalu pilih TabMon Camera di aplikasinya. Kamera ini hanya bisa dipakai aplikasi yang menerima plug-in (browser berbasis Firefox seperti Zen, CapCut, Microsoft Office), bukan Discord desktop, Chrome, Safari, Zoom, Teams, atau FaceTime. Indikator kamera di menu bar tidak menyala untuk kamera ini.
             """
         alert.addButton(withTitle: "Salin perintah")
         alert.addButton(withTitle: "Tutup")

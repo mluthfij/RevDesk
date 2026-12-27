@@ -1,5 +1,5 @@
 // The frame file shared by TabMon.app (writer, TabMonHostLib/DalFrameWriter.swift) and the
-// TabMon Camera DAL plug-in (reader, TabMonCameraDAL.c), loaded inside apps such as Discord.
+// TabMon Camera DAL plug-in (reader, TabMonCameraDAL.c), loaded inside apps such as Firefox-based browsers.
 //
 // /tmp/com.tabmon.camera.<uid>, mode 0600, mmap'ed by both sides:
 //   [header: 4096 bytes][slot 0: height * bytesPerRow][slot 1: same]
