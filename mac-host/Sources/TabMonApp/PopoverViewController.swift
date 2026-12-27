@@ -13,7 +13,9 @@ final class PopoverViewController: NSViewController {
 
     var onPreferredSizeChange: ((NSSize) -> Void)?
     private let width: CGFloat = 324
-    private let rootStack = NSStackView()
+    private let rootStack = FlippedStackView()
+    private let scrollView = NSScrollView()
+    var maximumContentHeight: () -> CGFloat = { (NSScreen.main?.visibleFrame.height ?? 800) - 24 }
 
     // Header
     private let statusDot = NSImageView()
@@ -111,14 +113,20 @@ final class PopoverViewController: NSViewController {
         rootStack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
         rootStack.setContentHuggingPriority(.required, for: .vertical)
         rootStack.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(rootStack)
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        effect.addSubview(scrollView)
+        scrollView.documentView = rootStack
 
         NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: effect.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
             rootStack.widthAnchor.constraint(equalToConstant: width),
-            rootStack.topAnchor.constraint(equalTo: effect.topAnchor),
-            rootStack.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            rootStack.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            rootStack.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
         ])
 
         rootStack.addArrangedSubview(buildHeader())
@@ -146,7 +154,14 @@ final class PopoverViewController: NSViewController {
         rootStack.needsLayout = true
         view.layoutSubtreeIfNeeded()
         let fitted = rootStack.fittingSize
-        return NSSize(width: width, height: ceil(fitted.height))
+        rootStack.setFrameSize(NSSize(width: width, height: ceil(fitted.height)))
+        return NSSize(width: width, height: min(ceil(fitted.height), max(200, maximumContentHeight())))
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     func apply(_ snapshot: HostController.Snapshot) {
@@ -537,6 +552,12 @@ final class PopoverViewController: NSViewController {
         body.spacing = 6
         body.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
         body.translatesAutoresizingMaskIntoConstraints = false
+        for row in body.arrangedSubviews {
+            row.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -24).isActive = true
+        }
+        for (wrapper, row) in [(vpnRow, vRow), (wssRow, wRow), (usbRow, uRow), (streamRow, sRow), (lockRow, lRow)] {
+            row.widthAnchor.constraint(equalTo: wrapper.widthAnchor).isActive = true
+        }
 
         guard let content = connectionCard.contentView else { return connectionCard }
         content.addSubview(body)
@@ -981,7 +1002,9 @@ final class PopoverViewController: NSViewController {
         key.textColor = .secondaryLabelColor
         key.widthAnchor.constraint(equalToConstant: 48).isActive = true
 
-        var views: [NSView] = [key, valueView, NSView()]
+        valueView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        valueView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var views: [NSView] = [key, valueView]
         if let trailing { views.append(trailing) }
         let row = NSStackView(views: views)
         row.orientation = .horizontal
@@ -1106,7 +1129,10 @@ final class PopoverViewController: NSViewController {
                         || ($0.mode == .wss && routes[idx].mode == .wss)
                 })
             }.map { $0.element }
-            choices.append(("Semua", combined, "Satu QR untuk semua koneksi: " + kept.joined(separator: " · ")))
+            let modes = ["LAN", "VPN", "WSS"].filter { mode in
+                kept.contains { $0.hasPrefix(mode + " ") }
+            }
+            choices.append(("Semua", combined, "Satu QR untuk koneksi " + modes.joined(separator: " · ")))
         }
         qrChoices = choices
         qrToggleButton.isEnabled = snapshot.host.running && !choices.isEmpty
@@ -1295,4 +1321,8 @@ final class ChipButton: NSButton {
         let base = super.intrinsicContentSize
         return NSSize(width: base.width + 14, height: max(20, base.height + 4))
     }
+}
+
+private final class FlippedStackView: NSStackView {
+    override var isFlipped: Bool { true }
 }

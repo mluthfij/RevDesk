@@ -37,6 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onShowLogs: { [weak self] in self?.showLogs() },
             onQuit: { NSApp.terminate(nil) }
         )
+        popoverVC.maximumContentHeight = { [weak self] in
+            let screen = self?.statusItem.button?.window?.screen ?? NSScreen.main
+            return (screen?.visibleFrame.height ?? 800) - 30
+        }
         popoverVC.onPreferredSizeChange = { [weak self] size in
             guard let self else { return }
             if self.popover.contentSize != size {
