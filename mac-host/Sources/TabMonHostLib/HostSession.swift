@@ -44,6 +44,9 @@ public struct HostConfiguration {
     /// Ask the tablet for its camera and show it in the Mac's "Kamera Tablet" window.
     public var cameraEnabled = false
     public var cameraFacing: CameraFacing = .front
+    /// Also feed the camera into "TabMon Camera". Only builds signed with a paid Apple team carry
+    /// that extension; without it the host never touches CoreMediaIO.
+    public var virtualCameraEnabled = false
 
     public init(
         port: UInt16, width: Int, height: Int, defaultFps: Int, defaultBitrateKbps: Int,
@@ -165,7 +168,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var cameraFacing: CameraFacing
     private let cameraQueue = DispatchQueue(label: "tabmon.camera")
     private let cameraFeed = CameraFeed()
-    private let virtualCamera = VirtualCameraSink()
+    private let virtualCamera: VirtualCameraSink?
     /// cameraQueue's copy of the tablet's rotation, for the virtual camera.
     private var cameraRotation = 0
     /// Decoded-ready camera samples for the "Kamera Tablet" window, on the main queue.
@@ -240,6 +243,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         micEnabled = config.micEnabled
         cameraEnabled = config.cameraEnabled
         cameraFacing = config.cameraFacing
+        virtualCamera = config.virtualCameraEnabled ? VirtualCameraSink() : nil
         systemAudioAllowed = config.systemAudioEnabled
         status.targetFps = config.defaultFps
         status.bitrateKbps = config.defaultBitrateKbps
@@ -394,8 +398,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func resetCameraPipeline() {
         cameraQueue.async {
             self.cameraFeed.reset()
-            self.virtualCamera.stop()
-            let state = self.virtualCamera.refresh(force: true)
+            guard let virtualCamera = self.virtualCamera else { return }
+            virtualCamera.stop()
+            let state = virtualCamera.refresh(force: true)
             DispatchQueue.main.async { self.virtualCameraChanged(state) }
         }
     }
@@ -1318,10 +1323,12 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraFrame frame: CameraFramePayload) {
         cameraQueue.async {
             guard let sample = self.cameraFeed.sampleBuffer(for: frame) else { return }
-            let before = self.virtualCamera.state
-            self.virtualCamera.push(sample, rotationDegrees: self.cameraRotation)
-            let after = self.virtualCamera.state
-            if after != before { DispatchQueue.main.async { self.virtualCameraChanged(after) } }
+            if let virtualCamera = self.virtualCamera {
+                let before = virtualCamera.state
+                virtualCamera.push(sample, rotationDegrees: self.cameraRotation)
+                let after = virtualCamera.state
+                if after != before { DispatchQueue.main.async { self.virtualCameraChanged(after) } }
+            }
             DispatchQueue.main.async {
                 guard self.client?.sessionId == sessionId, self.cameraEnabled else { return }
                 self.onCameraSample?(sample)

@@ -337,6 +337,7 @@ final class HostController {
         config.micEnabled = micEnabled
         config.cameraEnabled = cameraEnabled
         config.cameraFacing = cameraFacing
+        config.virtualCameraEnabled = cameraInstaller.state != .notBundled
 
         let newSession = HostSession(config: config)
         newSession.onStatus = { [weak self, weak newSession] status in
