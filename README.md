@@ -197,6 +197,11 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
   4. Nyalakan **Kamera tablet ke Mac**. Saat chip menulis **Izinkan TabMon Camera di System Settings**, klik chip itu, lalu aktifkan TabMon Camera di General → Login Items & Extensions → Camera Extensions.
   5. Di Discord (Settings → Voice & Video → Camera) atau aplikasi lain, pilih **TabMon Camera**.
 - Hanya TabMon (signing ID `com.tabmon.host`) yang boleh mengirim gambar ke TabMon Camera; aplikasi lain ditolak.
+- **Tanpa akun berbayar: plug-in DAL.** `build-app.sh` juga membangun `TabMonCamera.plugin` (`mac-host/Drivers/TabMonCamera/`), plug-in kamera gaya lama yang tidak perlu ditandatangani tim berbayar. Saat switch kamera dinyalakan, TabMon memasangnya ke `/Library/CoreMediaIO/Plug-Ins/DAL` lewat prompt admin.
+  - macOS memuat plug-in pihak ketiga hanya setelah satu override diubah dari Recovery (sekali saja, SIP tetap aktif). Matikan Mac, tahan tombol power sampai "Loading startup options", pilih Options → Continue, lalu buka Utilities → Terminal. Jalankan `system-override legacy-camera-plugins-without-sw-camera-indication=on`, lalu `reboot`. Cek dari macOS: `system-override legacy-camera-plugins-without-sw-camera-indication` harus `= on`.
+  - Plug-in hanya dimuat oleh aplikasi yang menerima kode tim lain (`disable-library-validation`): **Discord**, Chrome/Edge (Google Meet di browser), dan OBS. Zoom, FaceTime, Photo Booth, dan Safari menolaknya; untuk aplikasi itu tetap perlu Camera Extension di atas.
+  - Konsekuensi override: indikator kamera di menu bar tidak menyala saat TabMon Camera dipakai.
+  - TabMon menulis frame 1280×720 BGRA ke `/tmp/com.tabmon.camera.<uid>` (mode 0600), dan plug-in di dalam Discord membacanya pada 30 fps. Tanpa frame baru, kamera menampilkan layar gelap.
 - **Izinkan kamera di tablet** berarti izinnya ditolak: aktifkan di Settings → Apps → TabMon → Permissions, lalu sambung ulang. **Kamera tablet tidak bisa dibuka** biasanya berarti aplikasi lain di tablet sedang memakai kamera.
 - Tablet dengan aplikasi TabMon lama tidak mengumumkan kamera, sehingga Mac tidak memintanya.
 
