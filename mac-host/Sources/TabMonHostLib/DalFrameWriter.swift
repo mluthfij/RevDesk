@@ -4,7 +4,8 @@ import Foundation
 
 /// The "TabMon Camera" DAL plug-in (Drivers/TabMonCamera): it needs no paid developer team, but
 /// macOS loads it only after `system-override legacy-camera-plugins-without-sw-camera-indication=on`
-/// in Recovery, and only into apps that accept other teams' code (Discord, Chrome, OBS).
+/// in Recovery, and only into apps that accept other teams' code (`disable-library-validation`):
+/// Discord, Firefox-based browsers, CapCut. Chrome, Safari, Zoom, Teams and Apple's apps refuse it.
 public enum DalCameraPlugin {
     public static let installDir = "/Library/CoreMediaIO/Plug-Ins/DAL"
     public static let installedPath = installDir + "/TabMonCamera.plugin"

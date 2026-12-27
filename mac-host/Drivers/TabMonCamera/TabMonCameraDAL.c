@@ -2,8 +2,9 @@
 //
 // macOS loads third-party DAL plug-ins only after
 //   system-override legacy-camera-plugins-without-sw-camera-indication=on
-// (run once in Recovery), and only into apps that allow other teams' code (Discord, Chrome, OBS:
-// `com.apple.security.cs.disable-library-validation`). It needs no paid developer account.
+// (run once in Recovery), and only into apps that allow other teams' code
+// (`com.apple.security.cs.disable-library-validation`: Discord, Firefox-based browsers, CapCut; not
+// Chrome, Safari, Zoom, Teams or Apple's apps). It needs no paid developer account.
 //
 // The plug-in runs inside those apps. TabMon.app writes frames into a shared file
 // (TabMonCameraFrames.h); a 30 fps timer copies the newest one into the stream, or a dark

@@ -752,9 +752,9 @@ final class PopoverViewController: NSViewController {
             webcamChip.show(.missing, "TabMon Camera: izinkan sekali di Recovery (klik)")
         case .notBundled:
             if snapshot.host.virtualCamera == .sending {
-                webcamChip.show(.ok, "Discord/Chrome: pilih \u{201C}TabMon Camera\u{201D}")
+                webcamChip.show(.ok, "Pilih \u{201C}TabMon Camera\u{201D} di Discord")
             } else {
-                webcamChip.show(.info, "TabMon Camera siap (Discord, Chrome)")
+                webcamChip.show(.info, "TabMon Camera siap untuk Discord")
             }
         case .notInApplications: webcamChip.show(.missing, "Pindahkan TabMon ke Applications")
         case .installing: webcamChip.show(.neutral, "Memasang TabMon Camera…")
@@ -1282,7 +1282,7 @@ final class PopoverViewController: NSViewController {
                \(DalCameraPlugin.recoveryCommand)
             5. Ketik reboot, lalu Return.
 
-            Setelah Mac menyala, buka TabMon dan buka ulang Discord atau Chrome, lalu pilih TabMon Camera. Indikator kamera di menu bar tidak menyala untuk kamera ini.
+            Setelah Mac menyala, buka TabMon dan buka ulang Discord, lalu pilih TabMon Camera. Kamera ini hanya bisa dipakai aplikasi yang menerima plug-in (Discord, browser berbasis Firefox, CapCut), bukan Chrome, Safari, Zoom, Teams, atau FaceTime. Indikator kamera di menu bar tidak menyala untuk kamera ini.
             """
         alert.addButton(withTitle: "Salin perintah")
         alert.addButton(withTitle: "Tutup")
