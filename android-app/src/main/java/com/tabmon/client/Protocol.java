@@ -104,6 +104,12 @@ public final class Protocol {
     public static final int MSG_MIC_STATUS = 0x20;
     /** Tablet → host: a TCP video frame reached the decoder. Only after FEATURE_VIDEO_ACK. */
     public static final int MSG_VIDEO_ACK = 0x21;
+    /** Host → tablet: start or stop the camera (decodeCameraRequest). Only to tablets with CAPX_CAMERA. */
+    public static final int MSG_CAMERA_REQUEST = 0x22;
+    /** Tablet → host: [flags:1][ptsUs:u64][Annex-B access unit]. Only after CAMERA_REQUEST. */
+    public static final int MSG_CAMERA_FRAME = 0x23;
+    /** Tablet → host: encodeCameraStatus. Only after CAMERA_REQUEST. */
+    public static final int MSG_CAMERA_STATUS = 0x24;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -114,6 +120,21 @@ public final class Protocol {
     public static final int CAP_HARDWARE_KEYBOARD = 1 << 5;
     public static final int CAP_MOUSE_REL = 1 << 6;
     public static final int CAP_MIC = 1 << 7;
+
+    /** HELLO's second capability byte, written after the pairing identity. Older hosts ignore it. */
+    public static final int CAPX_CAMERA = 1;
+
+    /** MSG_CAMERA_STATUS states. */
+    public static final int CAMERA_OFF = 0;
+    public static final int CAMERA_ACTIVE = 1;
+    public static final int CAMERA_DENIED = 2;
+    public static final int CAMERA_UNAVAILABLE = 3;
+    public static final int CAMERA_FACING_FRONT = 0;
+    public static final int CAMERA_FACING_BACK = 1;
+    public static final int CAMERA_FLAG_KEYFRAME = 1;
+    public static final int CAMERA_FRAME_HEADER = 9;
+    /** Matches the host's CameraFramePayload.maxSize. */
+    public static final int MAX_CAMERA_FRAME_PAYLOAD = 1 << 20;
 
     /** MSG_MIC_STATUS states. */
     public static final int MIC_OFF = 0;
@@ -280,7 +301,8 @@ public final class Protocol {
     // ---- TCP control framing: [magic "TM":2][version:1][type:1][length:u32][payload] ----
 
     public static int maxPayload(int type) {
-        return type == MSG_TCP_VIDEO_FRAME ? MAX_TCP_VIDEO_PAYLOAD : MAX_TCP_PAYLOAD;
+        if (type == MSG_TCP_VIDEO_FRAME) return MAX_TCP_VIDEO_PAYLOAD;
+        return type == MSG_CAMERA_FRAME ? MAX_CAMERA_FRAME_PAYLOAD : MAX_TCP_PAYLOAD;
     }
 
     public static byte[] encodeControlFrame(int type, byte[] payload) {
@@ -336,7 +358,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_VIDEO_ACK) {
+                if (type < MSG_HELLO || type > MSG_CAMERA_STATUS) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);
@@ -439,6 +461,51 @@ public final class Protocol {
     public static int decodeAudioStatus(byte[] p, int length) throws WireFormatException {
         require(length >= 1, "AUDIO_STATUS");
         return knownAudioState(p[0] & 0xFF);
+    }
+
+    /** What the host asks of the camera (MSG_CAMERA_REQUEST, 7 bytes). */
+    public static final class CameraRequest {
+        public final boolean enabled;
+        public final int facing;
+        /** The shorter side to aim for (720 → 1280×720). */
+        public final int shortSide;
+        public final int fps;
+        public final int bitrateKbps;
+
+        public CameraRequest(boolean enabled, int facing, int shortSide, int fps, int bitrateKbps) {
+            this.enabled = enabled;
+            this.facing = facing;
+            this.shortSide = shortSide;
+            this.fps = fps;
+            this.bitrateKbps = bitrateKbps;
+        }
+    }
+
+    public static CameraRequest decodeCameraRequest(byte[] p, int length) throws WireFormatException {
+        require(length >= 7, "CAMERA_REQUEST");
+        int raw = p[0] & 0xFF;
+        if (raw > 1) throw new WireFormatException(WireFormatException.INVALID_VALUE, "cameraRequest " + raw);
+        int facing = (p[1] & 0xFF) == CAMERA_FACING_BACK ? CAMERA_FACING_BACK : CAMERA_FACING_FRONT;
+        return new CameraRequest(raw == 1, facing, u16(p, 2), p[4] & 0xFF, u16(p, 5));
+    }
+
+    /** rotationDegrees: clockwise turn that shows the encoded picture upright. */
+    public static byte[] encodeCameraStatus(int state, int facing, int width, int height, int rotationDegrees) {
+        byte[] p = new byte[7];
+        p[0] = (byte) state;
+        p[1] = (byte) facing;
+        putU16(p, 2, width);
+        putU16(p, 4, height);
+        p[6] = (byte) ((((rotationDegrees % 360) + 360) % 360) / 90);
+        return p;
+    }
+
+    public static byte[] encodeCameraFrame(int flags, long ptsUs, byte[] data, int offset, int length) {
+        byte[] p = new byte[CAMERA_FRAME_HEADER + length];
+        p[0] = (byte) flags;
+        putU64(p, 1, ptsUs);
+        System.arraycopy(data, offset, p, CAMERA_FRAME_HEADER, length);
+        return p;
     }
 
     public static boolean decodeMicRequest(byte[] p, int length) throws WireFormatException {

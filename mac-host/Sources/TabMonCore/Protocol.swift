@@ -105,6 +105,13 @@ public enum ControlMessageType: UInt8, Sendable {
     /// (VideoAckPayload). Only after `inputFeatures` with `.videoAck`: older hosts drop the
     /// connection on an unknown message type.
     case videoAck = 0x21
+    /// Host → tablet: start or stop the tablet's camera (CameraRequestPayload). Only to tablets that
+    /// declared `.camera`: older ones reject unknown message types.
+    case cameraRequest = 0x22
+    /// Tablet → host: one H.264 access unit from the camera (CameraFramePayload). Only after `cameraRequest`.
+    case cameraFrame = 0x23
+    /// Tablet → host: camera state (CameraStatusPayload). Only after `cameraRequest`.
+    case cameraStatus = 0x24
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -126,6 +133,148 @@ public struct ClientCapabilities: OptionSet, Equatable, Sendable {
     public static let mouseRelative = ClientCapabilities(rawValue: 1 << 6)
     /// The tablet can stream its microphone to the Mac (`micRequest` / `micFrame` / `micStatus`).
     public static let microphone = ClientCapabilities(rawValue: 1 << 7)
+}
+
+/// Second optional HELLO byte, after `ClientCapabilities` ran out of bits. It follows the
+/// `HelloIdentity` (so it needs one); a HELLO without it decodes as none, and hosts that predate it
+/// ignore it.
+public struct ClientCapabilitiesExt: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    /// The tablet can stream its camera to the Mac (`cameraRequest` / `cameraFrame` / `cameraStatus`).
+    public static let camera = ClientCapabilitiesExt(rawValue: 1 << 0)
+}
+
+/// Which of the tablet's cameras to stream.
+public enum CameraFacing: UInt8, Sendable {
+    case front = 0
+    case back = 1
+
+    public init(wire: UInt8) { self = CameraFacing(rawValue: wire) ?? .front }
+}
+
+/// The tablet's camera as it reports it (`cameraStatus`).
+public enum CameraState: UInt8, Sendable {
+    case off = 0
+    case active = 1
+    /// The tablet's user did not allow TabMon to use the camera.
+    case denied = 2
+    /// No such camera, or Android could not open it (another app may hold it).
+    case unavailable = 3
+
+    public init(wire: UInt8) { self = CameraState(rawValue: wire) ?? .unavailable }
+}
+
+/// Host → tablet (`cameraRequest`): 7 bytes.
+public struct CameraRequestPayload: Equatable, Sendable {
+    public static let size = 7
+    public var enabled: Bool
+    public var facing: CameraFacing
+    /// The shorter side the tablet aims for (720 asks for 1280×720 on a 16:9 sensor).
+    public var shortSide: UInt16
+    public var fps: UInt8
+    public var bitrateKbps: UInt16
+
+    public init(enabled: Bool, facing: CameraFacing = .front, shortSide: UInt16 = 720, fps: UInt8 = 30,
+                bitrateKbps: UInt16 = 2_500) {
+        self.enabled = enabled
+        self.facing = facing
+        self.shortSide = shortSide
+        self.fps = fps
+        self.bitrateKbps = bitrateKbps
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u8(enabled ? 1 : 0)
+        w.u8(facing.rawValue)
+        w.u16(shortSide)
+        w.u8(fps)
+        w.u16(bitrateKbps)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> CameraRequestPayload {
+        var r = ByteReader(data)
+        let raw = try r.u8()
+        guard raw == 0 || raw == 1 else { throw ProtocolError.invalidValue("cameraRequest=\(raw)") }
+        return CameraRequestPayload(enabled: raw == 1, facing: CameraFacing(wire: try r.u8()), shortSide: try r.u16(),
+                                    fps: try r.u8(), bitrateKbps: try r.u16())
+    }
+}
+
+/// Tablet → host (`cameraFrame`): flags, presentation time, then one Annex-B access unit.
+public struct CameraFramePayload: Equatable, Sendable {
+    public static let headerSize = 9
+    /// Large enough for a keyframe at the bitrates `CameraRequestPayload` asks for.
+    public static let maxSize = 1 << 20
+    public static let flagKeyframe: UInt8 = 1 << 0
+    public var flags: UInt8
+    public var ptsUs: UInt64
+    public var annexB: Data
+
+    public init(flags: UInt8, ptsUs: UInt64, annexB: Data) {
+        self.flags = flags
+        self.ptsUs = ptsUs
+        self.annexB = annexB
+    }
+
+    public var isKeyframe: Bool { flags & Self.flagKeyframe != 0 }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.headerSize + annexB.count)
+        w.u8(flags)
+        w.u64(ptsUs)
+        w.bytes(annexB)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> CameraFramePayload {
+        var r = ByteReader(data)
+        let flags = try r.u8(), pts = try r.u64()
+        let start = data.startIndex + headerSize
+        return CameraFramePayload(flags: flags, ptsUs: pts, annexB: Data(data[start...]))
+    }
+}
+
+/// Tablet → host (`cameraStatus`): 7 bytes.
+public struct CameraStatusPayload: Equatable, Sendable {
+    public static let size = 7
+    public var state: CameraState
+    public var facing: CameraFacing
+    /// Encoded size, as the sensor delivers it (before `rotationDegrees`).
+    public var width: UInt16
+    public var height: UInt16
+    /// Clockwise turn (0, 90, 180, 270) that shows the picture upright for how the tablet is held.
+    public var rotationDegrees: Int
+
+    public init(state: CameraState, facing: CameraFacing = .front, width: UInt16 = 0, height: UInt16 = 0,
+                rotationDegrees: Int = 0) {
+        self.state = state
+        self.facing = facing
+        self.width = width
+        self.height = height
+        self.rotationDegrees = ((rotationDegrees % 360) + 360) % 360 / 90 * 90
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u8(state.rawValue)
+        w.u8(facing.rawValue)
+        w.u16(width)
+        w.u16(height)
+        w.u8(UInt8(rotationDegrees / 90))
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> CameraStatusPayload {
+        var r = ByteReader(data)
+        let state = CameraState(wire: try r.u8())
+        guard r.remaining >= 6 else { return CameraStatusPayload(state: state) }
+        return CameraStatusPayload(state: state, facing: CameraFacing(wire: try r.u8()), width: try r.u16(),
+                                   height: try r.u16(), rotationDegrees: Int(try r.u8() & 3) * 90)
+    }
 }
 
 /// The tablet's microphone as it reports it (`micStatus`).
@@ -353,7 +502,11 @@ public struct ControlFrame: Equatable {
     }
 
     public static func maxPayload(for type: ControlMessageType) -> Int {
-        type == .tcpVideoFrame ? ProtocolConstants.maxTcpVideoPayload : ProtocolConstants.maxTcpPayload
+        switch type {
+        case .tcpVideoFrame: return ProtocolConstants.maxTcpVideoPayload
+        case .cameraFrame: return CameraFramePayload.maxSize
+        default: return ProtocolConstants.maxTcpPayload
+        }
     }
 
     public func encode() -> Data {
@@ -395,7 +548,8 @@ public struct ControlFrame: Equatable {
 // MARK: - Control payloads
 
 public struct HelloPayload: Equatable {
-    /// 10 bytes from v1's first release, plus the optional capabilities byte.
+    /// 10 bytes from v1's first release, plus the optional capabilities byte. `HelloIdentity`
+    /// follows it, and `capabilitiesExt` follows the identity (only the tablet writes those).
     public static let size = 11
     public var udpPort: UInt16
     public var width: UInt16
@@ -404,10 +558,11 @@ public struct HelloPayload: Equatable {
     public var bitrateKbps: UInt16
     public var transport: TransportMode
     public var capabilities: ClientCapabilities
+    public var capabilitiesExt: ClientCapabilitiesExt
 
     public init(
         udpPort: UInt16, width: UInt16, height: UInt16, fps: UInt8, bitrateKbps: UInt16, transport: TransportMode,
-        capabilities: ClientCapabilities = []
+        capabilities: ClientCapabilities = [], capabilitiesExt: ClientCapabilitiesExt = []
     ) {
         self.udpPort = udpPort
         self.width = width
@@ -416,6 +571,7 @@ public struct HelloPayload: Equatable {
         self.bitrateKbps = bitrateKbps
         self.transport = transport
         self.capabilities = capabilities
+        self.capabilitiesExt = capabilitiesExt
     }
 
     public func encode() -> Data {
@@ -438,9 +594,18 @@ public struct HelloPayload: Equatable {
             throw ProtocolError.invalidValue("transport=\(rawTransport)")
         }
         let capabilities = ClientCapabilities(rawValue: r.remaining > 0 ? try r.u8() : 0)
+        var capabilitiesExt: ClientCapabilitiesExt = []
+        if r.remaining > HelloIdentity.idSize {
+            _ = try r.bytes(HelloIdentity.idSize)
+            let nameLen = Int(try r.u8())
+            if r.remaining > nameLen {
+                _ = try r.bytes(nameLen)
+                capabilitiesExt = ClientCapabilitiesExt(rawValue: try r.u8())
+            }
+        }
         return HelloPayload(
             udpPort: udpPort, width: width, height: height, fps: fps, bitrateKbps: bitrate, transport: transport,
-            capabilities: capabilities)
+            capabilities: capabilities, capabilitiesExt: capabilitiesExt)
     }
 }
 

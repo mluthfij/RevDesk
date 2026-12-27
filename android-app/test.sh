@@ -46,7 +46,8 @@ mkdir -p "$OUT"
   src/test/java/com/tabmon/client/QrPayloadTest.java \
   src/test/java/com/tabmon/client/DevicePairingTest.java \
   src/test/java/com/tabmon/client/KeyboardPanTest.java \
-  src/test/java/com/tabmon/client/BluetoothInputTest.java
+  src/test/java/com/tabmon/client/BluetoothInputTest.java \
+  src/test/java/com/tabmon/client/CameraProtocolTest.java
 
 "$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
@@ -59,3 +60,4 @@ mkdir -p "$OUT"
 "$JAVA" -cp "$OUT" com.tabmon.client.DevicePairingTest
 "$JAVA" -cp "$OUT" com.tabmon.client.KeyboardPanTest
 "$JAVA" -cp "$OUT" com.tabmon.client.BluetoothInputTest
+"$JAVA" -cp "$OUT" com.tabmon.client.CameraProtocolTest
