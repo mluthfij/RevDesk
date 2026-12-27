@@ -7,6 +7,12 @@ import TabMonHostLib
 
 /// Owns the embedded `HostSession`, user preferences (never the PIN), permission checks,
 /// and a bounded in-memory log buffer for the menu bar UI. Runs strictly on the main thread.
+extension HostController.Snapshot {
+    /// "TabMon Camera" reaches other apps (the DAL plug-in is allowed to load, or the camera extension
+    /// is installed), so the "Kamera Tablet" window is only a preview.
+    var tabMonCameraReady: Bool { dalPlugin == .ready || cameraExtension == .installed }
+}
+
 final class HostController {
     struct Snapshot: Equatable {
         var host: HostStatus
@@ -193,6 +199,8 @@ final class HostController {
 
     /// Compressed camera samples from the tablet, on the main queue.
     var onCameraSample: ((CMSampleBuffer) -> Void)?
+    /// Opens the "Kamera Tablet" window.
+    var onShowCameraWindow: (() -> Void)?
 
     /// Installs or updates the TabMon Mic driver behind macOS' administrator prompt.
     func installMicDriver() {

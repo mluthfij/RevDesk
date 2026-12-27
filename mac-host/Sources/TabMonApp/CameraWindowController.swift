@@ -4,13 +4,22 @@ import CoreMedia
 import TabMonCore
 
 /// "Kamera Tablet": the tablet's camera, live, while the camera service is on and a tablet that
-/// can send it is connected. Closing the window turns the service off.
+/// can send it is connected.
+///
+/// When "TabMon Camera" carries the camera into other apps, this window is only a preview, like a
+/// webcam's: it opens on request (from the popover) and closing it leaves the camera on. Without
+/// TabMon Camera it is the only place the camera shows: it opens by itself, and closing it turns the
+/// service off.
 final class CameraWindowController: NSWindowController, NSWindowDelegate {
     private let videoView = CameraVideoView()
     private let message = NSTextField(labelWithString: "")
     private let onUserClose: () -> Void
     private var hasFrame = false
     private var displaySize: CGSize?
+    /// The service is on and a tablet that can send its camera is connected.
+    private var isLive = false
+    /// TabMon Camera reaches other apps, so the window is only a preview.
+    private var previewOnly = false
 
     init(onUserClose: @escaping () -> Void) {
         self.onUserClose = onUserClose
@@ -53,6 +62,8 @@ final class CameraWindowController: NSWindowController, NSWindowDelegate {
             hide()
             return
         }
+        isLive = true
+        previewOnly = snapshot.tabMonCameraReady
         if camera.state == .active {
             videoView.orient(rotationDegrees: camera.rotationDegrees, mirrored: camera.facing == .front)
             let turned = camera.rotationDegrees % 180 != 0
@@ -69,7 +80,16 @@ final class CameraWindowController: NSWindowController, NSWindowDelegate {
         case .denied: message.stringValue = "Izinkan TabMon memakai kamera di tablet."
         case .unavailable: message.stringValue = "Tablet tidak bisa membuka kameranya.\nTutup aplikasi lain yang memakai kamera."
         }
-        guard let window, !window.isVisible, !window.isMiniaturized else { return }
+        // A preview waits to be asked for, instead of jumping over the app that uses the camera.
+        guard !previewOnly, let window, !window.isVisible, !window.isMiniaturized else { return }
+        showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Opens the window on request, out of the Dock too.
+    func showPreview() {
+        guard isLive, let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -95,16 +115,18 @@ final class CameraWindowController: NSWindowController, NSWindowDelegate {
 
     /// Tablet gone or service off: keep the setting, just take the window away.
     private func hide() {
+        isLive = false
         hasFrame = false
         videoView.flush()
         window?.orderOut(nil)
     }
 
-    /// Only the close button and ⌘W come here, not the app quitting: those turn the service off.
+    /// Only the close button and ⌘W come here, not the app quitting. A preview just goes away; when the
+    /// window was the only place the camera showed, closing it turns the service off.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         hasFrame = false
         videoView.flush()
-        onUserClose()
+        if !previewOnly { onUserClose() }
         return true
     }
 }

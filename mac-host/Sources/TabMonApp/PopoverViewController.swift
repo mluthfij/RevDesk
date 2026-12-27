@@ -590,7 +590,7 @@ final class PopoverViewController: NSViewController {
         cameraSwitch.target = self
         cameraSwitch.action = #selector(onToggleCamera)
         cameraSwitch.setAccessibilityLabel("Kamera tablet ke Mac")
-        tabletCameraChip.setAction(self, #selector(onNoop))
+        tabletCameraChip.setAction(self, #selector(onShowCameraWindow))
         cameraFacingChip.setAction(self, #selector(onSwitchCameraFacing))
         webcamChip.setAction(self, #selector(onWebcamChip))
 
@@ -736,6 +736,7 @@ final class PopoverViewController: NSViewController {
         cameraSwitch.state = snapshot.cameraEnabled ? .on : .off
         tabletCameraChip.isHidden = !(snapshot.cameraEnabled && connected)
         switch snapshot.host.tabletCamera?.state {
+        case .some(.active) where snapshot.tabMonCameraReady: tabletCameraChip.show(.ok, "Kamera tablet aktif · lihat")
         case .some(.active): tabletCameraChip.show(.ok, "Tampil di jendela \u{201C}Kamera Tablet\u{201D}")
         case .some(.denied): tabletCameraChip.show(.missing, "Izinkan kamera di tablet")
         case .some(.unavailable): tabletCameraChip.show(.missing, "Kamera tablet tidak bisa dibuka")
@@ -1293,6 +1294,7 @@ final class PopoverViewController: NSViewController {
         }
     }
 
+    @objc private func onShowCameraWindow() { controller.onShowCameraWindow?() }
     @objc private func onSwitchCameraFacing() {
         controller.cameraFacing = controller.cameraFacing == .front ? .back : .front
     }
