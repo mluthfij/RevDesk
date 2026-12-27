@@ -174,7 +174,7 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 | **Kontrol sentuh & keyboard** | ya (ubah saat host mati) | Accessibility |
 | **Suara Mac ke tablet** | ya, live | Screen Recording. Tablet tetap memakai tombol **Audio** miliknya; switch ini hanya mengizinkan atau melarang. |
 | **Mic tablet ke Mac** | ya, live | Driver **TabMon Mic** (dipasang sekali; macOS meminta password admin) + izin mikrofon di tablet |
-| **Kamera tablet ke Mac** | ya, live | Izin kamera di tablet. Tampil di jendela **Kamera Tablet**, dan sebagai webcam **TabMon Camera**: di semua aplikasi bila TabMon ditandatangani tim Apple Developer berbayar, atau di Discord dan Chrome lewat plug-in DAL (satu langkah di Recovery) |
+| **Kamera tablet ke Mac** | ya, live | Izin kamera di tablet. Tampil di jendela **Kamera Tablet**, dan sebagai webcam **TabMon Camera**: di semua aplikasi bila TabMon ditandatangani tim Apple Developer berbayar, atau di Discord dan aplikasi lain yang menerima plug-in lewat plug-in DAL (satu langkah di Recovery) |
 
 **Mic tablet ke Mac:**
 - Nyalakan switch **Mic tablet ke Mac**. Bila driver belum ada, TabMon memasangnya ke `/Library/Audio/Plug-Ins/HAL/TabMonMic.driver` dan memulai ulang Core Audio (suara Mac hilang sesaat).
@@ -185,9 +185,12 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 - CLI: `tabmon-host --mic` (driver harus sudah terpasang). Menghapus driver: `sudo rm -rf /Library/Audio/Plug-Ins/HAL/TabMonMic.driver && sudo killall coreaudiod`.
 
 **Kamera tablet ke Mac:**
-- Nyalakan switch **Kamera tablet ke Mac**. Saat tablet tersambung, jendela **Kamera Tablet** muncul di Mac dengan gambar live. Pertama kali, Android menanyakan izin kamera.
+- Nyalakan switch **Kamera tablet ke Mac**. Pertama kali, Android menanyakan izin kamera. Switch itu satu-satunya tombol nyala/mati kamera.
 - Chip **Kamera depan · ganti** berpindah ke kamera belakang dan kembali. Kamera depan ditampilkan seperti cermin.
-- Menutup jendela **Kamera Tablet** mematikan switch-nya. Bila tablet terputus, jendela disembunyikan dan muncul lagi saat tablet tersambung kembali.
+- Jendela **Kamera Tablet** menampilkan gambar live:
+  - Bila TabMon Camera bisa dipakai aplikasi lain (plug-in DAL diizinkan atau Camera Extension terpasang), jendela itu hanya pratinjau seperti pada webcam. Ia tidak muncul sendiri; buka lewat chip **Kamera tablet aktif · lihat** di popover. Menutupnya tidak mematikan kamera.
+  - Tanpa TabMon Camera, jendela itu satu-satunya tempat kamera tampil. Ia muncul sendiri saat kamera aktif, dan menutupnya mematikan switch.
+  - Bila tablet terputus, jendela disembunyikan.
 - Tablet mengirim H.264 1280×720 hingga 30 fps (~2,5 Mbps) lewat kanal kontrol, jadi jalan lewat LAN, USB, VPN, dan Cloudflare (WSS). Bila jaringan tersendat, tablet membuang frame dan mulai lagi dari keyframe.
 - **TabMon Camera** adalah kamera sistem milik TabMon (Camera Extension di `mac-host/CameraExtension/`). Kamera ini muncul di Discord, Zoom, Meet, FaceTime, dan semua aplikasi Mac lain. Selama tablet belum mengirim gambar, kamera ini menampilkan layar petunjuk.
 - Pemasangan TabMon Camera:
@@ -203,8 +206,11 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
     2. Bila diminta, pilih akun admin dan masukkan password-nya.
     3. Buka Utilities → Terminal, jalankan `system-override legacy-camera-plugins-without-sw-camera-indication=on`, lalu `reboot`.
     4. Cek dari macOS: `system-override legacy-camera-plugins-without-sw-camera-indication` harus menulis `= on`.
-  - Setelah itu buka ulang Discord (Settings → Voice & Video → Camera) atau Chrome/Edge, lalu pilih **TabMon Camera**.
-  - Plug-in hanya dimuat oleh aplikasi yang menerima kode tim lain (`disable-library-validation`): **Discord** dan Chrome/Edge (Google Meet di browser). Zoom, FaceTime, Photo Booth, dan Safari menolaknya. Di aplikasi itu, bagikan jendela **Kamera Tablet** sebagai berbagi layar, atau pakai Camera Extension di atas.
+  - Setelah itu buka ulang Discord (Settings → Voice & Video → Camera), lalu pilih **TabMon Camera**.
+  - Plug-in hanya dimuat oleh aplikasi yang menerima kode tim lain (`disable-library-validation`). Dicek di Mac ini pada 2026-12-28 (tanda tangan aplikasi, dan proses uji bertanda tangan tim lain yang tidak melihat TabMon Camera):
+    - Bisa: **Discord**, browser berbasis Firefox (Zen), CapCut.
+    - Tidak bisa: Chrome (semua helper-nya memakai library validation), Safari, aplikasi Zoom, Microsoft Teams, WhatsApp, Telegram, FaceTime, Photo Booth, QuickTime.
+    - Untuk aplikasi itu, bagikan jendela **Kamera Tablet** sebagai berbagi layar, atau pakai Camera Extension di atas (satu-satunya cara untuk semua aplikasi).
   - Konsekuensi override: indikator kamera di menu bar tidak menyala saat TabMon Camera dipakai.
   - TabMon menulis frame 1280×720 BGRA ke `/tmp/com.tabmon.camera.<uid>` (mode 0600), dan plug-in di dalam Discord membacanya pada 30 fps. Tanpa frame baru, kamera menampilkan layar gelap.
   - Memeriksa plug-in termuat: `log show --last 10m --predicate 'subsystem == "com.tabmon.camera.dal"'` menulis `TabMon Camera loaded in …`, lalu `started in …` saat aplikasi menyalakan kamera.
@@ -452,7 +458,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 ## Batasan yang diketahui
 
 - **TabMon Camera** butuh akun Apple Developer Program berbayar. macOS 14 ke atas hanya menerima kamera virtual berupa *Camera Extension* (System Extension), dan Xcode menolak kapabilitas itu untuk *Personal Team* ("Personal development teams … do not support the System Extension capability"). Dengan Personal Team, `build-app.sh` melewati ekstensi itu.
-  - Penggantinya, plug-in DAL, butuh satu langkah di Recovery dan hanya termuat di Discord dan Chrome/Edge (lihat **Kamera tablet ke Mac**).
+  - Penggantinya, plug-in DAL, butuh satu langkah di Recovery dan hanya termuat di aplikasi yang menerima plug-in, seperti Discord. Chrome, Safari, Zoom, Teams, WhatsApp, Telegram, dan FaceTime menolaknya (lihat **Kamera tablet ke Mac**).
   - MatePad (Android 12) tidak punya mode webcam USB (UVC); fungsi USB-nya hanya HiSuite, MTP, dan mass storage.
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
 - Izin Screen Recording, Local Network, dan Accessibility harus diberikan manusia, sekali saja.
