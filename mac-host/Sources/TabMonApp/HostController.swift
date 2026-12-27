@@ -32,6 +32,7 @@ final class HostController {
         var micInstalling: Bool
         var cameraEnabled: Bool
         var cameraFacing: CameraFacing
+        var cameraExtension: CameraExtensionInstaller.State
         var lastError: String?
     }
 
@@ -142,6 +143,7 @@ final class HostController {
         set {
             defaults.set(newValue, forKey: DefaultsKey.camera)
             session?.setCameraEnabled(newValue)
+            if newValue { cameraInstaller.activate() }
             emit()
         }
     }
@@ -154,6 +156,9 @@ final class HostController {
             emit()
         }
     }
+
+    /// Puts "TabMon Camera" (the tablet camera for every Mac app) into macOS.
+    let cameraInstaller = CameraExtensionInstaller()
 
     /// Compressed camera samples from the tablet, on the main queue.
     var onCameraSample: ((CMSampleBuffer) -> Void)?
@@ -250,6 +255,7 @@ final class HostController {
             micInstalling: micInstalling,
             cameraEnabled: cameraEnabled,
             cameraFacing: cameraFacing,
+            cameraExtension: cameraInstaller.state,
             lastError: lastError
         )
     }
@@ -337,6 +343,8 @@ final class HostController {
             self.emit()
         }
         newSession.onCameraSample = { [weak self] sample in self?.onCameraSample?(sample) }
+        cameraInstaller.onChange = { [weak self] in self?.emit() }
+        if cameraEnabled { cameraInstaller.activate() }
         newSession.onFatalError = { [weak self, weak newSession] message in
             guard let self, let newSession, self.session === newSession else { return }
             self.lastError = message

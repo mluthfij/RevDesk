@@ -99,6 +99,8 @@ public struct HostStatus: Equatable, Sendable {
     public var tabletMic: MicState?
     /// The connected tablet's camera; nil when no tablet is connected or its app cannot send one.
     public var tabletCamera: CameraStatusPayload?
+    /// "TabMon Camera", which carries the tablet camera into Discord, Zoom and FaceTime.
+    public var virtualCamera: VirtualCameraSink.State = .unavailable
     /// The Mac's sound is playing on the tablet right now.
     public var systemAudioActive = false
 
@@ -163,6 +165,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private var cameraFacing: CameraFacing
     private let cameraQueue = DispatchQueue(label: "tabmon.camera")
     private let cameraFeed = CameraFeed()
+    private let virtualCamera = VirtualCameraSink()
+    /// cameraQueue's copy of the tablet's rotation, for the virtual camera.
+    private var cameraRotation = 0
     /// Decoded-ready camera samples for the "Kamera Tablet" window, on the main queue.
     public var onCameraSample: ((CMSampleBuffer) -> Void)?
     private var generation = 0
@@ -376,7 +381,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     }
 
     private func refreshCameraRequest() {
-        cameraQueue.async { self.cameraFeed.reset() }
+        resetCameraPipeline()
         guard let client, client.request.hello.capabilitiesExt.contains(.camera) else { return }
         server.sendCameraRequest(CameraRequestPayload(enabled: cameraEnabled, facing: cameraFacing),
                                  sessionId: client.sessionId)
@@ -386,8 +391,31 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
     }
 
+    private func resetCameraPipeline() {
+        cameraQueue.async {
+            self.cameraFeed.reset()
+            self.virtualCamera.stop()
+            let state = self.virtualCamera.refresh(force: true)
+            DispatchQueue.main.async { self.virtualCameraChanged(state) }
+        }
+    }
+
+    private func virtualCameraChanged(_ state: VirtualCameraSink.State) {
+        guard status.virtualCamera != state else { return }
+        status.virtualCamera = state
+        switch state {
+        case .sending: Log.info("Kamera tablet dikirim ke \"\(VirtualCameraSink.deviceName)\": pilih kamera itu di Discord/Zoom.")
+        case .unavailable: Log.info("\(VirtualCameraSink.deviceName) belum terpasang: izinkan di System Settings → Camera Extensions.")
+        case .ready: break
+        }
+        emitStatus()
+    }
+
     private func cameraStatusChanged(_ camera: CameraStatusPayload, sessionId: UInt64) {
         guard client?.sessionId == sessionId else { return }
+        let rotation = camera.rotationDegrees
+        cameraQueue.async { self.cameraRotation = rotation }
+        if camera.state != .active { resetCameraPipeline() }
         let was = status.tabletCamera?.state
         status.tabletCamera = camera
         if camera.state != was {
@@ -645,7 +673,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         micPlayer.stop()
         status.tabletMic = nil
         status.tabletCamera = nil
-        cameraQueue.async { self.cameraFeed.reset() }
+        resetCameraPipeline()
         status.systemAudioActive = false
         status.clientIP = nil
         status.activeDeviceId = nil
@@ -1290,6 +1318,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraFrame frame: CameraFramePayload) {
         cameraQueue.async {
             guard let sample = self.cameraFeed.sampleBuffer(for: frame) else { return }
+            let before = self.virtualCamera.state
+            self.virtualCamera.push(sample, rotationDegrees: self.cameraRotation)
+            let after = self.virtualCamera.state
+            if after != before { DispatchQueue.main.async { self.virtualCameraChanged(after) } }
             DispatchQueue.main.async {
                 guard self.client?.sessionId == sessionId, self.cameraEnabled else { return }
                 self.onCameraSample?(sample)

@@ -69,6 +69,7 @@ final class PopoverViewController: NSViewController {
     private let cameraSwitch = NSSwitch()
     private let tabletCameraChip = ChipButton()
     private let cameraFacingChip = ChipButton()
+    private let webcamChip = ChipButton()
     private let micInputChip = ChipButton()
 
     // Settings
@@ -591,6 +592,7 @@ final class PopoverViewController: NSViewController {
         cameraSwitch.setAccessibilityLabel("Kamera tablet ke Mac")
         tabletCameraChip.setAction(self, #selector(onNoop))
         cameraFacingChip.setAction(self, #selector(onSwitchCameraFacing))
+        webcamChip.setAction(self, #selector(onWebcamChip))
 
         screenChip.setAction(self, #selector(onGrantScreen))
         localNetChip.setAction(self, #selector(onOpenLocalNetwork))
@@ -615,7 +617,7 @@ final class PopoverViewController: NSViewController {
             makeServiceRow(icon: "mic", title: "Mic tablet ke Mac", trailing: micSwitch,
                            chips: [micDriverChip, tabletMicChip, micInputChip]),
             makeServiceRow(icon: "camera", title: "Kamera tablet ke Mac", trailing: cameraSwitch,
-                           chips: [tabletCameraChip, cameraFacingChip]),
+                           chips: [tabletCameraChip, cameraFacingChip, webcamChip]),
             makeSeparator(),
         ])
         stack.orientation = .vertical
@@ -741,6 +743,20 @@ final class PopoverViewController: NSViewController {
         case .none: tabletCameraChip.show(.neutral, "Perbarui aplikasi TabMon di tablet")
         }
         cameraFacingChip.isHidden = !snapshot.cameraEnabled
+        webcamChip.isHidden = !snapshot.cameraEnabled
+        switch snapshot.cameraExtension {
+        case .notBundled: webcamChip.show(.neutral, "TabMon Camera butuh akun Apple Developer")
+        case .notInApplications: webcamChip.show(.missing, "Pindahkan TabMon ke Applications")
+        case .installing: webcamChip.show(.neutral, "Memasang TabMon Camera…")
+        case .needsApproval: webcamChip.show(.missing, "Izinkan TabMon Camera di System Settings")
+        case .failed(let reason): webcamChip.show(.missing, "TabMon Camera: \(reason)")
+        case .idle, .installed:
+            switch snapshot.host.virtualCamera {
+            case .sending: webcamChip.show(.ok, "Pilih \u{201C}TabMon Camera\u{201D} di Discord/Zoom")
+            case .ready: webcamChip.show(.info, "TabMon Camera siap")
+            case .unavailable: webcamChip.show(.neutral, "Menunggu TabMon Camera…")
+            }
+        }
         cameraFacingChip.show(.info, snapshot.cameraFacing == .front ? "Kamera depan · ganti" : "Kamera belakang · ganti")
     }
 
@@ -1226,6 +1242,14 @@ final class PopoverViewController: NSViewController {
     @objc private func onToggleSystemAudio() { controller.systemAudioEnabled = systemAudioSwitch.state == .on }
     @objc private func onToggleMic() { controller.micEnabled = micSwitch.state == .on }
     @objc private func onToggleCamera() { controller.cameraEnabled = cameraSwitch.state == .on }
+    @objc private func onWebcamChip() {
+        switch controller.cameraInstaller.state {
+        case .needsApproval: controller.cameraInstaller.openSettings()
+        case .failed, .idle: controller.cameraInstaller.activate()
+        default: break
+        }
+    }
+
     @objc private func onSwitchCameraFacing() {
         controller.cameraFacing = controller.cameraFacing == .front ? .back : .front
     }
