@@ -162,6 +162,8 @@ final class HostController {
 
     /// Compressed camera samples from the tablet, on the main queue.
     var onCameraSample: ((CMSampleBuffer) -> Void)?
+    /// Brings the "Kamera Tablet" window forward.
+    var onShowCameraWindow: (() -> Void)?
 
     /// Installs or updates the TabMon Mic driver behind macOS' administrator prompt.
     func installMicDriver() {

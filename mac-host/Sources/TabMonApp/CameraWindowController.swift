@@ -11,6 +11,8 @@ final class CameraWindowController: NSWindowController, NSWindowDelegate {
     private let onUserClose: () -> Void
     private var hasFrame = false
     private var displaySize: CGSize?
+    /// The service is on and a tablet that can send its camera is connected.
+    private var isLive = false
 
     init(onUserClose: @escaping () -> Void) {
         self.onUserClose = onUserClose
@@ -53,6 +55,7 @@ final class CameraWindowController: NSWindowController, NSWindowDelegate {
             hide()
             return
         }
+        isLive = true
         if camera.state == .active {
             videoView.orient(rotationDegrees: camera.rotationDegrees, mirrored: camera.facing == .front)
             let turned = camera.rotationDegrees % 180 != 0
@@ -93,8 +96,17 @@ final class CameraWindowController: NSWindowController, NSWindowDelegate {
         window.setFrame(frame.offsetBy(dx: 0, dy: window.frame.height - frame.height), display: true)
     }
 
+    /// Out of the Dock and in front: Discord and other apps cannot share a minimized window.
+    func bringForward() {
+        guard isLive, let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     /// Tablet gone or service off: keep the setting, just take the window away.
     private func hide() {
+        isLive = false
         hasFrame = false
         videoView.flush()
         window?.orderOut(nil)
