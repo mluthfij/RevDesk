@@ -174,7 +174,7 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 | **Kontrol sentuh & keyboard** | ya (ubah saat host mati) | Accessibility |
 | **Suara Mac ke tablet** | ya, live | Screen Recording. Tablet tetap memakai tombol **Audio** miliknya; switch ini hanya mengizinkan atau melarang. |
 | **Mic tablet ke Mac** | ya, live | Driver **TabMon Mic** (dipasang sekali; macOS meminta password admin) + izin mikrofon di tablet |
-| **Kamera tablet ke Mac** | ya, live | Izin kamera di tablet. Gambar tampil di jendela **Kamera Tablet** (belum sebagai webcam, lihat Batasan) |
+| **Kamera tablet ke Mac** | ya, live | Izin kamera di tablet. Tampil di jendela **Kamera Tablet**, dan sebagai webcam **TabMon Camera** bila TabMon ditandatangani tim Apple Developer berbayar |
 
 **Mic tablet ke Mac:**
 - Nyalakan switch **Mic tablet ke Mac**. Bila driver belum ada, TabMon memasangnya ke `/Library/Audio/Plug-Ins/HAL/TabMonMic.driver` dan memulai ulang Core Audio (suara Mac hilang sesaat).
@@ -189,7 +189,14 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 - Chip **Kamera depan · ganti** berpindah ke kamera belakang dan kembali. Kamera depan ditampilkan seperti cermin.
 - Menutup jendela **Kamera Tablet** mematikan switch-nya. Bila tablet terputus, jendela disembunyikan dan muncul lagi saat tablet tersambung kembali.
 - Tablet mengirim H.264 1280×720 hingga 30 fps (~2,5 Mbps) lewat kanal kontrol, jadi jalan lewat LAN, USB, VPN, dan Cloudflare (WSS). Bila jaringan tersendat, tablet membuang frame dan mulai lagi dari keyframe.
-- Untuk rapat: bagikan jendela **Kamera Tablet** di Zoom/Meet, atau tangkap jendela itu di OBS lalu pakai **OBS Virtual Camera**.
+- **TabMon Camera** adalah kamera sistem milik TabMon (Camera Extension di `mac-host/CameraExtension/`). Kamera ini muncul di Discord, Zoom, Meet, FaceTime, dan semua aplikasi Mac lain. Selama tablet belum mengirim gambar, kamera ini menampilkan layar petunjuk.
+- Pemasangan TabMon Camera:
+  1. Apple ID di Xcode harus anggota **Apple Developer Program** berbayar. Masuk di Xcode → Settings → Accounts.
+  2. Jalankan `mac-host/build-app.sh`. Script memakai tim berbayar pertama yang dikenal Xcode (atau `TABMON_TEAM=<team id>`), lalu Xcode membuat profil penandatanganannya. Langkah `[3c/4]` harus menulis `disertakan`.
+  3. Salin `mac-host/build/TabMon.app` ke `/Applications` dan buka dari sana. macOS hanya memasang ekstensi dari folder itu.
+  4. Nyalakan **Kamera tablet ke Mac**. Saat chip menulis **Izinkan TabMon Camera di System Settings**, klik chip itu, lalu aktifkan TabMon Camera di General → Login Items & Extensions → Camera Extensions.
+  5. Di Discord (Settings → Voice & Video → Camera) atau aplikasi lain, pilih **TabMon Camera**.
+- Hanya TabMon (signing ID `com.tabmon.host`) yang boleh mengirim gambar ke TabMon Camera; aplikasi lain ditolak.
 - **Izinkan kamera di tablet** berarti izinnya ditolak: aktifkan di Settings → Apps → TabMon → Permissions, lalu sambung ulang. **Kamera tablet tidak bisa dibuka** biasanya berarti aplikasi lain di tablet sedang memakai kamera.
 - Tablet dengan aplikasi TabMon lama tidak mengumumkan kamera, sehingga Mac tidak memintanya.
 
@@ -432,7 +439,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 
 ## Batasan yang diketahui
 
-- Kamera tablet belum muncul sebagai **webcam** di FaceTime, Zoom, atau Meet. macOS 14 ke atas hanya menerima kamera virtual berupa *Camera Extension* (System Extension), dan Apple hanya mengizinkan kapabilitas itu untuk akun Apple Developer Program berbayar. Xcode menolaknya untuk *Personal Team* ("Personal development teams … do not support the System Extension capability"). Sampai ada akun berbayar, gambar kamera tampil di jendela **Kamera Tablet**.
+- **TabMon Camera** butuh akun Apple Developer Program berbayar. macOS 14 ke atas hanya menerima kamera virtual berupa *Camera Extension* (System Extension), dan Xcode menolak kapabilitas itu untuk *Personal Team* ("Personal development teams … do not support the System Extension capability"). Dengan Personal Team, `build-app.sh` melewati ekstensi itu, dan kamera tablet hanya tampil di jendela **Kamera Tablet**.
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
 - Izin Screen Recording, Local Network, dan Accessibility harus diberikan manusia, sekali saja.
 - Pilihan Extend atau Share entire screen juga harus diberikan manusia, tetapi setiap kali host dijalankan, karena macOS tidak mengingatnya untuk layar virtual.
