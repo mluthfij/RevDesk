@@ -745,17 +745,7 @@ final class PopoverViewController: NSViewController {
         cameraFacingChip.isHidden = !snapshot.cameraEnabled
         webcamChip.isHidden = !snapshot.cameraEnabled
         switch snapshot.cameraExtension {
-        case .notBundled where snapshot.dalInstalling: webcamChip.show(.neutral, "Memasang TabMon Camera…")
-        case .notBundled where snapshot.dalPlugin == .notInstalled:
-            webcamChip.show(.missing, "Pasang TabMon Camera untuk Discord")
-        case .notBundled where snapshot.dalPlugin == .blocked:
-            webcamChip.show(.missing, "TabMon Camera: izinkan sekali di Recovery (klik)")
-        case .notBundled:
-            if snapshot.host.virtualCamera == .sending {
-                webcamChip.show(.ok, "Discord/Chrome: pilih \u{201C}TabMon Camera\u{201D}")
-            } else {
-                webcamChip.show(.info, "TabMon Camera siap (Discord, Chrome)")
-            }
+        case .notBundled: webcamChip.show(.neutral, "TabMon Camera butuh akun Apple Developer")
         case .notInApplications: webcamChip.show(.missing, "Pindahkan TabMon ke Applications")
         case .installing: webcamChip.show(.neutral, "Memasang TabMon Camera…")
         case .needsApproval: webcamChip.show(.missing, "Izinkan TabMon Camera di System Settings")
@@ -1253,42 +1243,10 @@ final class PopoverViewController: NSViewController {
     @objc private func onToggleMic() { controller.micEnabled = micSwitch.state == .on }
     @objc private func onToggleCamera() { controller.cameraEnabled = cameraSwitch.state == .on }
     @objc private func onWebcamChip() {
-        if controller.cameraInstaller.state == .notBundled {
-            switch controller.dalPlugin {
-            case .notInstalled: controller.installDalPlugin()
-            case .blocked: showRecoverySteps()
-            case .ready: break
-            }
-            return
-        }
         switch controller.cameraInstaller.state {
         case .needsApproval: controller.cameraInstaller.openSettings()
         case .failed, .idle: controller.cameraInstaller.activate()
         default: break
-        }
-    }
-
-    /// macOS loads third-party camera plug-ins only after a one-time override set in Recovery.
-    private func showRecoverySteps() {
-        let alert = NSAlert()
-        alert.messageText = "Izinkan plug-in kamera (sekali saja)"
-        alert.informativeText = """
-            macOS baru memuat TabMon Camera setelah satu pengaturan diubah dari Recovery:
-
-            1. Matikan Mac. Tekan dan tahan tombol power sampai muncul "Loading startup options", pilih Options, lalu Continue.
-            2. Buka menu Utilities → Terminal.
-            3. Ketik perintah di bawah, tekan Return, dan masukkan password bila diminta:
-               \(DalCameraPlugin.recoveryCommand)
-            4. Ketik reboot, lalu Return.
-
-            Setelah itu TabMon Camera muncul di Discord dan Chrome. Indikator kamera di menu bar tidak menyala untuk kamera ini.
-            """
-        alert.addButton(withTitle: "Salin perintah")
-        alert.addButton(withTitle: "Tutup")
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(DalCameraPlugin.recoveryCommand, forType: .string)
         }
     }
 

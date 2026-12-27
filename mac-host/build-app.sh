@@ -70,9 +70,6 @@ rm -rf "$ICONSET"
 echo "[3b/4] Build TabMon Mic driver (installed from the menu when the mic service is turned on)"
 Drivers/TabMonMic/build-driver.sh "$PWD/$APP_BUNDLE/Contents/Resources"
 
-echo "[3b2/4] Build TabMon Camera DAL plug-in (installed from the menu when the camera service is turned on)"
-Drivers/TabMonCamera/build-plugin.sh "$PWD/$APP_BUNDLE/Contents/Resources"
-
 echo "[3c/4] TabMon Camera (camera extension; needs a paid Apple Developer Program team)"
 # A system extension is signed with a provisioning profile that Personal Teams cannot get. The
 # first paid team Xcode knows is used (override with TABMON_TEAM); without one TabMon is built

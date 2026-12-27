@@ -37,10 +37,6 @@ public final class VirtualCameraSink {
     private var transfer: VTPixelTransferSession?
     private var outputPool: CVPixelBufferPool?
     private var lastLookup = Date.distantPast
-    private var extensionFound = false
-    /// The DAL plug-in (DalFrameWriter.swift) gets the same frames when it is installed.
-    private var dalInstalled = false
-    private let dal = DalFrameWriter()
     private var rotationDegrees = 0
 
     public init() {}
@@ -51,18 +47,15 @@ public final class VirtualCameraSink {
         guard queue == nil else { return state }
         if !force, Date().timeIntervalSince(lastLookup) < 3 { return state }
         lastLookup = Date()
-        extensionFound = Self.findDevice() != nil
-        dalInstalled = DalCameraPlugin.isInstalled
-        if state == .sending, dalInstalled { return state }
-        state = extensionFound || dalInstalled ? .ready : .unavailable
+        state = Self.findDevice() != nil ? .ready : .unavailable
         return state
     }
 
     /// One compressed camera sample (from `CameraFeed`); rotationDegrees turns it upright.
     public func push(_ sample: CMSampleBuffer, rotationDegrees: Int) {
-        refresh()
-        if queue == nil, extensionFound { _ = start() }
-        guard queue != nil || dalInstalled else { return }
+        if queue == nil {
+            guard refresh() == .ready, start() else { return }
+        }
         self.rotationDegrees = rotationDegrees
         guard let format = CMSampleBufferGetFormatDescription(sample) else { return }
         if decoder == nil || !(decoderFormat.map { CMFormatDescriptionEqual($0, otherFormatDescription: format) } ?? false) {
@@ -78,7 +71,6 @@ public final class VirtualCameraSink {
 
     /// The tablet stopped sending: the extension's placeholder takes over again.
     public func stop() {
-        dal.stop()
         if queue != nil {
             CMIODeviceStopStream(deviceID, streamID)
             queue = nil
@@ -125,12 +117,8 @@ public final class VirtualCameraSink {
     }
 
     private func send(_ decoded: CVImageBuffer) {
-        guard let image = rotated(decoded).flatMap(fitted) else { return }
-        if dalInstalled {
-            dal.write(image)
-            state = .sending
-        }
         guard let queue else { return }
+        guard let image = rotated(decoded).flatMap(fitted) else { return }
         guard CMSimpleQueueGetCount(queue) < CMSimpleQueueGetCapacity(queue) else { return }
         var format: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(

@@ -33,8 +33,6 @@ final class HostController {
         var cameraEnabled: Bool
         var cameraFacing: CameraFacing
         var cameraExtension: CameraExtensionInstaller.State
-        var dalPlugin: DalCameraPlugin.State
-        var dalInstalling: Bool
         var lastError: String?
     }
 
@@ -145,11 +143,7 @@ final class HostController {
         set {
             defaults.set(newValue, forKey: DefaultsKey.camera)
             session?.setCameraEnabled(newValue)
-            if newValue {
-                cameraInstaller.activate()
-                refreshDalPlugin()
-                if cameraInstaller.state == .notBundled, dalPlugin == .notInstalled { installDalPlugin() }
-            }
+            if newValue { cameraInstaller.activate() }
             emit()
         }
     }
@@ -165,31 +159,6 @@ final class HostController {
 
     /// Puts "TabMon Camera" (the tablet camera for every Mac app) into macOS.
     let cameraInstaller = CameraExtensionInstaller()
-
-    /// The free route to "TabMon Camera": the DAL plug-in (Discord, Chrome, OBS).
-    private(set) lazy var dalPlugin = DalCameraPlugin.state()
-    private var dalInstalling = false
-
-    func refreshDalPlugin() {
-        dalPlugin = DalCameraPlugin.state()
-        emit()
-    }
-
-    /// Installs or updates the TabMon Camera plug-in behind macOS' administrator prompt.
-    func installDalPlugin() {
-        guard !dalInstalling else { return }
-        dalInstalling = true
-        lastError = nil
-        emit()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let error = DalCameraPlugin.install()
-            DispatchQueue.main.async {
-                self.dalInstalling = false
-                if let error { self.lastError = error }
-                self.refreshDalPlugin()
-            }
-        }
-    }
 
     /// Compressed camera samples from the tablet, on the main queue.
     var onCameraSample: ((CMSampleBuffer) -> Void)?
@@ -287,8 +256,6 @@ final class HostController {
             cameraEnabled: cameraEnabled,
             cameraFacing: cameraFacing,
             cameraExtension: cameraInstaller.state,
-            dalPlugin: dalPlugin,
-            dalInstalling: dalInstalling,
             lastError: lastError
         )
     }
