@@ -94,7 +94,7 @@ tekan Ctrl+C: layar virtual dilepas dan jendela kembali ke layar MacBook. Opsi l
    - Tablet tetap jalan lewat TCP, tetapi TCP lebih mudah tersendat saat Wi-Fi kehilangan paket.
 3. **Pilih cara memakai layar "TabMon SM-T285".** macOS menahan setiap layar baru dalam keadaan mati sampai Anda memilih mode. Ini titik persetujuan macOS dan tidak di-bypass oleh host.
    - **Extend / Perluas:** tablet menjadi layar tambahan dengan desktopnya sendiri. Ini cara pakai yang biasa.
-   - **Share entire screen (mirror):** tablet menampilkan salinan seluruh layar Mac. Mac tetap di resolusinya sendiri. Karena bentuk layarnya berbeda, gambar di tablet diperkecil dengan bar hitam tipis di kiri dan kanan.
+   - **Share entire screen (mirror):** tablet menampilkan salinan seluruh layar Mac. Mac tetap di resolusinya sendiri. Karena bentuk layarnya berbeda, gambar Mac diregang sedikit supaya memenuhi tablet tanpa bar hitam: layar 1512×982 tampil sekitar 4% lebih lebar.
      - macOS sendiri menjadikan tablet sebagai sumber mirror, sehingga Mac turun ke 1280×800.
      - Host membalik mirror itu sekitar 2 detik setelah dipilih, supaya tablet yang mengikuti Mac.
    - Bila pilihan tidak muncul, buka System Settings → Displays, pilih "TabMon SM-T285", lalu pilih cara memakainya di sana.
@@ -200,8 +200,7 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 
 - Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
 - Posisi sentuhan dipetakan ke layar "TabMon SM-T285".
-  - Dalam mode mirror (Share entire screen), posisi dipetakan ke layar Mac yang tampil di tablet, jadi sentuhan mendarat di titik yang terlihat.
-  - Sentuhan di bar hitam menempel ke tepi layar Mac.
+  - Dalam mode mirror (Share entire screen), seluruh tablet mewakili seluruh layar Mac, jadi sentuhan mendarat di titik yang terlihat.
 - Sampel sentuhan dikirim begitu datang dari panel sentuh, tanpa menunggu frame layar berikutnya.
 - **Swipe 3 jari mengikuti jari (macOS 27):** seperti di trackpad Mac, Space dan Mission Control bergerak bersama jari, bukan melompat sekali. Arahnya terkunci di awal (mendatar atau tegak). Saat jari diangkat, swipe **jadi** kalau sudah digeser ≥ 30% lebar/tinggi layar atau di-*flick* ke arah itu, dan **kembali** kalau dilepas di tengah atau ditarik balik. Swipe berlaku untuk layar TabMon, karena kursor dibawa ke sana di awal swipe. Host di macOS lama, atau host versi lama, tetap memakai cara sebelumnya: `Ctrl+↑/↓/←/→` sekali per swipe. Event *dock swipe* yang dipakai tidak didokumentasikan Apple, jadi bisa berubah di versi macOS berikutnya.
 - Belum didukung: klik tengah.
