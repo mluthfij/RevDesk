@@ -80,6 +80,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int MAX_TOUCH_POINTERS = 10;
     private static final int REQ_SCAN_QR = 201;
     private static final int REQ_MIC_PERMISSION = 202;
+    private static final int REQ_CAMERA_PERMISSION = 203;
     private static final float ZOOM_MIN = 1.0f;
     /** A touch older than this is no longer what the keyboard is for: do not follow it. */
     private static final long KBD_FOLLOW_TOUCH_MS = 60_000;
@@ -220,6 +221,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean micWanted;
     /** Android's permission dialog pauses this activity; the stream must survive it. */
     private boolean micPermissionDialogOpen;
+    private CameraStreamer cameraStreamer;
+    /** What the Mac last asked of the camera while it wants it on; null when off. */
+    private Protocol.CameraRequest cameraWanted;
+    private boolean cameraPermissionAsked;
+    private boolean cameraPermissionDialogOpen;
     /** Asked once per app run: a refusal is not asked again on every reconnect. */
     private boolean micPermissionAsked;
     private int micState = Protocol.MIC_OFF;
@@ -356,6 +362,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         control = new ControlClient(PRIORITIES);
         control.setPairingKeys(new PairingKeysImpl());
         control.setMicSupported(true);
+        control.setCameraSupported(getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY));
         receiver = new UdpVideoReceiver(PRIORITIES);
         decoder = new H264DecoderRenderer(this);
         audioPlayer = new AudioPlayer();
@@ -656,8 +663,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     protected void onPause() {
-        if (micPermissionDialogOpen) {
-            super.onPause(); // only Android's microphone dialog is on top: keep streaming
+        if (micPermissionDialogOpen || cameraPermissionDialogOpen) {
+            super.onPause(); // only Android's permission dialog is on top: keep streaming
             return;
         }
         // Nothing streams in the background: free the radio, decoder and the Mac's session.
@@ -1334,6 +1341,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         setVideoPointerHidden(true);
         audioPlayer.stop();
         stopMic(false);
+        stopCamera(false);
         discovery.stop();
         panel.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
@@ -1394,6 +1402,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         gestures.setSwipeTracking(false);
         audioPlayer.stop();
         stopMic(false);
+        stopCamera(false);
         resetZoom();
         kbdFab.setVisibility(View.GONE);
         ui.removeCallbacks(hudTicker);
@@ -2075,6 +2084,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CAMERA_PERMISSION) {
+            cameraPermissionDialogOpen = false;
+            if (!streaming || cameraWanted == null) return;
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startCamera(cameraWanted);
+            } else {
+                sendCameraState(Protocol.CAMERA_DENIED, cameraWanted.facing, 0, 0, 0);
+                Toast.makeText(this, "Izin kamera ditolak: Mac tidak bisa memakai kamera tablet.",
+                        Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if (requestCode != REQ_MIC_PERMISSION) return;
         micPermissionDialogOpen = false;
         if (!streaming || !micWanted) return;
@@ -2104,6 +2125,74 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         });
         setMicState(ok ? Protocol.MIC_ACTIVE : Protocol.MIC_UNAVAILABLE);
+    }
+
+    @Override
+    public void onCameraRequest(final Protocol.CameraRequest request) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming) return;
+                if (!request.enabled) {
+                    stopCamera(true);
+                    return;
+                }
+                cameraWanted = request;
+                if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    startCamera(request);
+                } else if (cameraPermissionAsked) {
+                    sendCameraState(Protocol.CAMERA_DENIED, request.facing, 0, 0, 0);
+                } else {
+                    cameraPermissionAsked = true;
+                    cameraPermissionDialogOpen = true;
+                    Toast.makeText(MainActivity.this, "Mac ingin memakai kamera tablet.", Toast.LENGTH_LONG).show();
+                    requestPermissions(new String[] {android.Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
+                }
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation") // getDefaultDisplay(): getDisplay() needs API 30
+    private void startCamera(final Protocol.CameraRequest request) {
+        if (cameraStreamer == null) cameraStreamer = new CameraStreamer(this);
+        int rotation = getWindowManager().getDefaultDisplay().getRotation() * 90;
+        cameraStreamer.start(request, rotation, new CameraStreamer.Sink() {
+            @Override
+            public boolean onCameraFrame(byte[] payload) {
+                return control.sendCameraFrame(payload);
+            }
+
+            @Override
+            public void onCameraStarted(int width, int height, int rotationDegrees) {
+                sendCameraState(Protocol.CAMERA_ACTIVE, request.facing, width, height, rotationDegrees);
+            }
+
+            @Override
+            public void onCameraFailed() {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (streaming && cameraWanted == request) {
+                            sendCameraState(Protocol.CAMERA_UNAVAILABLE, request.facing, 0, 0, 0);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /** report: tell the Mac (only when it asked, i.e. it knows CAMERA_STATUS). */
+    private void stopCamera(boolean report) {
+        if (cameraStreamer != null) cameraStreamer.stop();
+        Protocol.CameraRequest was = cameraWanted;
+        cameraWanted = null;
+        if (report && streaming) {
+            sendCameraState(Protocol.CAMERA_OFF, was != null ? was.facing : Protocol.CAMERA_FACING_FRONT, 0, 0, 0);
+        }
+    }
+
+    private void sendCameraState(int state, int facing, int width, int height, int rotationDegrees) {
+        control.sendCameraStatus(Protocol.encodeCameraStatus(state, facing, width, height, rotationDegrees));
     }
 
     /** report: tell the Mac (only when it asked, i.e. it knows MIC_STATUS). */
@@ -2233,6 +2322,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 updateLockBadge();
                 gestures.setSwipeTracking(false); // until the host says it follows swipes (INPUT_FEATURES)
                 stopMic(false); // a new session: the Mac asks again if it still wants the microphone
+                stopCamera(false);
                 audioState = session.audioState;
                 if (audioSupported() && audioEnabled) {
                     audioPlayer.start();

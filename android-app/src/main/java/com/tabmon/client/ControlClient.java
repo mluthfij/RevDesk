@@ -67,6 +67,9 @@ public final class ControlClient {
         /** The Mac wants (or no longer wants) this tablet's microphone. Only with setMicSupported(true). */
         default void onMicRequest(boolean enabled) {}
 
+        /** The Mac wants (or no longer wants) this tablet's camera. Only with setCameraSupported(true). */
+        default void onCameraRequest(Protocol.CameraRequest request) {}
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -115,6 +118,8 @@ public final class ControlClient {
     private volatile Connection current;
     private volatile PairingKeys pairingKeys;
     private volatile boolean micSupported;
+    private volatile boolean cameraSupported;
+    private static final int MAX_QUEUED_CAMERA_FRAMES = 4;
     private static final int MAX_QUEUED_MIC_FRAMES = 10;
 
     /** Device keys for remembered Macs. Called on the control thread. */
@@ -310,6 +315,22 @@ public final class ControlClient {
         micSupported = supported;
     }
 
+    /** Declares CAPX_CAMERA in the next HELLO (needs the pairing identity it follows). */
+    public void setCameraSupported(boolean supported) {
+        cameraSupported = supported;
+    }
+
+    /** One camera access unit. False when it was dropped because the link is backed up. */
+    public boolean sendCameraFrame(byte[] payload) {
+        Connection connection = current;
+        return connection != null && connection.sendCamera(payload);
+    }
+
+    public void sendCameraStatus(byte[] payload) {
+        Connection connection = current;
+        if (connection != null) connection.sendInput(Protocol.MSG_CAMERA_STATUS, payload);
+    }
+
     /** One MicEncoder frame; dropped when the link is backed up (a live call beats a late one). */
     public void sendMicFrame(byte[] frame) {
         Connection connection = current;
@@ -365,6 +386,8 @@ public final class ControlClient {
         private volatile int reqBitrateKbps;
         private final int capabilities;
         private final AtomicInteger micQueued = new AtomicInteger();
+        private final AtomicInteger cameraQueued = new AtomicInteger();
+        private final boolean cameraCap = cameraSupported && pairingKeys != null;
         private final Listener listener;
 
         private final Thread reader;
@@ -566,7 +589,13 @@ public final class ControlClient {
             PairingKeys keys = (capabilities & DevicePairing.CAP_PAIRING) != 0 ? pairingKeys : null;
             byte[] hello = Protocol.encodeHello(udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps,
                     preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities);
-            if (keys != null) hello = DevicePairing.appendIdentity(hello, keys.deviceId(), keys.deviceName());
+            if (keys != null) {
+                hello = DevicePairing.appendIdentity(hello, keys.deviceId(), keys.deviceName());
+                if (cameraCap) {
+                    hello = java.util.Arrays.copyOf(hello, hello.length + 1);
+                    hello[hello.length - 1] = (byte) Protocol.CAPX_CAMERA;
+                }
+            }
             write(Protocol.MSG_HELLO, hello);
             long deadline = System.nanoTime() + handshakeTimeout;
             int type = readBefore(frames, deadline);
@@ -707,6 +736,10 @@ public final class ControlClient {
                     boolean micOn = Protocol.decodeMicRequest(payload, length);
                     if (!stopped && (capabilities & Protocol.CAP_MIC) != 0) listener.onMicRequest(micOn);
                     return true;
+                case Protocol.MSG_CAMERA_REQUEST:
+                    Protocol.CameraRequest camera = Protocol.decodeCameraRequest(payload, length);
+                    if (!stopped && cameraCap) listener.onCameraRequest(camera);
+                    return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host berhenti");
                 default:
@@ -766,6 +799,31 @@ public final class ControlClient {
         }
 
         /** About 200 ms of microphone may wait for the socket; older frames are dropped. */
+        boolean sendCamera(final byte[] payload) {
+            if (!authenticated || stopped || !cameraCap) return false;
+            if (cameraQueued.incrementAndGet() > MAX_QUEUED_CAMERA_FRAMES) {
+                cameraQueued.decrementAndGet();
+                return false;
+            }
+            try {
+                writer.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        cameraQueued.decrementAndGet();
+                        try {
+                            write(Protocol.MSG_CAMERA_FRAME, payload);
+                        } catch (IOException e) {
+                            closeSocket();
+                        }
+                    }
+                });
+                return true;
+            } catch (RejectedExecutionException ignored) {
+                cameraQueued.decrementAndGet();
+                return false;
+            }
+        }
+
         void sendMic(final byte[] frame) {
             if (!authenticated || stopped) return;
             if (micQueued.incrementAndGet() > MAX_QUEUED_MIC_FRAMES) {
