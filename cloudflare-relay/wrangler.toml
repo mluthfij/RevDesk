@@ -1,0 +1,13 @@
+# The Worker name is set by deploy.sh (tabmon-relay-<random>) so the workers.dev address is not
+# guessable; this file keeps only what is shared.
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "ROUTE"
+class_name = "Route"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Route"]
