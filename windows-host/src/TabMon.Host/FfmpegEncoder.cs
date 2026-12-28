@@ -17,6 +17,7 @@ public sealed class FfmpegEncoder : VideoEncoderBase
     private readonly string _ffmpeg;
     private readonly Lock _gate = new();
     private readonly Queue<(ulong PtsUs, ulong SubmittedNs)> _pending = new();
+    private readonly System.Collections.Concurrent.ConcurrentBag<byte[]> _readbackBuffers = [];
     private Channel<(Nv12Frame Frame, ulong PtsUs)>? _input;
     private Process? _process;
     private Thread? _writer;
@@ -93,26 +94,41 @@ public sealed class FfmpegEncoder : VideoEncoderBase
     {
         // An IDR cannot be forced in a running ffmpeg; the next periodic keyframe is at most 1 s away.
         TakeForceKeyframe();
-        if (frame is not Nv12Frame nv12 || frame.Width != Width || frame.Height != Height)
+        Channel<(Nv12Frame Frame, ulong PtsUs)>? input;
+        lock (_gate) input = _input;
+        if (input is null) return;
+        var nv12 = frame.Width == Width && frame.Height == Height ? InMemory(frame) : null;
+        if (nv12 is null)
         {
             if (!_warnedFormat)
             {
                 _warnedFormat = true;
-                Log.Warn($"ffmpeg hanya menerima NV12 {Width}x{Height} di memori; frame {frame.GetType().Name} {frame.Width}x{frame.Height} dilewati.");
+                Log.Warn($"ffmpeg butuh NV12 {Width}x{Height}; frame {frame.GetType().Name} {frame.Width}x{frame.Height} dilewati.");
             }
             NoteSkipped(wasForcedKeyframe: false);
             return;
         }
-        Channel<(Nv12Frame Frame, ulong PtsUs)>? input;
-        lock (_gate) input = _input;
-        if (input is null) return;
-        nv12.Retain();
         if (!input.Writer.TryWrite((nv12, ptsUs)))
         {
             // ffmpeg is behind: the frame never reaches the encoder, so no reference is lost.
             nv12.Dispose();
             NoteSkipped(wasForcedKeyframe: false);
         }
+    }
+
+    /// <summary>The frame as CPU NV12 with a reference for the writer: retained as is, or read back (GPU frames).</summary>
+    private Nv12Frame? InMemory(VideoFrame frame)
+    {
+        if (frame is Nv12Frame nv12)
+        {
+            nv12.Retain();
+            return nv12;
+        }
+        var size = Width * Height * 3 / 2;
+        if (!_readbackBuffers.TryTake(out var buffer) || buffer.Length != size) buffer = new byte[size];
+        if (frame.TryCopyNv12(buffer)) return new Nv12Frame(Width, Height, buffer, _readbackBuffers.Add);
+        _readbackBuffers.Add(buffer);
+        return null;
     }
 
     /// <summary>ffmpeg cannot change rate while running: the next frame starts a new one (with an IDR).</summary>

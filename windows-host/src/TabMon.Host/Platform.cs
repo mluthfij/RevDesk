@@ -23,6 +23,13 @@ public abstract class VideoFrame : IDisposable
 
     public int Height { get; }
 
+    /// <summary>
+    /// Copies the picture out as CPU NV12 (Y rows of <see cref="Width"/> bytes, then interleaved CbCr at
+    /// half height) for encoders that work in memory; a GPU frame reads its texture back. False when
+    /// this frame cannot.
+    /// </summary>
+    public virtual bool TryCopyNv12(Span<byte> destination) => false;
+
     public VideoFrame Retain()
     {
         if (Interlocked.Increment(ref _references) <= 1) throw new ObjectDisposedException(GetType().Name);
@@ -56,6 +63,13 @@ public sealed class Nv12Frame : VideoFrame
     }
 
     public byte[] Data { get; }
+
+    public override bool TryCopyNv12(Span<byte> destination)
+    {
+        if (destination.Length < Data.Length) return false;
+        Data.CopyTo(destination);
+        return true;
+    }
 
     protected override void Recycle() => _recycle?.Invoke(Data);
 }
