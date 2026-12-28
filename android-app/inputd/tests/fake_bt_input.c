@@ -1,6 +1,6 @@
 /*
  * Test tool: creates a fake *Bluetooth* mouse + keyboard through /dev/uinput (needs root) and
- * plays a fixed script, so tabmon-inputd and the whole "Kontrol penuh Mac" path can be checked
+ * plays a fixed script, so revdesk-inputd and the whole "Kontrol penuh Mac" path can be checked
  * without a human moving a real mouse. Run by android-app/tools/fake-bt-input.sh.
  *
  * Script: move right 200 counts in 20 reports, left click, right click, middle click, Back,
@@ -65,7 +65,7 @@ int main(void) {
     for (i = 0; i < (int) (sizeof buttons / sizeof buttons[0]); i++) ioctl(fd, UI_SET_KEYBIT, buttons[i]);
     for (i = 0; i < (int) (sizeof keys / sizeof keys[0]); i++) ioctl(fd, UI_SET_KEYBIT, keys[i]);
     memset(&dev, 0, sizeof dev);
-    snprintf(dev.name, UINPUT_MAX_NAME_SIZE, "TabMon fake BT input");
+    snprintf(dev.name, UINPUT_MAX_NAME_SIZE, "RevDesk fake BT input");
     dev.id.bustype = BUS_BLUETOOTH;
     dev.id.vendor = 0x7ab0;
     dev.id.product = 0x0001;
@@ -73,7 +73,7 @@ int main(void) {
         perror("uinput create");
         return 1;
     }
-    printf("fake device created; waiting for tabmon-inputd to grab it\n");
+    printf("fake device created; waiting for revdesk-inputd to grab it\n");
     fflush(stdout);
     sleep(3);
 

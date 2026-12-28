@@ -24,6 +24,6 @@ javac --release 8 -encoding UTF-8 -Xlint:all -Xlint:-options -Werror -cp "$ANDRO
 java -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 23 --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT/classes.jar"
 (cd "$OUT/dex" && jar cf ../probe.jar classes.dex)
 
-"$ADB" push "$OUT/probe.jar" /data/local/tmp/tabmon-touch-probe.jar >/dev/null
-"$ADB" shell "CLASSPATH=/data/local/tmp/tabmon-touch-probe.jar app_process / TouchProbe ${1:-all}"
-"$ADB" shell rm -f /data/local/tmp/tabmon-touch-probe.jar
+"$ADB" push "$OUT/probe.jar" /data/local/tmp/revdesk-touch-probe.jar >/dev/null
+"$ADB" shell "CLASSPATH=/data/local/tmp/revdesk-touch-probe.jar app_process / TouchProbe ${1:-all}"
+"$ADB" shell rm -f /data/local/tmp/revdesk-touch-probe.jar

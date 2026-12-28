@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TabMon</string>
+    <string name="app_name">RevDesk</string>
     <string name="subtitle">Layar kedua MacBook lewat Wi-Fi</string>
     <string name="found_macs">Mac di jaringan ini</string>
-    <string name="searching">Mencari… Pastikan tabmon-host berjalan di Mac dan tablet tersambung ke Wi-Fi yang sama.</string>
+    <string name="searching">Mencari… Pastikan revdesk-host berjalan di Mac dan tablet tersambung ke Wi-Fi yang sama.</string>
     <string name="saved_hosts">Host tersimpan</string>
     <string name="saved_hosts_empty">Belum ada. Isi IP LAN/ZeroTier/WireGuard atau wss:// lalu ketuk Simpan host.</string>
     <string name="save_host">Simpan host ini</string>
-    <string name="public_ip_warning">Alamat ini terlihat seperti IP publik. Video, audio, sentuhan, dan keyboard TabMon dikirim tanpa enkripsi — gunakan ZeroTier atau WireGuard untuk jaringan berbeda.</string>
+    <string name="public_ip_warning">Alamat ini terlihat seperti IP publik. Video, audio, sentuhan, dan keyboard RevDesk dikirim tanpa enkripsi — gunakan ZeroTier atau WireGuard untuk jaringan berbeda.</string>
     <string name="network_mode">Jaringan</string>
     <string name="remote_check">Mode Remote (VPN / lintas jaringan)</string>
     <string name="manual">Atau isi manual</string>
@@ -16,9 +16,9 @@
     <string name="pin_label">PIN</string>
     <string name="pin_label_remote">PIN atau Kunci Remote</string>
     <string name="pin_label_tunnel">Passphrase Tunnel (WSS)</string>
-    <string name="pin_hint">6 digit dari menu TabMon di Mac</string>
+    <string name="pin_hint">6 digit dari menu RevDesk di Mac</string>
     <string name="pin_hint_remote">PIN 6 digit atau passphrase ≥12 karakter</string>
-    <string name="pin_hint_tunnel">Minimal 12 karakter dari TabMon Mac</string>
+    <string name="pin_hint_tunnel">Minimal 12 karakter dari RevDesk Mac</string>
     <string name="tunnel_transport_note">Mode WSS :443 otomatis memakai TCP + TLS (tanpa UDP/VPN).</string>
     <string name="usb_transport_note">Kabel USB: TCP langsung lewat adb reverse (~1 ms, tanpa Wi-Fi).</string>
     <string name="transport">Transport</string>
@@ -42,13 +42,13 @@
     <string name="auto_connect">Sambung otomatis ke Mac terakhir saat aplikasi dibuka</string>
     <string name="paired_macs_empty">Belum ada. Masuk sekali dengan PIN (atau scan QR), lalu tablet tersambung tanpa PIN.</string>
     <string name="usb_connect">Kabel USB</string>
-    <string name="usb_hint">Mode Kabel USB terisi (127.0.0.1). Ketik PIN dari menu TabMon di Mac lalu ketuk Hubungkan, atau scan QR tab USB.</string>
-    <string name="qr_scan_hint">Arahkan kamera ke kode QR di popover TabMon Mac</string>
+    <string name="usb_hint">Mode Kabel USB terisi (127.0.0.1). Ketik PIN dari menu RevDesk di Mac lalu ketuk Hubungkan, atau scan QR tab USB.</string>
+    <string name="qr_scan_hint">Arahkan kamera ke kode QR di popover RevDesk Mac</string>
     <string name="qr_cancel">Tutup</string>
-    <string name="qr_camera_denied">Izin kamera ditolak. Aktifkan izin Kamera untuk TabMon di Pengaturan.</string>
+    <string name="qr_camera_denied">Izin kamera ditolak. Aktifkan izin Kamera untuk RevDesk di Pengaturan.</string>
     <string name="qr_no_camera">Kamera tidak tersedia di perangkat ini.</string>
     <string name="qr_camera_error">Gagal membuka kamera. Coba tutup aplikasi lain yang memakai kamera.</string>
-    <string name="qr_invalid">QR bukan kode pairing TabMon yang valid.</string>
+    <string name="qr_invalid">QR bukan kode pairing RevDesk yang valid.</string>
     <string name="touch_label">Sentuh</string>
     <string name="touch_check">Sentuh layar mengontrol Mac</string>
     <string name="keyboard_check">Aktifkan tombol keyboard virtual</string>
@@ -59,7 +59,7 @@
     <string name="audio_label">Audio</string>
     <string name="audio_check">Putar audio Mac di tablet</string>
     <string name="usage_hint">Ketuk tiga jari membuka info, ganti mode (Trackpad / Sentuh), dan toggle keyboard virtual atau audio. Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja, ketuk = klik, ketuk-lalu-geser = drag. Mode Sentuh: sentuhan langsung di posisi layar.</string>
-    <string name="security_hint">Video, audio, sentuhan, dan teks keyboard dikirim tanpa enkripsi oleh TabMon. Di LAN pakai Wi-Fi tepercaya; di luar LAN/antar negara wajib lewat ZeroTier atau WireGuard.</string>
+    <string name="security_hint">Video, audio, sentuhan, dan teks keyboard dikirim tanpa enkripsi oleh RevDesk. Di LAN pakai Wi-Fi tepercaya; di luar LAN/antar negara wajib lewat ZeroTier atau WireGuard.</string>
     <string name="hud_mode_trackpad">Mode: Trackpad</string>
     <string name="hud_mode_touch">Mode: Sentuh</string>
     <string name="hud_kbd_on">Keyboard: Aktif</string>

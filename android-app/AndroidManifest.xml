@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.tabmon.client"
+    package="com.revdesk.client"
     android:versionCode="1"
     android:versionName="1.0">
 
@@ -11,9 +11,9 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- WifiLock (radio power-save off while streaming). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Optional rear camera for scanning TabMon pairing QR codes. -->
+    <!-- Optional rear camera for scanning RevDesk pairing QR codes. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- The tablet microphone as the Mac's "TabMon Mic" input, recorded only while the Mac asks. -->
+    <!-- The tablet microphone as the Mac's "RevDesk Mic" input, recorded only while the Mac asks. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -27,7 +27,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
-    <!-- SessionService: the session with the Mac stays up while TabMon is out of sight. Android 14+
+    <!-- SessionService: the session with the Mac stays up while RevDesk is out of sight. Android 14+
          also wants the type of each use (the link, and the mic / camera the Mac may be using). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -68,7 +68,7 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/AppTheme" />
         <!-- "Salin ke Mac" in every app's text selection menu and share sheet: the text goes to the Mac's
-             clipboard through the running session. No screen; its own empty task, so TabMon stays put. -->
+             clipboard through the running session. No screen; its own empty task, so RevDesk stays put. -->
         <activity
             android:name=".SendToMacActivity"
             android:excludeFromRecents="true"
@@ -88,7 +88,7 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
-        <!-- Closing TabMon from Recents reaches onTaskRemoved, which ends the session. -->
+        <!-- Closing RevDesk from Recents reaches onTaskRemoved, which ends the session. -->
         <service
             android:name=".SessionService"
             android:exported="false"

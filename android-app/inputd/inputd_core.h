@@ -1,13 +1,13 @@
 /*
- * Pure part of tabmon-inputd: turns Linux input events of one mouse or keyboard into the text
- * lines the TabMon app reads. No system calls, so tests/inputd_core_test.c runs it on the Mac.
+ * Pure part of revdesk-inputd: turns Linux input events of one mouse or keyboard into the text
+ * lines the RevDesk app reads. No system calls, so tests/inputd_core_test.c runs it on the Mac.
  *
  * Lines (one per SYN_REPORT for a mouse, one per key for a keyboard):
  *   M <dx> <dy> <buttons> <wheelV> <wheelH>   buttons: 1 left, 2 right, 4 middle, 8 back, 16 forward
  *   K <linux key code> <0 up | 1 down | 2 repeat>
  */
-#ifndef TABMON_INPUTD_CORE_H
-#define TABMON_INPUTD_CORE_H
+#ifndef REVDESK_INPUTD_CORE_H
+#define REVDESK_INPUTD_CORE_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -46,7 +46,7 @@ void tm_mouse_init(tm_mouse *m);
  */
 size_t tm_feed(tm_mouse *m, int type, int code, int value, char *out, size_t out_size);
 
-/* Button bit for a BTN_* code, 0 if it is not a mouse button TabMon forwards. */
+/* Button bit for a BTN_* code, 0 if it is not a mouse button RevDesk forwards. */
 unsigned tm_button_bit(int code);
 
 #endif

@@ -13,5 +13,5 @@ mkdir -p build/inputd
 "$CC" -O2 -Wall -Wextra -Werror -o build/inputd/fake-bt-input inputd/tests/fake_bt_input.c
 "$ADB" root >/dev/null
 "$ADB" wait-for-device
-"$ADB" push build/inputd/fake-bt-input /data/local/tmp/tabmon-fake-bt-input >/dev/null
-"$ADB" shell "chmod 755 /data/local/tmp/tabmon-fake-bt-input && /data/local/tmp/tabmon-fake-bt-input; rm -f /data/local/tmp/tabmon-fake-bt-input"
+"$ADB" push build/inputd/fake-bt-input /data/local/tmp/revdesk-fake-bt-input >/dev/null
+"$ADB" shell "chmod 755 /data/local/tmp/revdesk-fake-bt-input && /data/local/tmp/revdesk-fake-bt-input; rm -f /data/local/tmp/revdesk-fake-bt-input"

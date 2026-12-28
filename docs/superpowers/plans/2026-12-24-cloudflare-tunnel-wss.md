@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Menambahkan transport WebSocket terenkripsi (`wss://` di port `443`) dan manajemen otomatis **`cloudflared`** (Quick Tunnel & Named Tunnel) agar **TabMon** dapat menghubungkan MacBook Pro M1 Pro dan **SM-T285** (`Android 7.1.2`, API 25) melalui Wi-Fi ketat yang memblokir VPN/UDP (seperti `STARBUCKS WIFI`) tanpa aplikasi VPN di tablet.
+**Goal:** Menambahkan transport WebSocket terenkripsi (`wss://` di port `443`) dan manajemen otomatis **`cloudflared`** (Quick Tunnel & Named Tunnel) agar **RevDesk** dapat menghubungkan MacBook Pro M1 Pro dan **SM-T285** (`Android 7.1.2`, API 25) melalui Wi-Fi ketat yang memblokir VPN/UDP (seperti `STARBUCKS WIFI`) tanpa aplikasi VPN di tablet.
 
 **Architecture:** Listener WebSocket kedua di `ControlServer` mengikat strictly ke `127.0.0.1:<wsPort>` menggunakan `NWProtocolWebSocket` bawaan macOS `Network.framework` (tanpa Bonjour, TCP-only, `RemotePolicy.forMode(remote: true)`). `CloudflareTunnelManager` menjalankan `cloudflared` untuk Quick Tunnel atau Named Tunnel dan menghentikannya bersih saat host berhenti. Di Android, `WebSocketStream.java` murni Java (RFC 6455 + inline RFC 4648 Base64 + TLS hostname verification) membungkus `InputStream`/`OutputStream` sehingga `ControlClient` dan seluruh format wire `TM` dipakai ulang tanpa dependensi pihak ketiga.
 
@@ -31,11 +31,11 @@
 
 ---
 
-### Task 1: `TabMonCore/TunnelConfig.swift` (pure Swift helpers & tests)
+### Task 1: `RevDeskCore/TunnelConfig.swift` (pure Swift helpers & tests)
 
 **Files:**
-- Create: `mac-host/Sources/TabMonCore/TunnelConfig.swift`
-- Test: `mac-host/Tests/TabMonCoreTests/TunnelConfigTests.swift`
+- Create: `mac-host/Sources/RevDeskCore/TunnelConfig.swift`
+- Test: `mac-host/Tests/RevDeskCoreTests/TunnelConfigTests.swift`
 
 **Interfaces:**
 - Consumes: `PairingCrypto.isValidPin(_:)`, `PairingCrypto.isValidSecret(_:)`, `AddressClassifier.normalizeHost(_:)`
@@ -52,25 +52,25 @@
     - `public static func parseTunnelUrl(_ raw: String) -> TunnelEndpoint?`
     - `public static func parseQuickTunnelUrl(from logText: String) -> String?`
 
-- [ ] **Step 1: Write failing test `mac-host/Tests/TabMonCoreTests/TunnelConfigTests.swift`**
+- [ ] **Step 1: Write failing test `mac-host/Tests/RevDeskCoreTests/TunnelConfigTests.swift`**
 
 ```swift
 import XCTest
-@testable import TabMonCore
+@testable import RevDeskCore
 
 final class TunnelConfigTests: XCTestCase {
     func testParseTunnelUrlAcceptsWssAndLoopbackWsOnly() {
-        let wss = TunnelConfig.parseTunnelUrl("  WSS://tabmon.example.com  ")
-        XCTAssertEqual(wss?.host, "tabmon.example.com")
+        let wss = TunnelConfig.parseTunnelUrl("  WSS://revdesk.example.com  ")
+        XCTAssertEqual(wss?.host, "revdesk.example.com")
         XCTAssertEqual(wss?.port, 443)
         XCTAssertEqual(wss?.path, "/")
         XCTAssertEqual(wss?.secure, true)
-        XCTAssertEqual(wss?.urlString, "wss://tabmon.example.com/")
+        XCTAssertEqual(wss?.urlString, "wss://revdesk.example.com/")
 
-        let custom = TunnelConfig.parseTunnelUrl("wss://sub.domain.test:8443/ws/tabmon?v=1")
+        let custom = TunnelConfig.parseTunnelUrl("wss://sub.domain.test:8443/ws/revdesk?v=1")
         XCTAssertEqual(custom?.host, "sub.domain.test")
         XCTAssertEqual(custom?.port, 8443)
-        XCTAssertEqual(custom?.path, "/ws/tabmon?v=1")
+        XCTAssertEqual(custom?.path, "/ws/revdesk?v=1")
         XCTAssertEqual(custom?.secure, true)
 
         let v4Loop = TunnelConfig.parseTunnelUrl("ws://127.0.0.1:47911")
@@ -88,11 +88,11 @@ final class TunnelConfigTests: XCTestCase {
         XCTAssertNil(TunnelConfig.parseTunnelUrl("ws://example.com"))
         XCTAssertNil(TunnelConfig.parseTunnelUrl("ws://1.2.3.4:47911"))
         XCTAssertNil(TunnelConfig.parseTunnelUrl("ws://192.168.1.7:47911"))
-        XCTAssertNil(TunnelConfig.parseTunnelUrl("http://tabmon.example.com"))
-        XCTAssertNil(TunnelConfig.parseTunnelUrl("https://tabmon.example.com"))
+        XCTAssertNil(TunnelConfig.parseTunnelUrl("http://revdesk.example.com"))
+        XCTAssertNil(TunnelConfig.parseTunnelUrl("https://revdesk.example.com"))
         XCTAssertNil(TunnelConfig.parseTunnelUrl("wss://"))
-        XCTAssertNil(TunnelConfig.parseTunnelUrl("wss://user:pass@tabmon.example.com"))
-        XCTAssertNil(TunnelConfig.parseTunnelUrl("wss://tabmon.example.com:99999"))
+        XCTAssertNil(TunnelConfig.parseTunnelUrl("wss://user:pass@revdesk.example.com"))
+        XCTAssertNil(TunnelConfig.parseTunnelUrl("wss://revdesk.example.com:99999"))
     }
 
     func testParseQuickTunnelUrlHandlesBoxBordersAnsiAndTrailingPunctuation() {
@@ -118,7 +118,7 @@ final class TunnelConfigTests: XCTestCase {
         XCTAssertFalse(TunnelConfig.isValidTunnelSecret("short-pass"))
         XCTAssertFalse(TunnelConfig.isValidTunnelSecret(String(repeating: "a", count: 129)))
         XCTAssertFalse(TunnelConfig.isValidTunnelSecret("strong-pass\nline2"))
-        XCTAssertTrue(TunnelConfig.isValidTunnelSecret("tabmon-cafe-2026"))
+        XCTAssertTrue(TunnelConfig.isValidTunnelSecret("revdesk-cafe-2026"))
         XCTAssertTrue(TunnelConfig.isValidTunnelSecret(String(repeating: "z", count: 12)))
     }
 
@@ -140,7 +140,7 @@ final class TunnelConfigTests: XCTestCase {
 Run: `cd mac-host && swift test --filter TunnelConfigTests`
 Expected: FAIL (`cannot find 'TunnelConfig' in scope`).
 
-- [ ] **Step 3: Implement `mac-host/Sources/TabMonCore/TunnelConfig.swift`**
+- [ ] **Step 3: Implement `mac-host/Sources/RevDeskCore/TunnelConfig.swift`**
 
 ```swift
 import Foundation
@@ -251,7 +251,7 @@ Expected: PASS (4/4 tests).
 - [ ] **Step 5: Commit**
 
 ```bash
-git add mac-host/Sources/TabMonCore/TunnelConfig.swift mac-host/Tests/TabMonCoreTests/TunnelConfigTests.swift
+git add mac-host/Sources/RevDeskCore/TunnelConfig.swift mac-host/Tests/RevDeskCoreTests/TunnelConfigTests.swift
 git commit -m "feat(mac-core): add Cloudflare Tunnel URL, passphrase, and log parser"
 ```
 
@@ -260,8 +260,8 @@ git commit -m "feat(mac-core): add Cloudflare Tunnel URL, passphrase, and log pa
 ### Task 2: `ControlServer` Loopback WebSocket Listener & `CloudflareTunnelManager`
 
 **Files:**
-- Modify: `mac-host/Sources/TabMonHostLib/ControlServer.swift`
-- Create: `mac-host/Sources/TabMonHostLib/CloudflareTunnelManager.swift`
+- Modify: `mac-host/Sources/RevDeskHostLib/ControlServer.swift`
+- Create: `mac-host/Sources/RevDeskHostLib/CloudflareTunnelManager.swift`
 
 **Interfaces:**
 - Consumes: `TunnelConfig`, `TunnelMode`, `RemotePolicy`
@@ -277,7 +277,7 @@ git commit -m "feat(mac-core): add Cloudflare Tunnel URL, passphrase, and log pa
 
 - [ ] **Step 1: Update `ControlServer.swift` with loopback WS listener + binary-only transport adapter**
 
-Key exact changes in `mac-host/Sources/TabMonHostLib/ControlServer.swift`:
+Key exact changes in `mac-host/Sources/RevDeskHostLib/ControlServer.swift`:
 1. Add `let viaTunnel: Bool` to `ClientRequest` (default `false` in memberwise init).
 2. Add `private let tunnelPort: UInt16?`, `private let tunnelPolicy = RemotePolicy.forMode(remote: true)`, `private let tunnelRateLimiter = AuthRateLimiter(...)`, and `private var wsListener: NWListener?`.
 3. Add `tunnelPort: UInt16? = nil` parameter to `init(...)` and reject weak secrets when `tunnelPort != nil` via `precondition(TunnelConfig.isValidTunnelSecret(pin), ...)`.
@@ -299,11 +299,11 @@ Key exact changes in `mac-host/Sources/TabMonHostLib/ControlServer.swift`:
 9. In `checkTimeouts()`: check each client against its own `staleAfterNs` / `handshakeTimeoutNs` (`tunnelPolicy` for WS clients, `policy` for TCP clients).
 10. In `stop()`: cancel `wsListener` alongside `listener`.
 
-- [ ] **Step 2: Create `mac-host/Sources/TabMonHostLib/CloudflareTunnelManager.swift`**
+- [ ] **Step 2: Create `mac-host/Sources/RevDeskHostLib/CloudflareTunnelManager.swift`**
 
 ```swift
 import Foundation
-import TabMonCore
+import RevDeskCore
 
 /// Manages a local `cloudflared` child process for Quick Tunnels and Named Tunnels.
 /// Tokens are passed strictly via the `TUNNEL_TOKEN` environment variable, never CLI args or logs.
@@ -317,7 +317,7 @@ public final class CloudflareTunnelManager {
 
     public var onState: ((State) -> Void)?
 
-    private let queue = DispatchQueue(label: "tabmon.cloudflared")
+    private let queue = DispatchQueue(label: "revdesk.cloudflared")
     private var process: Process?
     private var pipe: Pipe?
     private var timeoutWork: DispatchWorkItem?
@@ -518,19 +518,19 @@ Expected: PASS (all existing + Task 1 tests, zero errors).
 - [ ] **Step 4: Commit**
 
 ```bash
-git add mac-host/Sources/TabMonHostLib/ControlServer.swift mac-host/Sources/TabMonHostLib/CloudflareTunnelManager.swift
+git add mac-host/Sources/RevDeskHostLib/ControlServer.swift mac-host/Sources/RevDeskHostLib/CloudflareTunnelManager.swift
 git commit -m "feat(mac-host): add loopback WebSocket listener and CloudflareTunnelManager"
 ```
 
 ---
 
-### Task 3: Wire `HostSession`, CLI (`tabmon-host`), and Menu Bar (`TabMon.app`)
+### Task 3: Wire `HostSession`, CLI (`revdesk-host`), and Menu Bar (`RevDesk.app`)
 
 **Files:**
-- Modify: `mac-host/Sources/TabMonHostLib/HostSession.swift`
-- Modify: `mac-host/Sources/TabMonHost/main.swift`
-- Modify: `mac-host/Sources/TabMonApp/HostController.swift`
-- Modify: `mac-host/Sources/TabMonApp/PopoverViewController.swift`
+- Modify: `mac-host/Sources/RevDeskHostLib/HostSession.swift`
+- Modify: `mac-host/Sources/RevDeskHost/main.swift`
+- Modify: `mac-host/Sources/RevDeskApp/HostController.swift`
+- Modify: `mac-host/Sources/RevDeskApp/PopoverViewController.swift`
 
 **Interfaces:**
 - Consumes: `TunnelMode`, `TunnelConfig`, `CloudflareTunnelManager`, `ControlServer(..., tunnelPort:)`
@@ -538,7 +538,7 @@ git commit -m "feat(mac-host): add loopback WebSocket listener and CloudflareTun
   - `HostConfiguration.tunnelMode: TunnelMode`, `tunnelPort: UInt16`, `tunnelToken: String?`
   - `HostStatus.tunnelState: CloudflareTunnelManager.State`
   - CLI flags: `--tunnel`, `--tunnel-name NAMA`, `--tunnel-token-env`, `--tunnel-port N`, `--tunnel-url wss://...`
-  - `TabMon.app`: toggle `Cloudflare Tunnel (WSS :443)`, baris `WSS` + tombol `Salin URL`
+  - `RevDesk.app`: toggle `Cloudflare Tunnel (WSS :443)`, baris `WSS` + tombol `Salin URL`
 
 - [ ] **Step 1: Update `HostSession.swift`**
 
@@ -550,19 +550,19 @@ git commit -m "feat(mac-host): add loopback WebSocket listener and CloudflareTun
 6. In `start()`: wire `tunnel.onState` to update `status.tunnelState` + `emitStatus()`, and call `tunnel.start(mode: config.tunnelMode, localPort: wsPort, token: config.tunnelToken)` when `config.tunnelMode != .off`.
 7. In `shutdown(completion:)`: call `tunnel.stop()`.
 
-- [ ] **Step 2: Update `TabMonHost/main.swift` CLI flags**
+- [ ] **Step 2: Update `RevDeskHost/main.swift` CLI flags**
 
 1. Add `tunnelMode: TunnelMode = .off`, `tunnelPort: UInt16?`, `tunnelUrl: String?` to `CLIOptions` and `usage`.
 2. Parse `--tunnel` (Quick Tunnel), `--tunnel-name NAMA`, `--tunnel-token-env` (reads `CLOUDFLARED_TUNNEL_TOKEN`), `--tunnel-port N` (`1024...65535`), `--tunnel-url URL` (validates via `TunnelConfig.parseTunnelUrl`). Reject combining multiple tunnel modes.
 3. When `options.tunnelMode != .off`:
    - Force `options.remoteMode = true` (default `30 fps`, `1000 kbps`).
-   - Reject `--pin` (6-digit PIN) with clear error: `"--pin 6 digit tidak boleh dipakai bersama tunnel; gunakan --secret / TABMON_SECRET >= 12 karakter atau biarkan dibuat otomatis."`
-   - If no `--secret` / `TABMON_SECRET`, generate `TunnelConfig.generateTunnelPassphrase()` and print it in the startup banner (never log to file).
+   - Reject `--pin` (6-digit PIN) with clear error: `"--pin 6 digit tidak boleh dipakai bersama tunnel; gunakan --secret / REVDESK_SECRET >= 12 karakter atau biarkan dibuat otomatis."`
+   - If no `--secret` / `REVDESK_SECRET`, generate `TunnelConfig.generateTunnelPassphrase()` and print it in the startup banner (never log to file).
    - Print tunnel mode / local WS port (`127.0.0.1:<wsPort>`).
 
 - [ ] **Step 3: Update `HostController.swift` & `PopoverViewController.swift`**
 
-1. Add `tunnelEnabled: Bool` (`DefaultsKey.tunnelEnabled = "tabmon.tunnelEnabled"`). Never store `CLOUDFLARED_TUNNEL_TOKEN` or passphrase in `UserDefaults`.
+1. Add `tunnelEnabled: Bool` (`DefaultsKey.tunnelEnabled = "revdesk.tunnelEnabled"`). Never store `CLOUDFLARED_TUNNEL_TOKEN` or passphrase in `UserDefaults`.
 2. In `HostController.start()`:
    - If `tunnelEnabled`:
      - Ensure `pin` passes `TunnelConfig.isValidTunnelSecret(pin)`, else auto-generate `TunnelConfig.generateTunnelPassphrase()`.
@@ -573,20 +573,20 @@ git commit -m "feat(mac-host): add loopback WebSocket listener and CloudflareTun
    - Add `wssRow` inside `connectionCard` showing `"Memulai tunnel…"` / `"wss://….trycloudflare.com"` / error text + `copyWssButton`.
    - When `pin` is a passphrase (not 6-digit), still allow `copyPinButton` to copy it and display `"Passphrase aktif"` (or masked hint).
 
-- [ ] **Step 4: Build CLI, rebuild `TabMon.app`, and run CLI flag smoke tests**
+- [ ] **Step 4: Build CLI, rebuild `RevDesk.app`, and run CLI flag smoke tests**
 
 Run:
 ```bash
 cd mac-host && swift test && swift build -c release && bash build-app.sh
-.build/release/tabmon-host --tunnel --pin 123456 2>&1 || true
-.build/release/tabmon-host --tunnel --tunnel-name foo 2>&1 || true
+.build/release/revdesk-host --tunnel --pin 123456 2>&1 || true
+.build/release/revdesk-host --tunnel --tunnel-name foo 2>&1 || true
 ```
-Expected: Both invalid flag combinations exit non-zero (code 64) with clear Indonesian error messages; `TabMon.app` builds and signs cleanly.
+Expected: Both invalid flag combinations exit non-zero (code 64) with clear Indonesian error messages; `RevDesk.app` builds and signs cleanly.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add mac-host/Sources/TabMonHostLib/HostSession.swift mac-host/Sources/TabMonHost/main.swift mac-host/Sources/TabMonApp/HostController.swift mac-host/Sources/TabMonApp/PopoverViewController.swift
+git add mac-host/Sources/RevDeskHostLib/HostSession.swift mac-host/Sources/RevDeskHost/main.swift mac-host/Sources/RevDeskApp/HostController.swift mac-host/Sources/RevDeskApp/PopoverViewController.swift
 git commit -m "feat(mac-host): wire Cloudflare Tunnel WSS into session, CLI, and menu bar app"
 ```
 
@@ -595,10 +595,10 @@ git commit -m "feat(mac-host): wire Cloudflare Tunnel WSS into session, CLI, and
 ### Task 4: Android `Protocol.java` Endpoint Parser & `SavedHostsStore.java` WSS Support
 
 **Files:**
-- Modify: `android-app/src/main/java/com/tabmon/client/Protocol.java`
-- Modify: `android-app/src/main/java/com/tabmon/client/SavedHostsStore.java`
-- Test: `android-app/src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java`
-- Test: `android-app/src/test/java/com/tabmon/client/SavedHostsTest.java`
+- Modify: `android-app/src/main/java/com/revdesk/client/Protocol.java`
+- Modify: `android-app/src/main/java/com/revdesk/client/SavedHostsStore.java`
+- Test: `android-app/src/test/java/com/revdesk/client/ProtocolAndReassemblerTest.java`
+- Test: `android-app/src/test/java/com/revdesk/client/SavedHostsTest.java`
 
 **Interfaces:**
 - Produces:
@@ -613,15 +613,15 @@ git commit -m "feat(mac-host): wire Cloudflare Tunnel WSS into session, CLI, and
 Add assertions covering:
 - `Protocol.parseEndpoint("192.168.1.7", 47910)` → `useWebSocket = false`, `port = 47910`.
 - `Protocol.parseEndpoint("[fd00::1]", 47910)` → `host = "fd00::1"`, `useWebSocket = false`.
-- `Protocol.parseEndpoint("WSS://tabmon.example.com", 47910)` → `useWebSocket = true`, `secure = true`, `port = 443`, `path = "/"`.
+- `Protocol.parseEndpoint("WSS://revdesk.example.com", 47910)` → `useWebSocket = true`, `secure = true`, `port = 443`, `path = "/"`.
 - `Protocol.parseEndpoint("wss://sub.test:8443/ws?a=1", 47910)` → `port = 8443`, `path = "/ws?a=1"`.
 - `Protocol.parseEndpoint("ws://127.0.0.1:47911", 47910)` → `useWebSocket = true`, `secure = false`, `port = 47911`.
 - `Protocol.parseEndpoint("ws://[::1]:47911/x", 47910)` → `host = "::1"`, `port = 47911`, `path = "/x"`.
 - `Protocol.parseEndpoint("ws://example.com", 47910)` → `null`.
 - `Protocol.parseEndpoint("ws://1.2.3.4:47911", 47910)` → `null`.
-- `Protocol.parseEndpoint("http://tabmon.example.com", 47910)` → `null`.
-- `Protocol.isValidTunnelSecret("123456")` → `false`; `"tabmon-cafe-2026"` → `true`.
-- `SavedHostsStore` round-trips `new SavedHostsStore.Entry("Starbucks", "wss://tabmon.example.com", 443, true)` cleanly without mangling `:` or `/`.
+- `Protocol.parseEndpoint("http://revdesk.example.com", 47910)` → `null`.
+- `Protocol.isValidTunnelSecret("123456")` → `false`; `"revdesk-cafe-2026"` → `true`.
+- `SavedHostsStore` round-trips `new SavedHostsStore.Entry("Starbucks", "wss://revdesk.example.com", 443, true)` cleanly without mangling `:` or `/`.
 
 - [ ] **Step 2: Run tests to verify failure**
 
@@ -640,7 +640,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add android-app/src/main/java/com/tabmon/client/Protocol.java android-app/src/main/java/com/tabmon/client/SavedHostsStore.java android-app/src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java android-app/src/test/java/com/tabmon/client/SavedHostsTest.java
+git add android-app/src/main/java/com/revdesk/client/Protocol.java android-app/src/main/java/com/revdesk/client/SavedHostsStore.java android-app/src/test/java/com/revdesk/client/ProtocolAndReassemblerTest.java android-app/src/test/java/com/revdesk/client/SavedHostsTest.java
 git commit -m "feat(android): add wss endpoint parser and tunnel secret validation"
 ```
 
@@ -649,8 +649,8 @@ git commit -m "feat(android): add wss endpoint parser and tunnel secret validati
 ### Task 5: `WebSocketStream.java` (Pure Java RFC 6455 Client + API 25-safe Base64)
 
 **Files:**
-- Create: `android-app/src/main/java/com/tabmon/client/WebSocketStream.java`
-- Create: `android-app/src/test/java/com/tabmon/client/WebSocketStreamTest.java`
+- Create: `android-app/src/main/java/com/revdesk/client/WebSocketStream.java`
+- Create: `android-app/src/test/java/com/revdesk/client/WebSocketStreamTest.java`
 - Modify: `android-app/test.sh`
 
 **Interfaces:**
@@ -703,7 +703,7 @@ Expected: PASS (all existing + 7 new `WebSocketStreamTest` cases, zero warnings)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add android-app/src/main/java/com/tabmon/client/WebSocketStream.java android-app/src/test/java/com/tabmon/client/WebSocketStreamTest.java android-app/test.sh
+git add android-app/src/main/java/com/revdesk/client/WebSocketStream.java android-app/src/test/java/com/revdesk/client/WebSocketStreamTest.java android-app/test.sh
 git commit -m "feat(android): add zero-dependency RFC 6455 WebSocketStream client"
 ```
 
@@ -712,8 +712,8 @@ git commit -m "feat(android): add zero-dependency RFC 6455 WebSocketStream clien
 ### Task 6: Integrate `WebSocketStream` into `ControlClient.java` + Loopback Test
 
 **Files:**
-- Modify: `android-app/src/main/java/com/tabmon/client/ControlClient.java`
-- Modify: `android-app/src/test/java/com/tabmon/client/ClientLoopbackTest.java`
+- Modify: `android-app/src/main/java/com/revdesk/client/ControlClient.java`
+- Modify: `android-app/src/test/java/com/revdesk/client/ClientLoopbackTest.java`
 
 **Interfaces:**
 - Consumes: `Protocol.Endpoint`, `Protocol.isValidTunnelSecret`, `WebSocketStream`
@@ -721,7 +721,7 @@ git commit -m "feat(android): add zero-dependency RFC 6455 WebSocketStream clien
 
 - [ ] **Step 1: Add failing WebSocket end-to-end session test in `ClientLoopbackTest.java`**
 
-Spin up a mini loopback RFC 6455 server on `127.0.0.1:0`, connect `ControlClient` with `Protocol.parseEndpoint("ws://127.0.0.1:" + port, 443)` and passphrase `"tabmon-ws-test-2026"`, verify full `HELLO → CHALLENGE → AUTH_PROOF → AUTH_OK → VIDEO_CONFIG → TCP_VIDEO_FRAME → PING/PONG → INPUT → DISCONNECT` round-trip, and verify 6-digit PIN `"123456"` throws `IllegalArgumentException`.
+Spin up a mini loopback RFC 6455 server on `127.0.0.1:0`, connect `ControlClient` with `Protocol.parseEndpoint("ws://127.0.0.1:" + port, 443)` and passphrase `"revdesk-ws-test-2026"`, verify full `HELLO → CHALLENGE → AUTH_PROOF → AUTH_OK → VIDEO_CONFIG → TCP_VIDEO_FRAME → PING/PONG → INPUT → DISCONNECT` round-trip, and verify 6-digit PIN `"123456"` throws `IllegalArgumentException`.
 
 - [ ] **Step 2: Run `bash android-app/test.sh` to verify failure**
 
@@ -738,7 +738,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add android-app/src/main/java/com/tabmon/client/ControlClient.java android-app/src/test/java/com/tabmon/client/ClientLoopbackTest.java
+git add android-app/src/main/java/com/revdesk/client/ControlClient.java android-app/src/test/java/com/revdesk/client/ClientLoopbackTest.java
 git commit -m "feat(android): connect ControlClient over wss WebSocket endpoints"
 ```
 
@@ -749,11 +749,11 @@ git commit -m "feat(android): connect ControlClient over wss WebSocket endpoints
 **Files:**
 - Modify: `android-app/res/values/strings.xml`
 - Modify: `android-app/res/layout/activity_main.xml`
-- Modify: `android-app/src/main/java/com/tabmon/client/MainActivity.java`
+- Modify: `android-app/src/main/java/com/revdesk/client/MainActivity.java`
 
 - [ ] **Step 1: Update strings & hints**
 
-Update `host_hint` to `"IP LAN / VPN / wss://..."`, `saved_hosts_empty` to mention `wss://`, add `pin_label_tunnel` (`"Passphrase Tunnel"`), `pin_hint_tunnel` (`"Minimal 12 karakter dari TabMon Mac"`), and `tunnel_transport_note` (`"WSS :443 otomatis memakai TCP + TLS"`).
+Update `host_hint` to `"IP LAN / VPN / wss://..."`, `saved_hosts_empty` to mention `wss://`, add `pin_label_tunnel` (`"Passphrase Tunnel"`), `pin_hint_tunnel` (`"Minimal 12 karakter dari RevDesk Mac"`), and `tunnel_transport_note` (`"WSS :443 otomatis memakai TCP + TLS"`).
 
 - [ ] **Step 2: Update `MainActivity.java`**
 
@@ -770,13 +770,13 @@ Expected: All JVM tests pass; APK builds and signs cleanly (`v1`/`v2`/`v3`).
 
 - [ ] **Step 4: Install APK on SM-T285 and inspect connect panel**
 
-Run: `~/Library/Android/sdk/platform-tools/adb install -r android-app/build/TabMon-SM-T285.apk`
+Run: `~/Library/Android/sdk/platform-tools/adb install -r android-app/build/RevDesk-SM-T285.apk`
 Launch app and capture screenshot to verify no clipped/overlapping labels.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add android-app/res/values/strings.xml android-app/res/layout/activity_main.xml android-app/src/main/java/com/tabmon/client/MainActivity.java
+git add android-app/res/values/strings.xml android-app/res/layout/activity_main.xml android-app/src/main/java/com/revdesk/client/MainActivity.java
 git commit -m "feat(android): support wss Cloudflare Tunnel URLs in connect UI"
 ```
 
@@ -792,7 +792,7 @@ git commit -m "feat(android): support wss Cloudflare Tunnel URLs in connect UI"
 
 Document:
 - Instalasi `brew install cloudflared`.
-- Quick Tunnel (`tabmon-host --tunnel` atau switch **Cloudflare Tunnel** di `TabMon.app`).
+- Quick Tunnel (`revdesk-host --tunnel` atau switch **Cloudflare Tunnel** di `RevDesk.app`).
 - Named Tunnel (token via `CLOUDFLARED_TUNNEL_TOKEN` atau `--tunnel-name NAMA` dengan `~/.cloudflared/config.yml`).
 - Cara sambung dari SM-T285 (`wss://...`, passphrase ≥ 12 karakter, `15–30 fps`, `0,5–1 Mbps`, tanpa perlu ZeroTier).
 - Batasan *fair use* Cloudflare & kepatuhan kebijakan Wi-Fi.
@@ -812,4 +812,4 @@ Run:
 cd mac-host && swift test && swift build -c release && bash build-app.sh
 cd .. && bash android-app/test.sh && bash android-app/build.sh
 ```
-Check `cloudflared` install (with user confirmation!) via `brew install cloudflared`, start `TabMon` with Quick Tunnel on Mac (hotspot), connect SM-T285 on **`STARBUCKS WIFI`** (ZeroTier OFF) to the generated `wss://*.trycloudflare.com` URL, and verify live streaming, touch, optional audio, reconnect, and LAN non-regression.
+Check `cloudflared` install (with user confirmation!) via `brew install cloudflared`, start `RevDesk` with Quick Tunnel on Mac (hotspot), connect SM-T285 on **`STARBUCKS WIFI`** (ZeroTier OFF) to the generated `wss://*.trycloudflare.com` URL, and verify live streaming, touch, optional audio, reconnect, and LAN non-regression.

@@ -1,9 +1,9 @@
-// TabMon relay: a fixed wss:// address on workers.dev in front of the Mac's Quick Tunnel.
+// RevDesk relay: a fixed wss:// address on workers.dev in front of the Mac's Quick Tunnel.
 //
-// A Quick Tunnel (trycloudflare.com) gets a new hostname every time TabMon starts on the Mac, so the
+// A Quick Tunnel (trycloudflare.com) gets a new hostname every time RevDesk starts on the Mac, so the
 // tablet's saved wss:// URL kept going stale. The Mac now registers each new hostname here
-// (POST /_tabmon/register, Bearer REGISTER_TOKEN), and the tablet always connects to this Worker,
-// which passes the WebSocket straight through to the current tunnel. TabMon's own pairing
+// (POST /_revdesk/register, Bearer REGISTER_TOKEN), and the tablet always connects to this Worker,
+// which passes the WebSocket straight through to the current tunnel. RevDesk's own pairing
 // (passphrase / remembered device key) still guards the session; the relay only routes.
 //
 // The hostname lives in one Durable Object, so a Mac restart is seen by the next connect at once
@@ -44,7 +44,7 @@ export default {
     const url = new URL(request.url);
     const route = env.ROUTE.get(env.ROUTE.idFromName("mac"));
 
-    if (url.pathname === "/_tabmon/register") {
+    if (url.pathname === "/_revdesk/register") {
       if (request.method !== "POST") return text(405, "POST only");
       const auth = request.headers.get("authorization") || "";
       if (!env.REGISTER_TOKEN || !sameSecret(auth, "Bearer " + env.REGISTER_TOKEN)) return text(401, "bad token");
@@ -59,16 +59,16 @@ export default {
       return text(200, "registered");
     }
 
-    if (url.pathname === "/_tabmon/health") {
+    if (url.pathname === "/_revdesk/health") {
       const host = await (await route.fetch("https://route/")).text();
       return text(200, host ? "ok: a tunnel is registered" : "ok: no tunnel registered yet");
     }
 
     if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
-      return text(426, "TabMon relay: connect with the TabMon app (wss://)");
+      return text(426, "RevDesk relay: connect with the RevDesk app (wss://)");
     }
     const host = await (await route.fetch("https://route/")).text();
-    if (!host) return text(503, "TabMon on the Mac has not registered a tunnel yet");
+    if (!host) return text(503, "RevDesk on the Mac has not registered a tunnel yet");
     const target = new URL(request.url);
     target.protocol = "https:";
     target.hostname = host;

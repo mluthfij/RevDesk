@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   mac:
-    name: Mac (swift test + TabMon.app)
+    name: Mac (swift test + RevDesk.app)
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -28,17 +28,17 @@ jobs:
       - name: swift test
         working-directory: mac-host
         run: swift test
-      - name: Build TabMon.app
+      - name: Build RevDesk.app
         working-directory: mac-host
         env:
-          TABMON_CAMERA: "0"
+          REVDESK_CAMERA: "0"
         run: ./build-app.sh
-      - name: Zip TabMon.app
-        run: ditto -c -k --sequesterRsrc --keepParent mac-host/build/TabMon.app TabMon-macOS.zip
+      - name: Zip RevDesk.app
+        run: ditto -c -k --sequesterRsrc --keepParent mac-host/build/RevDesk.app RevDesk-macOS.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: TabMon-macOS
-          path: TabMon-macOS.zip
+          name: RevDesk-macOS
+          path: RevDesk-macOS.zip
           retention-days: 7
 
   android:
@@ -58,12 +58,12 @@ jobs:
         run: bash android-app/test.sh
       - name: Build APK (debug key)
         run: bash android-app/build.sh
-      - name: Build tabmon-inputd
+      - name: Build revdesk-inputd
         run: bash android-app/inputd/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: TabMon-Android
+          name: RevDesk-Android
           path: |
-            android-app/build/TabMon-SM-T285.apk
-            android-app/build/inputd/tabmon-inputd
+            android-app/build/RevDesk-SM-T285.apk
+            android-app/build/inputd/revdesk-inputd
           retention-days: 7

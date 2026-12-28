@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs tabmon-inputd on the tablet so a Bluetooth mouse and keyboard can control the whole Mac
+# Installs revdesk-inputd on the tablet so a Bluetooth mouse and keyboard can control the whole Mac
 # ("Kontrol penuh Mac"). Needs root over adb once: Settings → Developer options → Root access →
 # "ADB only". Afterwards root may be switched off again; init starts the daemon at every boot.
 #
@@ -28,28 +28,28 @@ remount_rw() { "$ADB" shell "mount -o rw,remount /system"; }
 remount_ro() { "$ADB" shell "mount -o ro,remount /system" || true; }
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-  "$ADB" shell "stop tabmon-inputd 2>/dev/null; pkill -x tabmon-inputd 2>/dev/null; true"
+  "$ADB" shell "stop revdesk-inputd 2>/dev/null; pkill -x revdesk-inputd 2>/dev/null; true"
   remount_rw
-  "$ADB" shell "rm -f /system/bin/tabmon-inputd /system/etc/init/tabmon-inputd.rc"
+  "$ADB" shell "rm -f /system/bin/revdesk-inputd /system/etc/init/revdesk-inputd.rc"
   remount_ro
-  echo "tabmon-inputd dihapus (perbaikan Bluetooth tetap terpasang)."
+  echo "revdesk-inputd dihapus (perbaikan Bluetooth tetap terpasang)."
   exit 0
 fi
 
 bash inputd/build.sh
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-cat > "$TMP/tabmon-inputd.rc" <<'RC'
-# TabMon: lets a Bluetooth mouse / keyboard on the tablet control the whole Mac while streaming.
-# The daemon only grabs devices while the TabMon app asks it to; see android-app/inputd/inputd.c.
-service tabmon-inputd /system/bin/tabmon-inputd
+cat > "$TMP/revdesk-inputd.rc" <<'RC'
+# RevDesk: lets a Bluetooth mouse / keyboard on the tablet control the whole Mac while streaming.
+# The daemon only grabs devices while the RevDesk app asks it to; see android-app/inputd/inputd.c.
+service revdesk-inputd /system/bin/revdesk-inputd
     class late_start
     user system
     group input
     seclabel u:r:su:s0
 RC
-cat > "$TMP/tabmon-uhid.rc" <<'RC'
-# TabMon: this ROM gives /dev/uhid and the Bluetooth address file to net_bt_stack, a group the
+cat > "$TMP/revdesk-uhid.rc" <<'RC'
+# RevDesk: this ROM gives /dev/uhid and the Bluetooth address file to net_bt_stack, a group the
 # Bluetooth stack does not have. Without /dev/uhid no Bluetooth mouse or keyboard can connect;
 # without /efs/bluetooth/bt_addr the controller runs with address 00:00:00:00:00:00, so devices
 # forget their pairing and links drop. Hand both to the bluetooth group instead.
@@ -67,15 +67,15 @@ on property:sys.boot_completed=1
 RC
 
 remount_rw
-"$ADB" push build/inputd/tabmon-inputd /system/bin/tabmon-inputd >/dev/null
-"$ADB" push "$TMP/tabmon-inputd.rc" /system/etc/init/tabmon-inputd.rc >/dev/null
-"$ADB" push "$TMP/tabmon-uhid.rc" /system/etc/init/tabmon-uhid.rc >/dev/null
-"$ADB" shell "chown root:shell /system/bin/tabmon-inputd && chmod 0755 /system/bin/tabmon-inputd \
-  && chmod 0644 /system/etc/init/tabmon-inputd.rc /system/etc/init/tabmon-uhid.rc \
-  && chcon u:object_r:system_file:s0 /system/bin/tabmon-inputd"
-# Keep the controller awake while it holds a link (original kept as *.tabmon-orig).
+"$ADB" push build/inputd/revdesk-inputd /system/bin/revdesk-inputd >/dev/null
+"$ADB" push "$TMP/revdesk-inputd.rc" /system/etc/init/revdesk-inputd.rc >/dev/null
+"$ADB" push "$TMP/revdesk-uhid.rc" /system/etc/init/revdesk-uhid.rc >/dev/null
+"$ADB" shell "chown root:shell /system/bin/revdesk-inputd && chmod 0755 /system/bin/revdesk-inputd \
+  && chmod 0644 /system/etc/init/revdesk-inputd.rc /system/etc/init/revdesk-uhid.rc \
+  && chcon u:object_r:system_file:s0 /system/bin/revdesk-inputd"
+# Keep the controller awake while it holds a link (original kept as *.revdesk-orig).
 INI=/system/etc/connectivity_configure.ini
-"$ADB" shell "[ -f $INI.tabmon-orig ] || cp $INI $INI.tabmon-orig; \
+"$ADB" shell "[ -f $INI.revdesk-orig ] || cp $INI $INI.revdesk-orig; \
   sed -i -e 's/^g_sys_sleep_master_supported = 1/g_sys_sleep_master_supported = 0/' \
          -e 's/^g_sys_sleep_slave_supported = 1/g_sys_sleep_slave_supported = 0/' $INI; \
   chcon u:object_r:system_file:s0 $INI"
@@ -84,13 +84,13 @@ remount_ro
   chown radio:bluetooth /efs/bluetooth/bt_addr; chmod 0640 /efs/bluetooth/bt_addr"
 
 # init only reads new .rc files at boot: until then, run it now (it drops root to system:input).
-"$ADB" shell "pkill -x tabmon-inputd 2>/dev/null; setsid /system/bin/tabmon-inputd </dev/null >/dev/null 2>&1 &"
+"$ADB" shell "pkill -x revdesk-inputd 2>/dev/null; setsid /system/bin/revdesk-inputd </dev/null >/dev/null 2>&1 &"
 sleep 1
-if "$ADB" shell "pgrep -x tabmon-inputd" >/dev/null; then
-  echo "tabmon-inputd berjalan. Log: adb logcat -s TabMonInputd"
+if "$ADB" shell "pgrep -x revdesk-inputd" >/dev/null; then
+  echo "revdesk-inputd berjalan. Log: adb logcat -s RevDeskInputd"
   echo "Perbaikan Bluetooth aktif setelah tablet di-restart. Lalu lupakan dan pasangkan ulang"
   echo "keyboard/mouse yang dipasangkan sebelumnya (pairing lama terikat ke alamat 00:00:00:00:00:00)."
 else
-  echo "tabmon-inputd tidak berjalan; lihat adb logcat -s TabMonInputd" >&2
+  echo "revdesk-inputd tidak berjalan; lihat adb logcat -s RevDeskInputd" >&2
   exit 1
 fi

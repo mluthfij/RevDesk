@@ -17,7 +17,7 @@ import java.util.List;
  *
  * "step" queues one frame at a time and waits: on the SM-T285, OMX.sprd.h264.decoder returns
  * frame N only after frame N+1 is queued (a hold of exactly one frame), whatever the SPS declares.
- * That is why tabmon-host repeats the last frame once the screen stops changing. "stream" queues
+ * That is why revdesk-host repeats the last frame once the screen stops changing. "stream" queues
  * at a fixed rate; ByteBuffer output is slower than the app's Surface output, so use it only to
  * compare streams with each other.
  */
