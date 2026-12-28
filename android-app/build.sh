@@ -43,8 +43,11 @@ echo "[1/6] aapt2: resources"
   --min-sdk-version 23 --target-sdk-version 35 --java "$OUT/gen" "$OUT/res/resources.zip"
 
 echo "[2/6] javac --release 8"
+# Vendored third-party code (Termux's terminal emulator) first, without the app's strict lint.
+find third_party/termux -name '*.java' > "$OUT/third-party.txt"
+javac --release 8 -encoding UTF-8 -nowarn -Xlint:none -cp "$ANDROID_JAR" -d "$OUT/classes" @"$OUT/third-party.txt"
 find src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-javac --release 8 -encoding UTF-8 -Xlint:all -Xlint:-options -Werror -cp "$ANDROID_JAR:$ZXING_JAR" \
+javac --release 8 -encoding UTF-8 -Xlint:all -Xlint:-options -Werror -cp "$ANDROID_JAR:$ZXING_JAR:$OUT/classes" \
   -d "$OUT/classes" @"$OUT/sources.txt"
 
 echo "[3/6] d8"
