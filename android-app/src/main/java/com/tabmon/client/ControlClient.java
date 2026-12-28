@@ -76,6 +76,13 @@ public final class ControlClient {
          */
         default void onRemoteMessage(int type, byte[] payload, int length) {}
 
+        /**
+         * Whether the Mac puts what the tablet copies on its clipboard (its "Clipboard tablet ke Mac"
+         * switch), on the reader thread. Sent once per session and again on every change; never by a
+         * host that predates it. Only with setClipboardSupported(true).
+         */
+        default void onClipboardStatus(boolean fromTablet) {}
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -126,6 +133,7 @@ public final class ControlClient {
     private volatile boolean micSupported;
     private volatile boolean cameraSupported;
     private volatile boolean remoteAccessSupported;
+    private volatile boolean clipboardSupported;
     private static final int MAX_QUEUED_CAMERA_FRAMES = 4;
     private static final int MAX_QUEUED_MIC_FRAMES = 10;
 
@@ -332,6 +340,22 @@ public final class ControlClient {
         remoteAccessSupported = supported;
     }
 
+    /** Declare CAPX_CLIPBOARD (only together with remembered pairing). Before connect(). */
+    public void setClipboardSupported(boolean supported) {
+        clipboardSupported = supported;
+    }
+
+    /**
+     * A Protocol.encodeClipboardText payload for the Mac's clipboard. False when there is no session
+     * that declared CAPX_CLIPBOARD; the caller sends only after onClipboardStatus(true).
+     */
+    public boolean sendClipboard(byte[] payload) {
+        Connection connection = current;
+        if (connection == null || !connection.clipboardCap || !connection.authenticated) return false;
+        connection.sendInput(Protocol.MSG_CLIPBOARD_DATA, payload);
+        return true;
+    }
+
     /** File / terminal messages to the host, in order, never dropped. */
     public void sendRemote(int type, byte[] payload) {
         Connection connection = current;
@@ -407,6 +431,7 @@ public final class ControlClient {
         private final AtomicInteger cameraQueued = new AtomicInteger();
         private final boolean cameraCap = cameraSupported && pairingKeys != null;
         final boolean remoteCap = remoteAccessSupported && pairingKeys != null;
+        final boolean clipboardCap = clipboardSupported && pairingKeys != null;
         private final Listener listener;
 
         private final Thread reader;
@@ -610,7 +635,8 @@ public final class ControlClient {
                     preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities);
             if (keys != null) {
                 hello = DevicePairing.appendIdentity(hello, keys.deviceId(), keys.deviceName());
-                int ext = (cameraCap ? Protocol.CAPX_CAMERA : 0) | (remoteCap ? Protocol.CAPX_REMOTE_ACCESS : 0);
+                int ext = (cameraCap ? Protocol.CAPX_CAMERA : 0) | (remoteCap ? Protocol.CAPX_REMOTE_ACCESS : 0)
+                        | (clipboardCap ? Protocol.CAPX_CLIPBOARD : 0);
                 if (ext != 0) {
                     hello = java.util.Arrays.copyOf(hello, hello.length + 1);
                     hello[hello.length - 1] = (byte) ext;
@@ -767,6 +793,10 @@ public final class ControlClient {
                 case Protocol.MSG_TERMINAL_DATA:
                 case Protocol.MSG_TERMINAL_CONTROL:
                     if (!stopped && remoteCap) listener.onRemoteMessage(type, payload, length);
+                    return true;
+                case Protocol.MSG_CLIPBOARD_STATUS:
+                    boolean fromTablet = Protocol.decodeClipboardStatus(payload, length);
+                    if (!stopped && clipboardCap) listener.onClipboardStatus(fromTablet);
                     return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host berhenti");

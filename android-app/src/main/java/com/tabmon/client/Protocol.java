@@ -119,8 +119,12 @@ public final class Protocol {
     public static final int MSG_TERMINAL_DATA = 0x2A;
     public static final int MSG_TERMINAL_CONTROL = 0x2B;
     public static final int MSG_SET_VIDEO_PAUSED = 0x2C;
+    /** Host → tablet: whether the Mac takes the tablet's clipboard (decodeClipboardStatus). Only with CAPX_CLIPBOARD. */
+    public static final int MSG_CLIPBOARD_STATUS = 0x2D;
+    /** Tablet → host: [kind:1][content], what the tablet copied. Only after CLIPBOARD_STATUS said the Mac takes it. */
+    public static final int MSG_CLIPBOARD_DATA = 0x2E;
     /** The highest message type this build knows; the frame reader rejects anything above it. */
-    public static final int MSG_LAST = MSG_SET_VIDEO_PAUSED;
+    public static final int MSG_LAST = MSG_CLIPBOARD_DATA;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -136,6 +140,15 @@ public final class Protocol {
     public static final int CAPX_CAMERA = 1;
     /** The tablet has the File & Terminal page (MSG_FILE_REQUEST, MSG_TERMINAL_CONTROL, …). */
     public static final int CAPX_REMOTE_ACCESS = 1 << 1;
+    /** The tablet sends what it copies to the Mac's clipboard (MSG_CLIPBOARD_STATUS / MSG_CLIPBOARD_DATA). */
+    public static final int CAPX_CLIPBOARD = 1 << 2;
+
+    /** MSG_CLIPBOARD_STATUS flag: the Mac puts what the tablet sends on its clipboard. */
+    public static final int CLIPBOARD_FROM_TABLET = 1;
+    /** MSG_CLIPBOARD_DATA kind: UTF-8 text. */
+    public static final int CLIPBOARD_KIND_TEXT = 1;
+    /** Most text bytes one MSG_CLIPBOARD_DATA carries (the payload stays one control message). */
+    public static final int MAX_CLIPBOARD_TEXT_BYTES = MAX_TCP_PAYLOAD - 1;
 
     /** MSG_CAMERA_STATUS states. */
     public static final int CAMERA_OFF = 0;
@@ -510,6 +523,22 @@ public final class Protocol {
         putU16(p, 2, width);
         putU16(p, 4, height);
         p[6] = (byte) ((((rotationDegrees % 360) + 360) % 360) / 90);
+        return p;
+    }
+
+    /** MSG_CLIPBOARD_STATUS: whether the Mac takes the tablet's clipboard now (unknown bits are a later host's). */
+    public static boolean decodeClipboardStatus(byte[] p, int length) throws WireFormatException {
+        require(length >= 1, "CLIPBOARD_STATUS");
+        return (p[0] & CLIPBOARD_FROM_TABLET) != 0;
+    }
+
+    /** MSG_CLIPBOARD_DATA with text, or null when the text is over MAX_CLIPBOARD_TEXT_BYTES as UTF-8. */
+    public static byte[] encodeClipboardText(String text) {
+        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        if (utf8.length > MAX_CLIPBOARD_TEXT_BYTES) return null;
+        byte[] p = new byte[1 + utf8.length];
+        p[0] = (byte) CLIPBOARD_KIND_TEXT;
+        System.arraycopy(utf8, 0, p, 1, utf8.length);
         return p;
     }
 

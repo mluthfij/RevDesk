@@ -35,6 +35,8 @@ public final class ClientLoopbackTest {
         run("touch input: negotiated in HELLO / AUTH_OK, status updates, pointer and scroll", ClientLoopbackTest::touchInput);
         run("audio: CAP_AUDIO, SET_AUDIO, AUDIO_STATUS, TCP and UDP TA frames", ClientLoopbackTest::audioSession);
         run("mic: CAP_MIC, MIC_REQUEST, MIC_STATUS and MIC_FRAME", ClientLoopbackTest::micSession);
+        run("clipboard: CAPX_CLIPBOARD after the identity, CLIPBOARD_STATUS and CLIPBOARD_DATA", ClientLoopbackTest::clipboardSession);
+        run("clipboard needs remembered pairing to be declared", ClientLoopbackTest::clipboardNeedsPairing);
         run("remote mode: passphrase auth and WAN connect parameters", ClientLoopbackTest::remotePassphraseSession);
         run("websocket tunnel: passphrase enforced, full TM round-trip over RFC 6455", ClientLoopbackTest::wsTunnelSession);
         run("all-in-one routes: a dead route falls through to the next one at once", ClientLoopbackTest::multiRouteFallback);
@@ -517,6 +519,67 @@ public final class ClientLoopbackTest {
                 control.disconnect();
             }
         }
+    }
+
+    static void clipboardSession() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
+            final Events events = new Events();
+            ControlClient control = new ControlClient(null);
+            control.setPairingKeys(new TestPairingKeys());
+            control.setClipboardSupported(true);
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 0, 1280, 800, 60, 2500, true, false, false, new Events() {
+                @Override public void onStateChanged(int state, String detail) { events.onStateChanged(state, detail); }
+                @Override public void onAuthenticated(Protocol.AuthOk ok, InetAddress host) { events.onAuthenticated(ok, host); }
+                @Override public void onClipboardStatus(boolean fromTablet) { events.log.add("clipboard " + fromTablet); }
+            });
+            try (HostSide host = new HostSide(server.accept())) {
+                byte[] hello = host.handshake(Protocol.TRANSPORT_TCP);
+                check((hello[hello.length - 1] & Protocol.CAPX_CLIPBOARD) != 0, "HELLO declares CAPX_CLIPBOARD after the identity");
+                events.await("auth");
+                host.send(Protocol.MSG_CLIPBOARD_STATUS, new byte[] {1});
+                events.await("clipboard true");
+                byte[] payload = Protocol.encodeClipboardText("Disalin di tablet 👋🏽");
+                check(control.sendClipboard(payload), "sendClipboard while the link is up");
+                check(Arrays.equals(host.expect(Protocol.MSG_CLIPBOARD_DATA), payload), "CLIPBOARD_DATA delivered unchanged");
+                host.send(Protocol.MSG_CLIPBOARD_STATUS, new byte[] {0});
+                events.await("clipboard false");
+            } finally {
+                control.disconnect();
+            }
+            check(!control.sendClipboard(Protocol.encodeClipboardText("x")), "nothing takes it after disconnect");
+        }
+    }
+
+    static void clipboardNeedsPairing() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
+            final Events events = new Events();
+            ControlClient control = new ControlClient(null);
+            control.setClipboardSupported(true); // no pairing keys: no identity, so no CAPX byte either
+            control.connect("127.0.0.1", server.getLocalPort(), PIN, 0, 1280, 800, 60, 2500, true, false, false, new Events() {
+                @Override public void onStateChanged(int state, String detail) { events.onStateChanged(state, detail); }
+                @Override public void onAuthenticated(Protocol.AuthOk ok, InetAddress host) { events.onAuthenticated(ok, host); }
+                @Override public void onClipboardStatus(boolean fromTablet) { events.log.add("clipboard " + fromTablet); }
+            });
+            try (HostSide host = new HostSide(server.accept())) {
+                byte[] hello = host.handshake(Protocol.TRANSPORT_TCP);
+                check((hello[10] & DevicePairing.CAP_PAIRING) == 0, "no pairing declared");
+                assertEq(hello.length, 11, "plain HELLO, no identity and no CAPX byte");
+                events.await("auth");
+                check(!control.sendClipboard(Protocol.encodeClipboardText("x")), "no clipboard without the capability");
+            } finally {
+                control.disconnect();
+            }
+        }
+    }
+
+    /** Remembered pairing with no stored keys: the tablet still signs in with the PIN. */
+    static final class TestPairingKeys implements ControlClient.PairingKeys {
+        @Override public byte[] deviceId() { return new byte[16]; }
+        @Override public String deviceName() { return "Tablet uji"; }
+        @Override public byte[] keyFor(byte[] hostId) { return null; }
+        @Override public void onPaired(byte[] hostId, String hostName, byte[] deviceKey) {}
+        @Override public void onForgotten(byte[] hostId) {}
+        @Override public void onAuthenticatedWith(byte[] hostId, String hostName, int status) {}
     }
 
     static void remotePassphraseSession() throws Exception {
