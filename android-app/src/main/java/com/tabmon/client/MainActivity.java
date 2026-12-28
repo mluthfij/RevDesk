@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.text.Editable;
@@ -90,6 +91,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final float ZOOM_MAX = 4.0f;
     private static final float ZOOM_SNAP = 1.03f;
     private static final float ZOOM_STEP = 0.5f;
+    /** Out of sight with the link down (Mac asleep or gone): the CPU stays awake this long to get it back. */
+    private static final long BACKGROUND_RECONNECT_WAKE_MS = 2 * 60_000L;
+    /** Back in TabMon: say what is happening only if the picture takes longer than this. */
+    private static final long RETURN_HINT_DELAY_MS = 700;
+    private static final String RETURN_HINT = "Menampilkan layar Mac…";
 
     /** Network threads get display-level priority; the frame path gets the highest an app may ask for. */
     private static final ThreadConfigurator PRIORITIES = new ThreadConfigurator() {
@@ -153,7 +159,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Button hudRemote;
     /** The File & Terminal page over the video (RemotePanel). */
     private RemotePanel remotePanel;
-    /** A file picker of the File & Terminal page is open: keep the session through the pause. */
+    /** A file picker of the File & Terminal page is open: its result belongs to the page. */
     private boolean remotePickerOpen;
     private Button hudAudio;
     private Button hudLock;
@@ -224,15 +230,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     /** The tablet's microphone for the Mac's "TabMon Mic" input, started only when the Mac asks. */
     private final MicCapture micCapture = new MicCapture();
     private boolean micWanted;
-    /** Android's permission dialog pauses this activity; the stream must survive it. */
-    private boolean micPermissionDialogOpen;
     private CameraStreamer cameraStreamer;
     /** What the Mac last asked of the camera while it wants it on; null when off. */
     private Protocol.CameraRequest cameraWanted;
     private boolean cameraPermissionAsked;
-    private boolean cameraPermissionDialogOpen;
     /** Asked once per app run: a refusal is not asked again on every reconnect. */
     private boolean micPermissionAsked;
+    /** The Mac asked while TabMon was out of sight: ask for the permission once the user is back. */
+    private boolean micAskOnReturn;
+    private boolean cameraAskOnReturn;
     private int micState = Protocol.MIC_OFF;
     private DiscoveryClient discovery;
     private WifiManager.WifiLock wifiLock;
@@ -243,7 +249,32 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     // Main-thread state.
     private boolean streaming;
-    private boolean resumeOnReturn;
+    /**
+     * Between onStop and onStart: nothing shows the picture, so the Mac pauses its video, but the
+     * session stays logged in for an instant return. Read by the frame threads.
+     */
+    private volatile boolean inBackground;
+    /** Between onResume and onPause; out of it, the CPU and Wi-Fi are held for the session (updateBackgroundLocks). */
+    private boolean resumed;
+    /** The control link is logged in (STATE_CONNECTED), as last heard on the main thread. */
+    private boolean linkUp;
+    /** What the Mac last heard from us about pausing video; every new session starts unpaused. */
+    private boolean videoPauseSent;
+    /** elapsedRealtime when the link was last not up, for BACKGROUND_RECONNECT_WAKE_MS. */
+    private long linkDownAtMs;
+    /** The Mac's name for the session notification (the address until it tells us). */
+    private String sessionMacName = "Mac";
+    /** decoder.framesRendered() when TabMon came back to the screen (returnHint). */
+    private long framesAtReturn;
+    /** SessionService was started for this stream and not yet stopped. */
+    private boolean sessionServiceOn;
+    /**
+     * Held only while TabMon is not in front (updateBackgroundLocks): with the screen off, keeps the
+     * CPU awake so the pings that keep the session alive still go out.
+     */
+    private PowerManager.WakeLock backgroundWake;
+    /** Held with backgroundWake: keeps Wi-Fi associated with the screen off (older Android; a no-op from API 29). */
+    private WifiManager.WifiLock backgroundWifi;
     private boolean firstFrameShown;
     private boolean trackpadMode = true;
     private boolean keyboardEnabled = true;
@@ -400,6 +431,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         audioPlayer = new AudioPlayer();
         discovery = new DiscoveryClient(this);
         wifiLock = createWifiLock();
+        backgroundWifi = createBackgroundWifiLock();
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (power != null) {
+            backgroundWake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TabMon:session");
+            backgroundWake.setReferenceCounted(false);
+        }
+        SessionService.setController(sessionController);
         mouse = new MouseInput(mouseSink);
         inputDaemon = new InputDaemonClient(daemonListener);
         gestures = new TouchGestures(touchSink, ViewConfiguration.get(this).getScaledTouchSlop(),
@@ -693,26 +731,34 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        boolean wasHidden = inBackground;
+        inBackground = false;
+        if (wasHidden && streaming) sessionToForeground();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        updateBackgroundLocks();
         inputDaemon.start();
-        if (resumeOnReturn && sessionPin != null && request != null) {
-            resumeOnReturn = false;
-            startStreaming(request);
-        } else if (!streaming) {
-            startDiscovery();
-        }
+        if (!streaming) startDiscovery();
     }
 
     @Override
     protected void onPause() {
-        if (micPermissionDialogOpen || cameraPermissionDialogOpen || remotePickerOpen) {
-            super.onPause(); // only Android's permission dialog is on top: keep streaming
-            return;
+        // Another app, a dialog or the shade takes the input: let go of whatever is held on the Mac.
+        // The session itself stays (onStop pauses only its video).
+        resumed = false;
+        if (streaming) {
+            stopTouch();
+            releaseHardwareInput();
         }
-        // Nothing streams in the background: free the radio, decoder and the Mac's session.
-        resumeOnReturn = streaming;
-        stopStreaming(null, false);
+        // Already here, not only in onStop: on some devices the screen going off only pauses TabMon,
+        // and the CPU must not sleep under the session.
+        updateBackgroundLocks();
         discovery.stop();
         updateFullControl();
         inputDaemon.stop(); // the daemon releases every device as the socket closes
@@ -720,11 +766,184 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     @Override
+    protected void onStop() {
+        inBackground = true;
+        if (streaming) sessionToBackground();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         stopStreaming(null, false);
+        ui.removeCallbacks(stopSessionServiceIfIdle);
+        stopSessionService();
+        SessionService.clearController(sessionController);
         receiver.close();
         discovery.stop();
         super.onDestroy();
+    }
+
+    /**
+     * TabMon left the screen (Home, another app, the screen off) but is not closed: the Mac stops
+     * sending video and the session stays logged in, so coming back shows the Mac at once.
+     */
+    private void sessionToBackground() {
+        Log.i("TabMon", "TabMon di latar belakang: sesi tetap tersambung, video dijeda");
+        closeKeyboardBar();
+        stopTouch();
+        releaseHardwareInput();
+        ui.removeCallbacks(hudTicker);
+        ui.removeCallbacks(returnHint);
+        syncVideoPause();
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        updateBackgroundLocks();
+    }
+
+    private void sessionToForeground() {
+        Log.i("TabMon", "TabMon kembali ke layar: video lanjut tanpa sambung ulang");
+        updateBackgroundLocks();
+        if (wifiLock != null) wifiLock.acquire();
+        enterImmersive();
+        // The picture comes with the next keyframe (surfaceChanged asks for it); say so only if it is slow.
+        framesAtReturn = decoder.framesRendered();
+        ui.removeCallbacks(returnHint);
+        ui.postDelayed(returnHint, RETURN_HINT_DELAY_MS);
+        syncVideoPause();
+        hudLastNs = System.nanoTime();
+        hudLastRendered = decoder.framesRendered();
+        hudLastBytes = transport == Protocol.TRANSPORT_UDP ? receiver.bytesReceived() : tcpBytes;
+        ui.removeCallbacks(hudTicker);
+        ui.postDelayed(hudTicker, 1_000);
+        if (micAskOnReturn) {
+            micAskOnReturn = false;
+            if (micWanted) applyMicWanted();
+        }
+        if (cameraAskOnReturn) {
+            cameraAskOnReturn = false;
+            if (cameraWanted != null) applyCameraWanted(cameraWanted);
+        }
+    }
+
+    /** Until a frame is drawn after coming back: a note if that is slow, gone once the Mac shows. */
+    private final Runnable returnHint = new Runnable() {
+        @Override
+        public void run() {
+            if (!streaming || inBackground) return;
+            boolean ours = overlay.getVisibility() == View.VISIBLE && RETURN_HINT.contentEquals(overlay.getText());
+            if (decoder.framesRendered() > framesAtReturn) {
+                if (ours) overlay.setVisibility(View.GONE);
+                return;
+            }
+            // Behind the File & Terminal page, or with a reconnect message up, there is nothing to add.
+            if (linkUp && !remotePanel.isShowing() && overlay.getVisibility() != View.VISIBLE) showOverlay(RETURN_HINT);
+            ui.postDelayed(this, 250);
+        }
+    };
+
+    /**
+     * The Mac sends video only while the tablet shows it: not behind the File & Terminal page, not
+     * while TabMon is out of sight. A Mac without that page (older host) keeps sending; the frames
+     * are then dropped here.
+     */
+    private void syncVideoPause() {
+        if (!streaming || !remotePanel.hostOffersRemote()) return;
+        boolean paused = remotePanel.isShowing() || inBackground;
+        if (paused == videoPauseSent) return;
+        videoPauseSent = paused;
+        // No "UDP blocked" verdict from a pause's silence, nor from a VIDEO_CONFIG that slipped in
+        // just before it: the Mac sends a new VIDEO_CONFIG when it resumes, which starts the check again.
+        videoConfigAtNs = 0;
+        control.sendRemote(Protocol.MSG_SET_VIDEO_PAUSED, new byte[] {(byte) (paused ? 1 : 0)});
+    }
+
+    /**
+     * Not in front, the session must survive the screen going off: the CPU stays awake for the
+     * pings, and Wi-Fi stays associated. A link that is down lets go after a while, so a Mac that
+     * went away does not keep the tablet awake all night.
+     */
+    private void updateBackgroundLocks() {
+        ui.removeCallbacks(backgroundLockCheck);
+        long downFor = SystemClock.elapsedRealtime() - linkDownAtMs;
+        boolean hold = streaming && !resumed && (linkUp || downFor < BACKGROUND_RECONNECT_WAKE_MS);
+        if (hold) {
+            if (backgroundWake != null && !backgroundWake.isHeld()) backgroundWake.acquire();
+            if (backgroundWifi != null && !backgroundWifi.isHeld()) backgroundWifi.acquire();
+            if (!linkUp) ui.postDelayed(backgroundLockCheck, BACKGROUND_RECONNECT_WAKE_MS - downFor + 1_000);
+        } else {
+            if (backgroundWake != null && backgroundWake.isHeld()) backgroundWake.release();
+            if (backgroundWifi != null && backgroundWifi.isHeld()) backgroundWifi.release();
+        }
+    }
+
+    private final Runnable backgroundLockCheck = new Runnable() {
+        @Override
+        public void run() {
+            updateBackgroundLocks();
+        }
+    };
+
+    private void setLinkUp(boolean up) {
+        if (up == linkUp) return;
+        linkUp = up;
+        if (!up) linkDownAtMs = SystemClock.elapsedRealtime();
+        updateBackgroundLocks();
+        updateSessionNotification();
+    }
+
+    // ---- SessionService: the session outlives the screen, not the task ----
+
+    private final SessionService.Controller sessionController = new SessionService.Controller() {
+        @Override
+        public void onDisconnectRequested() {
+            if (streaming) stopStreaming(null, true);
+        }
+
+        @Override
+        public void onTaskRemoved() {
+            // Closed from Recents: the session ends with TabMon (the activity is finishing too).
+            stopStreaming(null, false);
+        }
+    };
+
+    private void startSessionService() {
+        ui.removeCallbacks(stopSessionServiceIfIdle);
+        if (sessionServiceOn) {
+            updateSessionNotification();
+            return;
+        }
+        if (inBackground) return; // Android 12+ refuses it out of sight; a stream restarted there keeps none
+        sessionServiceOn = SessionService.start(getApplicationContext(), sessionTitle(), sessionText());
+    }
+
+    /** A new mic or camera permission: the service takes that type on (only while TabMon is in front). */
+    private void refreshSessionService() {
+        if (sessionServiceOn && !inBackground) SessionService.start(getApplicationContext(), sessionTitle(), sessionText());
+    }
+
+    private void stopSessionService() {
+        if (!sessionServiceOn) return;
+        sessionServiceOn = false;
+        SessionService.stop(getApplicationContext());
+    }
+
+    /** After stopStreaming: unless a stream started again at once (TCP fallback, the Mac found elsewhere), the session is over. */
+    private final Runnable stopSessionServiceIfIdle = new Runnable() {
+        @Override
+        public void run() {
+            if (!streaming) stopSessionService();
+        }
+    };
+
+    private void updateSessionNotification() {
+        if (sessionServiceOn) SessionService.update(getApplicationContext(), sessionTitle(), sessionText());
+    }
+
+    private String sessionTitle() {
+        return linkUp ? "Tersambung ke " + sessionMacName : "Menyambung ke " + sessionMacName + "…";
+    }
+
+    private String sessionText() {
+        return "Ketuk untuk kembali ke layar Mac. Tutup TabMon dari Recents untuk memutus.";
     }
 
     // Deprecated from API 33 (OnBackInvokedCallback); it is the back API on the SM-T285's API 25.
@@ -1146,6 +1365,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         @Override public void onAuthenticatedWith(final byte[] hostId, final String hostName, int status) {
+            if (hostName != null && !hostName.isEmpty()) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!streaming) return;
+                        sessionMacName = hostName; // the notification names the Mac, not its address
+                        updateSessionNotification();
+                    }
+                });
+            }
             if (status == DevicePairing.STATUS_NOT_SAVED) return;
             ui.post(new Runnable() {
                 @Override
@@ -1395,7 +1624,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         enterImmersive();
         updateKeyboardControlsVisibility();
-        if (wifiLock != null) wifiLock.acquire();
+        if (wifiLock != null && !inBackground) wifiLock.acquire();
+        linkUp = false;
+        videoPauseSent = false;
+        linkDownAtMs = SystemClock.elapsedRealtime();
+        if (!sessionServiceOn) sessionMacName = r.host; // the Mac's own name replaces it once it answers
+        startSessionService();
+        updateBackgroundLocks();
         decoder.setPreferredCodec(r.decoder);
 
         int udpPort = 0;
@@ -1453,15 +1688,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         resetZoom();
         kbdFab.setVisibility(View.GONE);
         ui.removeCallbacks(hudTicker);
+        ui.removeCallbacks(returnHint);
+        micAskOnReturn = false;
+        cameraAskOnReturn = false;
         control.disconnect();
         receiver.stop();
         decoder.release();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        linkUp = false;
+        updateBackgroundLocks(); // releases them: no session left to keep
+        ui.post(stopSessionServiceIfIdle);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         exitImmersive();
         if (showPanel) {
             showPanel(error);
-            if (wasStreaming) startDiscovery();
+            if (wasStreaming && !inBackground) startDiscovery(); // onResume starts it otherwise
         }
     }
 
@@ -1482,7 +1723,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Runnable hudTicker = new Runnable() {
         @Override
         public void run() {
-            if (!streaming || checkUdpSilence()) return; // a restart schedules its own ticker
+            // A restart schedules its own ticker; coming back from the background does too.
+            if (!streaming || inBackground || checkUdpSilence()) return;
             updateHud();
             ui.postDelayed(this, 1_000);
         }
@@ -1495,6 +1737,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean checkUdpSilence() {
         long configAt = videoConfigAtNs;
         if (request == null || request.tcp || transport != Protocol.TRANSPORT_UDP || configAt == 0) return false;
+        if (remotePanel.isShowing()) return false; // video is paused behind the page: silence is expected
         long silenceLimit = request.remoteMode ? REMOTE_UDP_SILENCE_FALLBACK_NS : UDP_SILENCE_FALLBACK_NS;
         if (System.nanoTime() - configAt < silenceLimit || receiver.bytesReceived() > udpBytesAtVideoConfig) return false;
         Toast.makeText(this, "Paket UDP tidak sampai ke tablet. Beralih ke TCP.", Toast.LENGTH_LONG).show();
@@ -1679,7 +1922,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     /** Grabs the tablet's Bluetooth mice and keyboards exactly while they can drive the Mac. */
     private void updateFullControl() {
         fullControlSwap = prefs.getBoolean(BluetoothActivity.PREF_FULL_SWAP_CTRL_CMD, false);
-        boolean want = streaming && windowFocused && touchControlsMac() && hostTakesMouseRel
+        boolean want = streaming && windowFocused && !inBackground && touchControlsMac() && hostTakesMouseRel
                 && !(remotePanel != null && remotePanel.isShowing())
                 && prefs.getBoolean(BluetoothActivity.PREF_FULL_CONTROL, true)
                 && daemonConnected && !daemonDevices.isEmpty();
@@ -2115,30 +2358,39 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void run() {
                 if (!streaming) return;
                 micWanted = enabled;
-                if (!enabled) {
-                    stopMic(true);
-                } else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    startMic();
-                } else if (micPermissionAsked) {
-                    setMicState(Protocol.MIC_DENIED);
+                if (enabled) {
+                    applyMicWanted();
                 } else {
-                    micPermissionAsked = true;
-                    micPermissionDialogOpen = true;
-                    Toast.makeText(MainActivity.this, "Mac ingin memakai mikrofon tablet sebagai \"TabMon Mic\".",
-                            Toast.LENGTH_LONG).show();
-                    requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERMISSION);
+                    stopMic(true);
                 }
             }
         });
     }
 
+    /** The Mac wants the microphone: start it, or ask for the permission (only with TabMon in front). */
+    private void applyMicWanted() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startMic();
+        } else if (micPermissionAsked) {
+            setMicState(Protocol.MIC_DENIED);
+        } else if (inBackground) {
+            micAskOnReturn = true; // asking now would pull TabMon over the app in front
+        } else {
+            micPermissionAsked = true;
+            Toast.makeText(MainActivity.this, "Mac ingin memakai mikrofon tablet sebagai \"TabMon Mic\".",
+                    Toast.LENGTH_LONG).show();
+            requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERMISSION);
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (granted) refreshSessionService(); // from Android 11, mic and camera work out of sight only under its type
         if (requestCode == REQ_CAMERA_PERMISSION) {
-            cameraPermissionDialogOpen = false;
             if (!streaming || cameraWanted == null) return;
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            if (granted) {
                 startCamera(cameraWanted);
             } else {
                 sendCameraState(Protocol.CAMERA_DENIED, cameraWanted.facing, 0, 0, 0);
@@ -2148,9 +2400,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
         if (requestCode != REQ_MIC_PERMISSION) return;
-        micPermissionDialogOpen = false;
         if (!streaming || !micWanted) return;
-        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (granted) {
             startMic();
         } else {
             setMicState(Protocol.MIC_DENIED);
@@ -2189,18 +2440,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     return;
                 }
                 cameraWanted = request;
-                if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                    startCamera(request);
-                } else if (cameraPermissionAsked) {
-                    sendCameraState(Protocol.CAMERA_DENIED, request.facing, 0, 0, 0);
-                } else {
-                    cameraPermissionAsked = true;
-                    cameraPermissionDialogOpen = true;
-                    Toast.makeText(MainActivity.this, "Mac ingin memakai kamera tablet.", Toast.LENGTH_LONG).show();
-                    requestPermissions(new String[] {android.Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
-                }
+                applyCameraWanted(request);
             }
         });
+    }
+
+    /** The Mac wants the camera: start it, or ask for the permission (only with TabMon in front). */
+    private void applyCameraWanted(Protocol.CameraRequest request) {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera(request);
+        } else if (cameraPermissionAsked) {
+            sendCameraState(Protocol.CAMERA_DENIED, request.facing, 0, 0, 0);
+        } else if (inBackground) {
+            cameraAskOnReturn = true; // asking now would pull TabMon over the app in front
+        } else {
+            cameraPermissionAsked = true;
+            Toast.makeText(MainActivity.this, "Mac ingin memakai kamera tablet.", Toast.LENGTH_LONG).show();
+            requestPermissions(new String[] {android.Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
+        }
     }
 
     @SuppressWarnings("deprecation") // getDefaultDisplay(): getDisplay() needs API 30
@@ -2296,6 +2553,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void run() {
                 if (!streaming) return;
+                setLinkUp(state == ControlClient.STATE_CONNECTED);
                 switch (state) {
                     case ControlClient.STATE_CONNECTING:
                         showOverlay("Menghubungkan ke " + detail + "…");
@@ -2359,6 +2617,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ui.post(new Runnable() {
             @Override
             public void run() {
+                videoPauseSent = false; // a new session on the Mac starts with video on
                 video.getHolder().setFixedSize(session.width, session.height);
                 layoutVideo();
                 if (pairedTarget != null) {
@@ -2423,8 +2682,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void run() {
                 if (!streaming) return;
                 updateHud();
-                // Back after a drop with the page open: the Mac starts with video on again.
-                if (remotePanel.isShowing()) control.sendRemote(Protocol.MSG_SET_VIDEO_PAUSED, new byte[] {1});
+                // A new session (first, or back after a drop) starts with video on: pause it again if
+                // the page is open or TabMon is out of sight.
+                syncVideoPause();
             }
         });
     }
@@ -2436,14 +2696,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         closeKeyboardBar();
         releaseHardwareInput();
         remotePanel.show();
-        control.sendRemote(Protocol.MSG_SET_VIDEO_PAUSED, new byte[] {1});
+        syncVideoPause();
         updateFullControl(); // a grabbed Bluetooth keyboard goes back to Android, so it types here
     }
 
     private void closeRemotePanel() {
         if (!remotePanel.isShowing()) return;
         remotePanel.hide();
-        control.sendRemote(Protocol.MSG_SET_VIDEO_PAUSED, new byte[] {0});
+        syncVideoPause();
         updateFullControl();
     }
 
@@ -2554,6 +2814,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onTcpVideoFrame(byte[] data, int offset, int length, long frameSeq, long ptsUs, boolean keyframe) {
         tcpBytes += length;
+        // Out of sight there is no surface: an older Mac that cannot pause video gets no keyframe requests.
+        if (inBackground) return;
         if (!decoder.submitFrame(data, offset, length, ptsUs, keyframe)) control.requestIdr(frameSeq);
     }
 
@@ -2580,12 +2842,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void onFrame(byte[] data, int offset, int length, long frameSeq, long ptsUs, boolean keyframe) {
+        if (inBackground) return; // see onTcpVideoFrame
         if (!decoder.submitFrame(data, offset, length, ptsUs, keyframe)) control.requestIdr(frameSeq);
     }
 
     @Override
     public void onKeyframeNeeded(long lastGoodSeq) {
-        control.requestIdr(lastGoodSeq);
+        if (!inBackground) control.requestIdr(lastGoodSeq);
     }
 
     // ---- H264DecoderRenderer.Callback ----
@@ -2678,6 +2941,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (wifi == null) return null;
         int mode = Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
         WifiManager.WifiLock lock = wifi.createWifiLock(mode, "TabMon:stream");
+        lock.setReferenceCounted(false);
+        return lock;
+    }
+
+    // WIFI_MODE_FULL is deprecated (a no-op) from API 29; below that it keeps Wi-Fi associated with
+    // the screen off whatever the "Wi-Fi during sleep" setting says, without the high-perf radio cost.
+    @SuppressWarnings("deprecation")
+    private WifiManager.WifiLock createBackgroundWifiLock() {
+        WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        if (wifi == null) return null;
+        WifiManager.WifiLock lock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL, "TabMon:session");
         lock.setReferenceCounted(false);
         return lock;
     }
