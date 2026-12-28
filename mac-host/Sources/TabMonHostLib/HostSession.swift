@@ -34,6 +34,11 @@ public struct HostConfiguration {
     /// Fixed relay address for a Quick Tunnel (`cloudflare-relay/`): each new trycloudflare.com
     /// hostname is registered with it, and the relay's `wss://` address is what the tablet is shown.
     public var tunnelRelay: TunnelRelayConfig?
+    /// Let a remembered tablet browse the home folder and open a terminal (the "File & Terminal"
+    /// page). Off by default; `setRemoteAccessEnabled` changes it while running.
+    public var remoteAccessEnabled = false
+    /// The folder the tablet's file manager sees (default: the user's home). Tests point it elsewhere.
+    public var remoteRoot: URL?
     /// Mirror by default: as soon as the virtual display exists, the tablet shows a copy of the Mac
     /// (Mac keeps its resolution) instead of waiting for Extend / Share entire screen. The user can
     /// still switch to Extend afterwards in Control Center or System Settings.
@@ -145,6 +150,13 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let display: VirtualDisplayManager
     private let server: ControlServer
     private let tunnel = CloudflareTunnelManager()
+    private lazy var remoteAccess = RemoteAccessService(
+        root: config.remoteRoot ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+    private var remoteAccessEnabled = false
+    /// The tablet shows its file / terminal page: no video until it comes back.
+    private var videoPaused = false
+    /// The connected tablet is a remembered device (only those get files and a terminal).
+    private var remoteDeviceKnown = false
     /// Until when a new display is turned into a mirror of the Mac by itself (`mirrorByDefault`).
     private var autoMirrorUntil: Date?
     private var lastAutoMirrorAttempt: Date?
@@ -322,6 +334,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         if config.usbEnabled {
             startUsbBridge()
         }
+        remoteAccessEnabled = config.remoteAccessEnabled
         status.running = true
         status.displayDescription = config.testPattern ? "Mode uji (tanpa layar virtual)" : "Menunggu layar virtual…"
         emitStatus()
@@ -375,6 +388,38 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             if audioRequested { updateAudioEnabled(false, sessionId: client.sessionId) }
             tabletWantsAudio = wanted
             server.sendAudioStatus(.unavailable, sessionId: client.sessionId)
+        }
+    }
+
+    /// The Mac's "Izinkan file & terminal dari tablet" switch, while the host keeps running.
+    /// Turning it off ends the tablet's terminals and transfers at once.
+    public func setRemoteAccessEnabled(_ enabled: Bool) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard enabled != remoteAccessEnabled else { return }
+        remoteAccessEnabled = enabled
+        Log.info(enabled ? "File & terminal dari tablet diizinkan." : "File & terminal dari tablet dimatikan.")
+        remoteAccess.setAllowed(enabled && remoteDeviceKnown)
+    }
+
+    private func startRemoteAccess(request: ClientRequest, sessionId: UInt64) {
+        guard request.hello.capabilitiesExt.contains(.remoteAccess) else { return }
+        let deviceId = request.identity.map { DevicePairing.hex($0.deviceId) }
+        let known = request.identity.flatMap { config.pairedDevices?.key(for: $0.deviceId) } != nil
+        remoteDeviceKnown = known
+        let server = self.server
+        remoteAccess.sessionStarted(deviceId: known ? deviceId : nil, allowed: remoteAccessEnabled && known) { frame in
+            server.sendRemote(frame, sessionId: sessionId)
+        }
+    }
+
+    private func setVideoPaused(_ paused: Bool, sessionId: UInt64) {
+        guard client?.sessionId == sessionId, paused != videoPaused else { return }
+        videoPaused = paused
+        Log.info(paused ? "Tablet membuka halaman File & Terminal: video dijeda." : "Tablet kembali ke layar: video lanjut.")
+        if paused {
+            stopStreaming()
+        } else {
+            startStreamingIfReady()
         }
     }
 
@@ -527,6 +572,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         emitStatus()
         usbBridge.stop()
         tunnel.stop()
+        remoteAccess.stop()
         server.stop()
         stopPermissionPolling()
         injector.reset()  // a finger still down must not leave the Mac's button held
@@ -716,6 +762,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
         setTarget(StreamTarget(sessionId: sessionId, transport: stream.transport, audioEnabled: false))
         applyInputState(stream.inputState, sessionId: sessionId)
+        videoPaused = false
+        startRemoteAccess(request: request, sessionId: sessionId)
         ensureDisplay()
         startStreamingIfReady()
     }
@@ -723,6 +771,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func endClientSession(sessionId: UInt64) {
         guard client?.sessionId == sessionId else { return }
         client = nil
+        videoPaused = false
+        remoteAccess.sessionEnded()
+        remoteDeviceKnown = false
         audioRequested = false
         tabletWantsAudio = false
         audioQueue.async { self.audioEncoder.reset() }
@@ -762,7 +813,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     }
 
     private func startStreamingIfReady() {
-        guard let client, displayOnline else { return }
+        guard let client, displayOnline, !videoPaused else { return }
         if config.testPattern {
             guard !patternActive else { return }
             patternActive = true
@@ -1418,6 +1469,15 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraStatus status: CameraStatusPayload) {
         DispatchQueue.main.async { self.cameraStatusChanged(status, sessionId: sessionId) }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveRemote frame: ControlFrame) {
+        if frame.type == .setVideoPaused {
+            let paused = frame.payload.first == 1
+            DispatchQueue.main.async { self.setVideoPaused(paused, sessionId: sessionId) }
+        } else {
+            remoteAccess.handle(frame)
+        }
     }
 
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {

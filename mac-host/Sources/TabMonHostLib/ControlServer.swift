@@ -54,6 +54,8 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveMicStatus state: MicState)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraFrame frame: CameraFramePayload)
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraStatus status: CameraStatusPayload)
+    /// File, terminal and video-pause messages from a tablet that declared `.remoteAccess`.
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveRemote frame: ControlFrame)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
     /// The tablet acknowledged TCP video, so a frame held back by `videoPipeHasRoom()` may go now.
     func controlServer(_ server: ControlServer, videoPipeDrainedFor sessionId: UInt64)
@@ -96,6 +98,7 @@ final class ControlServer {
         .inputPointer, .inputScroll, .inputSwipe, .inputMoveRel, .inputText, .inputKey, .inputHardwareKey, .inputMouseRel,
         .setAudio, .setInputLock, .inputSwipeTrack, .micFrame, .micStatus, .videoAck,
         .cameraFrame, .cameraStatus,
+        .fileRequest, .fileChunk, .fileAck, .terminalData, .terminalControl, .setVideoPaused,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
@@ -241,6 +244,14 @@ final class ControlServer {
         queue.async { [self] in
             guard let active, active.sessionId == sessionId, active.capabilitiesExt.contains(.camera) else { return }
             send(ControlFrame(type: .cameraRequest, payload: request.encode()), to: active)
+        }
+    }
+
+    /// File / terminal traffic to a tablet that declared `.remoteAccess` (older ones reject the types).
+    func sendRemote(_ frame: ControlFrame, sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilitiesExt.contains(.remoteAccess) else { return }
+            send(frame, to: active)
         }
     }
 
@@ -617,6 +628,13 @@ final class ControlServer {
             let status = try CameraStatusPayload.decode(frame.payload)
             if client.capabilitiesExt.contains(.camera) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveCameraStatus: status)
+            }
+
+        case (.authenticated(let sessionId), .fileRequest), (.authenticated(let sessionId), .fileChunk),
+             (.authenticated(let sessionId), .fileAck), (.authenticated(let sessionId), .terminalData),
+             (.authenticated(let sessionId), .terminalControl), (.authenticated(let sessionId), .setVideoPaused):
+            if client.capabilitiesExt.contains(.remoteAccess) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveRemote: frame)
             }
 
         case (.authenticated(let sessionId), .videoAck):

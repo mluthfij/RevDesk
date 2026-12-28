@@ -63,6 +63,7 @@ final class PopoverViewController: NSViewController {
     private let audioScreenChip = ChipButton()
     private let audioActiveChip = ChipButton()
     private let systemAudioSwitch = NSSwitch()
+    private let remoteAccessSwitch = NSSwitch()
     private let micSwitch = NSSwitch()
     private let micDriverChip = ChipButton()
     private let tabletMicChip = ChipButton()
@@ -579,7 +580,10 @@ final class PopoverViewController: NSViewController {
     // MARK: - Services
 
     private func buildServicesSection() -> NSView {
-        for toggle in [touchSwitch, systemAudioSwitch, micSwitch, cameraSwitch] { toggle.controlSize = .mini }
+        for toggle in [touchSwitch, systemAudioSwitch, micSwitch, cameraSwitch, remoteAccessSwitch] { toggle.controlSize = .mini }
+        remoteAccessSwitch.target = self
+        remoteAccessSwitch.action = #selector(onToggleRemoteAccess)
+        remoteAccessSwitch.setAccessibilityLabel("Izinkan file dan terminal dari tablet")
         touchSwitch.target = self
         touchSwitch.action = #selector(onToggleTouch)
         touchSwitch.setAccessibilityLabel("Kontrol sentuh")
@@ -620,6 +624,8 @@ final class PopoverViewController: NSViewController {
                            chips: [micDriverChip, tabletMicChip, micInputChip]),
             makeServiceRow(icon: "camera", title: "Kamera tablet ke Mac", trailing: cameraSwitch,
                            chips: [tabletCameraChip, cameraFacingChip, webcamChip]),
+            makeServiceRow(icon: "folder", title: "Izinkan file & terminal dari tablet", trailing: remoteAccessSwitch,
+                           chips: []),
             makeSeparator(),
         ])
         stack.orientation = .vertical
@@ -709,6 +715,7 @@ final class PopoverViewController: NSViewController {
         accessChip.show(snapshot.hasAccessibility ? .ok : (snapshot.inputEnabled ? .missing : .neutral), "Accessibility")
 
         systemAudioSwitch.state = snapshot.systemAudioEnabled ? .on : .off
+        remoteAccessSwitch.state = snapshot.remoteAccessEnabled ? .on : .off
         audioScreenChip.show(snapshot.hasScreenRecording ? .ok : .missing, "Screen Recording")
         audioActiveChip.isHidden = !(snapshot.systemAudioEnabled && snapshot.host.systemAudioActive)
         audioActiveChip.show(.info, "Sedang diputar di tablet")
@@ -1259,6 +1266,7 @@ final class PopoverViewController: NSViewController {
     @objc private func onOpenLocalNetwork() { controller.openLocalNetworkSettings() }
     @objc private func onToggleTouch() { controller.inputEnabled = touchSwitch.state == .on }
     @objc private func onToggleSystemAudio() { controller.systemAudioEnabled = systemAudioSwitch.state == .on }
+    @objc private func onToggleRemoteAccess() { controller.remoteAccessEnabled = remoteAccessSwitch.state == .on }
     @objc private func onToggleMic() { controller.micEnabled = micSwitch.state == .on }
     @objc private func onToggleCamera() { controller.cameraEnabled = cameraSwitch.state == .on }
     @objc private func onWebcamChip() {

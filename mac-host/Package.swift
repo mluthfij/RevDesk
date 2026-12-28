@@ -22,10 +22,15 @@ let package = Package(
             path: "Sources/TabMonVirtualDisplay",
             linkerSettings: [.linkedFramework("CoreGraphics")]
         ),
+        // forkpty() for the tablet's terminal: the child side must not run Swift.
+        .target(
+            name: "TabMonPty",
+            path: "Sources/TabMonPty"
+        ),
         // Shared host runtime (virtual display, capture, encoder, network, touch injector).
         .target(
             name: "TabMonHostLib",
-            dependencies: ["TabMonCore", "TabMonVirtualDisplay"],
+            dependencies: ["TabMonCore", "TabMonVirtualDisplay", "TabMonPty"],
             path: "Sources/TabMonHostLib"
         ),
         .executableTarget(

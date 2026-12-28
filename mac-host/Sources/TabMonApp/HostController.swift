@@ -38,6 +38,7 @@ final class HostController {
         var micDriver: MicDriver.State
         var micInstalling: Bool
         var cameraEnabled: Bool
+        var remoteAccessEnabled: Bool
         var cameraFacing: CameraFacing
         var cameraExtension: CameraExtensionInstaller.State
         var dalPlugin: DalCameraPlugin.State
@@ -57,6 +58,7 @@ final class HostController {
         static let systemAudio = "tabmon.systemAudioEnabled"
         static let mic = "tabmon.micEnabled"
         static let camera = "tabmon.cameraEnabled"
+        static let remoteAccess = "tabmon.remoteAccessEnabled"
         static let cameraBack = "tabmon.cameraBack"
     }
 
@@ -153,6 +155,16 @@ final class HostController {
             defaults.set(newValue, forKey: DefaultsKey.mic)
             session?.setMicEnabled(newValue)
             if newValue && MicDriver.state() != .ready { installMicDriver() }
+            emit()
+        }
+    }
+
+    /// Service: a remembered tablet may browse the home folder and open a terminal (default off).
+    var remoteAccessEnabled: Bool {
+        get { defaults.bool(forKey: DefaultsKey.remoteAccess) }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.remoteAccess)
+            session?.setRemoteAccessEnabled(newValue)
             emit()
         }
     }
@@ -307,6 +319,7 @@ final class HostController {
             micDriver: MicDriver.state(),
             micInstalling: micInstalling,
             cameraEnabled: cameraEnabled,
+            remoteAccessEnabled: remoteAccessEnabled,
             cameraFacing: cameraFacing,
             cameraExtension: cameraInstaller.state,
             dalPlugin: dalPlugin,
@@ -391,6 +404,7 @@ final class HostController {
         config.systemAudioEnabled = systemAudioEnabled
         config.micEnabled = micEnabled
         config.cameraEnabled = cameraEnabled
+        config.remoteAccessEnabled = remoteAccessEnabled
         config.cameraFacing = cameraFacing
         config.virtualCameraTargets = cameraInstaller.state == .notBundled
             ? [.dalPlugin] : [.cameraExtension, .dalPlugin]
