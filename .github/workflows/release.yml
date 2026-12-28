@@ -1,0 +1,114 @@
+# Pushing a tag vX.Y.Z builds both apps at that version and publishes a GitHub release with
+# TabMon-macOS-X.Y.Z.zip, TabMon-Android-X.Y.Z.apk, tabmon-inputd and SHA256SUMS.txt.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  mac:
+    name: TabMon.app
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: swift test
+        working-directory: mac-host
+        run: swift test
+      - name: Build TabMon.app
+        working-directory: mac-host
+        run: |
+          export TABMON_VERSION="${TAG#v}" TABMON_CAMERA=0
+          ./build-app.sh
+      - name: Zip
+        run: ditto -c -k --sequesterRsrc --keepParent mac-host/build/TabMon.app "TabMon-macOS-${TAG#v}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: TabMon-macOS-*.zip
+
+  android:
+    name: APK + inputd
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK pieces
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;34.0.0" >/dev/null
+      - name: JVM tests
+        run: bash android-app/test.sh
+      - name: Build APK (release key)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEY_PASS" || -z "$KEY_ALIAS" ]]; then
+            echo "::error::Secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS are needed to sign a release APK."
+            exit 1
+          fi
+          export KEYSTORE="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          export TABMON_VERSION="${TAG#v}"
+          bash android-app/build.sh
+          rm -f "$KEYSTORE"
+          cp android-app/build/TabMon-SM-T285.apk "TabMon-Android-${TAG#v}.apk"
+      - name: Build tabmon-inputd
+        run: |
+          bash android-app/inputd/build.sh
+          cp android-app/build/inputd/tabmon-inputd tabmon-inputd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: |
+            TabMon-Android-*.apk
+            tabmon-inputd
+
+  publish:
+    name: GitHub release
+    needs: [mac, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "TabMon ${TAG#v}" \
+              --notes-file .github/release-notes.md --generate-notes --verify-tag
+          fi
