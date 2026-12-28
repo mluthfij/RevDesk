@@ -7,6 +7,10 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertEqual(try RemoteStatusPayload.decode(status.encode()), status)
         let refused = RemoteStatusPayload(allowed: false, reason: "Nyalakan switch")
         XCTAssertEqual(try RemoteStatusPayload.decode(refused.encode()).reason, "Nyalakan switch")
+        XCTAssertEqual(try RemoteStatusPayload.decode(refused.encode()).maxTerminals, 0, "absent: one shell")
+        let split = RemoteStatusPayload(allowed: true, user: "fm", computer: "Upi", maxTerminals: 16)
+        XCTAssertEqual(try RemoteStatusPayload.decode(split.encode()), split)
+        XCTAssertTrue(String(decoding: split.encode().dropFirst(), as: UTF8.self).contains("\"terminals\":16"))
     }
 
     func testFileRequestAndResponse() throws {
@@ -52,6 +56,19 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertEqual(open.encode(), Data([0, 0, 1, 0, 100, 0, 30]))
         XCTAssertEqual(try TerminalControlPayload.decode(open.encode()), open)
         XCTAssertThrowsError(try TerminalControlPayload.decode(Data([0, 1, 99, 0, 0, 0, 0])))
+
+        // A tablet with split panes flags its opens; the flag is one trailing byte, which older hosts skip.
+        let keepOthers = TerminalControlPayload(terminalId: 0, op: .open, a: 100, b: 30, flags: TerminalControlPayload.keepOthers)
+        XCTAssertEqual(keepOthers.encode(), Data([0, 0, 1, 0, 100, 0, 30, 1]))
+        XCTAssertEqual(try TerminalControlPayload.decode(keepOthers.encode()), keepOthers)
+        XCTAssertEqual(try TerminalControlPayload.decode(open.encode()).flags, 0)
+
+        let keep = TerminalControlPayload.keep([3, 0x0102])
+        XCTAssertEqual(keep.encode(), Data([0, 0, 7, 0, 2, 0, 0, 0, 3, 1, 2]))
+        XCTAssertEqual(try TerminalControlPayload.decode(keep.encode()), keep)
+        XCTAssertEqual(try TerminalControlPayload.decode(TerminalControlPayload.keep([]).encode()).ids, [])
+        XCTAssertThrowsError(try TerminalControlPayload.decode(Data([0, 0, 7, 0, 2, 0, 0, 0, 3])), "ids cut short")
+        XCTAssertThrowsError(try TerminalControlPayload.decode(Data([0, 0, 7, 0xFF, 0xFF, 0, 0])), "too many ids")
     }
 }
 

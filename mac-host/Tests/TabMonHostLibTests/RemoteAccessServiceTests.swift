@@ -197,6 +197,65 @@ final class RemoteAccessServiceTests: XCTestCase {
         XCTAssertNotEqual(again.a, 1)
     }
 
+    private func control(_ payload: TerminalControlPayload) {
+        service.handle(ControlFrame(type: .terminalControl, payload: payload.encode()))
+    }
+
+    private func nextControl() throws -> TerminalControlPayload {
+        try TerminalControlPayload.decode(XCTUnwrap(take { $0.type == .terminalControl }).payload)
+    }
+
+    /// Opens a shell the way a tablet with windows and split panes does (the others stay).
+    private func openKeepingOthers(_ id: UInt16 = 0) throws -> TerminalControlPayload {
+        control(TerminalControlPayload(terminalId: id, op: .open, a: 80, b: 24, flags: TerminalControlPayload.keepOthers))
+        return try nextControl()
+    }
+
+    func testATabletWithSplitPanesHoldsSeveralShells() throws {
+        start()
+        let status = try RemoteStatusPayload.decode(XCTUnwrap(take { $0.type == .remoteStatus }).payload)
+        XCTAssertEqual(status.maxTerminals, RemoteAccessService.maxTerminals)
+        let first = try openKeepingOthers()
+        let second = try openKeepingOthers()
+        let third = try openKeepingOthers()
+        XCTAssertEqual([first.op, second.op, third.op], [.opened, .opened, .opened])
+        XCTAssertEqual(Set([first.terminalId, second.terminalId, third.terminalId]).count, 3)
+
+        // All three are still running: each re-attaches.
+        for shell in [first, second, third] {
+            let again = try openKeepingOthers(shell.terminalId)
+            XCTAssertEqual(again.terminalId, shell.terminalId)
+            XCTAssertEqual(again.a, 1, "re-attached to #\(shell.terminalId)")
+        }
+
+        // The tablet holds only the second now: the Mac ends the other two, quietly.
+        control(.keep([second.terminalId]))
+        Thread.sleep(forTimeInterval: 0.3)
+        let kept = try openKeepingOthers(second.terminalId)
+        XCTAssertEqual(kept.a, 1, "the shell the tablet holds stays")
+        let gone = try openKeepingOthers(first.terminalId)
+        XCTAssertEqual(gone.op, .opened)
+        XCTAssertNotEqual(gone.terminalId, first.terminalId, "an ended shell comes back as a new one")
+        XCTAssertNotEqual(gone.a, 1)
+        lock.lock()
+        let exitedSent = frames.contains { ($0.type == .terminalControl) && (try? TerminalControlPayload.decode($0.payload))?.op == .exited }
+        lock.unlock()
+        XCTAssertFalse(exitedSent, "shells ended by keep are not reported back")
+    }
+
+    func testSplitShellsStopAtTheLimit() throws {
+        start()
+        _ = take { $0.type == .remoteStatus }
+        for _ in 0..<RemoteAccessService.maxTerminals {
+            XCTAssertEqual(try openKeepingOthers().op, .opened)
+        }
+        XCTAssertEqual(try openKeepingOthers().op, .refused)
+        // Closing one makes room again.
+        control(.keep([]))
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertEqual(try openKeepingOthers().op, .opened)
+    }
+
     func testShellSurvivesADroppedConnectionAndReplays() throws {
         start()
         _ = take { $0.type == .remoteStatus }

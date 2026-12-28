@@ -29,6 +29,8 @@ final class RemoteAccessService {
     private var nextTerminalId: UInt16 = 1
     private var detachedSince: Date?
     private static let detachedLifetime: TimeInterval = 10 * 60
+    /// Shells one tablet may hold at once: its windows and split panes together.
+    static let maxTerminals = 16
 
     private final class Download {
         let id: UInt32
@@ -129,7 +131,8 @@ final class RemoteAccessService {
             reason = "Nyalakan \"Izinkan file & terminal dari tablet\" di menu TabMon di Mac."
         }
         let status = RemoteStatusPayload(allowed: allowed, user: NSUserName(),
-                                         computer: Host.current().localizedName ?? "Mac", reason: reason)
+                                         computer: Host.current().localizedName ?? "Mac", reason: reason,
+                                         maxTerminals: Self.maxTerminals)
         send(ControlFrame(type: .remoteStatus, payload: status.encode()))
     }
 
@@ -359,9 +362,16 @@ final class RemoteAccessService {
                 sendOutput(existing.replayData, terminal: existing.id)
                 return
             }
-            // The tablet shows one shell at a time and asks for a new one only when it holds none:
-            // any shell still here is out of its reach, so it is closed instead of piling up.
-            if !terminals.isEmpty { closeTerminals(reason: "tablet membuka shell baru") }
+            if control.flags & TerminalControlPayload.keepOthers == 0 {
+                // A tablet with one shell asks for a new one only when it holds none: any shell still
+                // here is out of its reach, so it is closed instead of piling up.
+                if !terminals.isEmpty { closeTerminals(reason: "tablet membuka shell baru") }
+            } else if terminals.count >= Self.maxTerminals {
+                // A tablet with windows and split panes says which shells it holds (keep), so this
+                // many are all in use.
+                Log.warn("Tablet meminta terminal ke-\(terminals.count + 1): batasnya \(Self.maxTerminals).")
+                return send(terminalFrame(0, .refused))
+            }
             let id = nextTerminalId
             nextTerminalId = nextTerminalId == UInt16.max ? 1 : nextTerminalId + 1
             guard let terminal = RemoteTerminal(id: id, cols: control.a, rows: control.b, queue: queue) else {
@@ -384,6 +394,12 @@ final class RemoteAccessService {
             terminals[control.terminalId]?.resize(cols: control.a, rows: control.b)
         case .close:
             terminals[control.terminalId]?.close()
+        case .keep:
+            let held = Set(control.ids)
+            let stale = terminals.keys.filter { !held.contains($0) }.sorted()
+            guard !stale.isEmpty else { return }
+            Log.info("Terminal tablet ditutup: \(stale.map { "#\($0)" }.joined(separator: ", ")) tidak dipakai lagi di tablet.")
+            stale.forEach(hangUp)
         case .opened, .exited, .refused:
             break
         }
@@ -411,15 +427,18 @@ final class RemoteAccessService {
     private func closeTerminals(reason: String) {
         guard !terminals.isEmpty else { return }
         Log.info("Terminal tablet ditutup: \(reason).")
-        for (id, terminal) in terminals {
-            terminal.onOutput = nil
-            terminal.onExit = { [weak self] _ in self?.closing[id] = nil }
-            closing[id] = terminal
-            terminal.close()
-        }
-        // Gone from the list at once, so nothing re-attaches to a shell on its way out.
-        terminals.removeAll()
+        Array(terminals.keys).forEach(hangUp)
         terminalOwner = nil
         detachedSince = nil
+    }
+
+    /// Ends a shell the tablet no longer holds, without telling it (it is not showing that shell).
+    private func hangUp(_ id: UInt16) {
+        guard let terminal = terminals.removeValue(forKey: id) else { return }
+        // Gone from the list at once, so nothing re-attaches to a shell on its way out.
+        terminal.onOutput = nil
+        terminal.onExit = { [weak self] _ in self?.closing[id] = nil }
+        closing[id] = terminal
+        terminal.close()
     }
 }

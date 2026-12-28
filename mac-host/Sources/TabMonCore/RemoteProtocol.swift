@@ -8,24 +8,31 @@ import Foundation
 // id the tablet picks); file contents travel in binary `fileChunk`s that the receiver acknowledges
 // with `fileAck`, so neither side ever queues more than `FileTransferWindow.maxInFlight` chunks.
 
-/// Host → tablet (`remoteStatus`): `[allowed u8][JSON]`. JSON: `{"user", "computer", "reason"}`.
+/// Host → tablet (`remoteStatus`): `[allowed u8][JSON]`. JSON: `{"user", "computer", "reason", "terminals"}`.
+/// `terminals` comes from hosts that let a tablet hold several shells (windows, split panes); a tablet
+/// that sees none keeps to one shell.
 public struct RemoteStatusPayload: Equatable, Sendable {
     public var allowed: Bool
     public var user: String
     public var computer: String
     /// Why it is not allowed (shown on the tablet); empty when allowed.
     public var reason: String
+    /// Shells one tablet may hold at once; 0 for a host that keeps one.
+    public var maxTerminals: Int
 
-    public init(allowed: Bool, user: String = "", computer: String = "", reason: String = "") {
+    public init(allowed: Bool, user: String = "", computer: String = "", reason: String = "", maxTerminals: Int = 0) {
         self.allowed = allowed
         self.user = user
         self.computer = computer
         self.reason = reason
+        self.maxTerminals = maxTerminals
     }
 
     public func encode() -> Data {
         var data = Data([allowed ? 1 : 0])
-        data.append(RemoteJSON.encode(["user": user, "computer": computer, "reason": reason]))
+        var json: [String: Any] = ["user": user, "computer": computer, "reason": reason]
+        if maxTerminals > 0 { json["terminals"] = maxTerminals }
+        data.append(RemoteJSON.encode(json))
         return data
     }
 
@@ -34,7 +41,8 @@ public struct RemoteStatusPayload: Equatable, Sendable {
         let allowed = try r.u8() == 1
         let json = RemoteJSON.decode(r.rest())
         return RemoteStatusPayload(allowed: allowed, user: json["user"] as? String ?? "",
-                                   computer: json["computer"] as? String ?? "", reason: json["reason"] as? String ?? "")
+                                   computer: json["computer"] as? String ?? "", reason: json["reason"] as? String ?? "",
+                                   maxTerminals: (json["terminals"] as? NSNumber)?.intValue ?? 0)
     }
 }
 
@@ -198,7 +206,8 @@ public struct TerminalDataPayload: Equatable, Sendable {
     }
 }
 
-/// `terminalControl`: `[terminalId u16][op u8][a u16][b u16]`.
+/// `terminalControl`: `[terminalId u16][op u8][a u16][b u16]`, then for `open` an optional `[flags u8]`
+/// and for `keep` its `a` shell ids `[u16]…`. Hosts that predate these read the first 7 bytes only.
 public struct TerminalControlPayload: Equatable, Sendable {
     public enum Op: UInt8, Sendable {
         /// Tablet: open a terminal of `a` columns × `b` rows. `terminalId` 0 starts a new shell; another
@@ -212,29 +221,50 @@ public struct TerminalControlPayload: Equatable, Sendable {
         case opened = 4
         /// Host: the shell ended with exit status `a`.
         case exited = 5
-        /// Host: no terminal (not allowed, or the shell could not start).
+        /// Host: no terminal (not allowed, the shell could not start, or the tablet holds too many).
         case refused = 6
+        /// Tablet: `ids` are all the shells it holds; the host ends the others (left behind by a dropped
+        /// connection, a close that never arrived, or an earlier run of the app).
+        case keep = 7
     }
+
+    /// `open` flag: the tablet holds several shells (windows, split panes), so a new one leaves the
+    /// others running. Without it the host keeps one shell per tablet.
+    public static let keepOthers: UInt8 = 1
+    /// Most ids one `keep` may list.
+    public static let maxKeep = 256
 
     public static let size = 7
     public var terminalId: UInt16
     public var op: Op
     public var a: UInt16
     public var b: UInt16
+    /// `open` only.
+    public var flags: UInt8
+    /// `keep` only (`a` is their count on the wire).
+    public var ids: [UInt16]
 
-    public init(terminalId: UInt16, op: Op, a: UInt16 = 0, b: UInt16 = 0) {
+    public init(terminalId: UInt16, op: Op, a: UInt16 = 0, b: UInt16 = 0, flags: UInt8 = 0, ids: [UInt16] = []) {
         self.terminalId = terminalId
         self.op = op
         self.a = a
         self.b = b
+        self.flags = flags
+        self.ids = ids
+    }
+
+    public static func keep(_ ids: [UInt16]) -> TerminalControlPayload {
+        TerminalControlPayload(terminalId: 0, op: .keep, a: UInt16(clamping: ids.count), ids: ids)
     }
 
     public func encode() -> Data {
-        var w = ByteWriter(capacity: Self.size)
+        var w = ByteWriter(capacity: Self.size + 1 + ids.count * 2)
         w.u16(terminalId)
         w.u8(op.rawValue)
-        w.u16(a)
+        w.u16(op == .keep ? UInt16(clamping: ids.count) : a)
         w.u16(b)
+        if op == .open, flags != 0 { w.u8(flags) }
+        if op == .keep { for id in ids { w.u16(id) } }
         return w.data
     }
 
@@ -243,7 +273,20 @@ public struct TerminalControlPayload: Equatable, Sendable {
         let id = try r.u16()
         let raw = try r.u8()
         guard let op = Op(rawValue: raw) else { throw ProtocolError.invalidValue("terminalControl op=\(raw)") }
-        return TerminalControlPayload(terminalId: id, op: op, a: try r.u16(), b: try r.u16())
+        let a = try r.u16()
+        let b = try r.u16()
+        var flags: UInt8 = 0
+        var ids: [UInt16] = []
+        switch op {
+        case .open:
+            if r.remaining > 0 { flags = try r.u8() }
+        case .keep:
+            guard Int(a) <= maxKeep else { throw ProtocolError.invalidValue("terminalControl keep=\(a)") }
+            for _ in 0..<a { ids.append(try r.u16()) }
+        default:
+            break
+        }
+        return TerminalControlPayload(terminalId: id, op: op, a: a, b: b, flags: flags, ids: ids)
     }
 }
 
