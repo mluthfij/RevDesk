@@ -112,6 +112,24 @@ public enum ControlMessageType: UInt8, Sendable {
     case cameraFrame = 0x23
     /// Tablet → host: camera state (CameraStatusPayload). Only after `cameraRequest`.
     case cameraStatus = 0x24
+    // Remote files and terminal (RemoteProtocol.swift). Only to and from tablets that declared
+    // `ClientCapabilitiesExt.remoteAccess`; the host serves them only while `remoteStatus` allowed it.
+    /// Host → tablet: whether file access and the terminal are allowed now (RemoteStatusPayload).
+    case remoteStatus = 0x25
+    /// Tablet → host: one file operation (RemoteFileRequest).
+    case fileRequest = 0x26
+    /// Host → tablet: the answer to a `fileRequest`, or a later event of it (RemoteFileResponse).
+    case fileResponse = 0x27
+    /// Either way: one piece of a download or upload (FileChunkPayload).
+    case fileChunk = 0x28
+    /// Either way: how many bytes of a transfer the receiver has stored (FileAckPayload).
+    case fileAck = 0x29
+    /// Either way: terminal bytes, keystrokes to the Mac's shell or its output back (TerminalDataPayload).
+    case terminalData = 0x2A
+    /// Either way: open / resize / close a terminal, or the host's opened / exited (TerminalControlPayload).
+    case terminalControl = 0x2B
+    /// Tablet → host: stop or resume the video while the tablet shows its file / terminal page.
+    case setVideoPaused = 0x2C
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -144,6 +162,8 @@ public struct ClientCapabilitiesExt: OptionSet, Equatable, Sendable {
 
     /// The tablet can stream its camera to the Mac (`cameraRequest` / `cameraFrame` / `cameraStatus`).
     public static let camera = ClientCapabilitiesExt(rawValue: 1 << 0)
+    /// The tablet has the file manager and terminal page (`fileRequest`, `terminalControl`, …).
+    public static let remoteAccess = ClientCapabilitiesExt(rawValue: 1 << 1)
 }
 
 /// Which of the tablet's cameras to stream.

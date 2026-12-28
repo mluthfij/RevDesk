@@ -1,0 +1,259 @@
+import Foundation
+
+// Remote files and terminal: the tablet's "File & Terminal" page drives the Mac's home folder and a
+// real shell over the same authenticated control channel as the video. Keep in sync with
+// android-app/.../RemoteProtocol.java. All integers are big-endian.
+//
+// File operations travel as small JSON objects (`fileRequest` / `fileResponse`, keyed by a request
+// id the tablet picks); file contents travel in binary `fileChunk`s that the receiver acknowledges
+// with `fileAck`, so neither side ever queues more than `FileTransferWindow.maxInFlight` chunks.
+
+/// Host → tablet (`remoteStatus`): `[allowed u8][JSON]`. JSON: `{"user", "computer", "reason"}`.
+public struct RemoteStatusPayload: Equatable, Sendable {
+    public var allowed: Bool
+    public var user: String
+    public var computer: String
+    /// Why it is not allowed (shown on the tablet); empty when allowed.
+    public var reason: String
+
+    public init(allowed: Bool, user: String = "", computer: String = "", reason: String = "") {
+        self.allowed = allowed
+        self.user = user
+        self.computer = computer
+        self.reason = reason
+    }
+
+    public func encode() -> Data {
+        var data = Data([allowed ? 1 : 0])
+        data.append(RemoteJSON.encode(["user": user, "computer": computer, "reason": reason]))
+        return data
+    }
+
+    public static func decode(_ data: Data) throws -> RemoteStatusPayload {
+        var r = ByteReader(data)
+        let allowed = try r.u8() == 1
+        let json = RemoteJSON.decode(r.rest())
+        return RemoteStatusPayload(allowed: allowed, user: json["user"] as? String ?? "",
+                                   computer: json["computer"] as? String ?? "", reason: json["reason"] as? String ?? "")
+    }
+}
+
+/// Tablet → host (`fileRequest`): `[requestId u32][JSON {"op": …}]`.
+public struct RemoteFileRequest {
+    public var requestId: UInt32
+    public var json: [String: Any]
+
+    public init(requestId: UInt32, json: [String: Any]) {
+        self.requestId = requestId
+        self.json = json
+    }
+
+    public var op: String { json["op"] as? String ?? "" }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: 64)
+        w.u32(requestId)
+        w.bytes(RemoteJSON.encode(json))
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> RemoteFileRequest {
+        var r = ByteReader(data)
+        let id = try r.u32()
+        guard let json = try? JSONSerialization.jsonObject(with: r.rest()) as? [String: Any] else {
+            throw ProtocolError.invalidValue("fileRequest JSON")
+        }
+        return RemoteFileRequest(requestId: id, json: json)
+    }
+}
+
+/// Host → tablet (`fileResponse`): `[requestId u32][ok u8][JSON]`. A failed one carries `{"error"}`.
+public struct RemoteFileResponse {
+    public var requestId: UInt32
+    public var ok: Bool
+    public var json: [String: Any]
+
+    public init(requestId: UInt32, ok: Bool, json: [String: Any]) {
+        self.requestId = requestId
+        self.ok = ok
+        self.json = json
+    }
+
+    public static func failure(_ requestId: UInt32, _ message: String) -> RemoteFileResponse {
+        RemoteFileResponse(requestId: requestId, ok: false, json: ["error": message])
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: 64)
+        w.u32(requestId)
+        w.u8(ok ? 1 : 0)
+        w.bytes(RemoteJSON.encode(json))
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> RemoteFileResponse {
+        var r = ByteReader(data)
+        let id = try r.u32()
+        let ok = try r.u8() == 1
+        return RemoteFileResponse(requestId: id, ok: ok, json: RemoteJSON.decode(r.rest()))
+    }
+}
+
+/// `fileChunk`: `[transferId u32][offset u64][flags u8][bytes]`.
+public struct FileChunkPayload: Equatable, Sendable {
+    public static let headerSize = 13
+    public static let flagLast: UInt8 = 1 << 0
+    /// Bytes per chunk: one chunk plus its header stays under the 64 KiB control-message bound.
+    public static let maxData = 48 * 1_024
+    public var transferId: UInt32
+    public var offset: UInt64
+    public var flags: UInt8
+    public var data: Data
+
+    public init(transferId: UInt32, offset: UInt64, last: Bool, data: Data) {
+        self.transferId = transferId
+        self.offset = offset
+        self.flags = last ? Self.flagLast : 0
+        self.data = data
+    }
+
+    public var isLast: Bool { flags & Self.flagLast != 0 }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.headerSize + data.count)
+        w.u32(transferId)
+        w.u64(offset)
+        w.u8(flags)
+        w.bytes(data)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> FileChunkPayload {
+        var r = ByteReader(data)
+        let id = try r.u32(), offset = try r.u64(), flags = try r.u8()
+        let body = r.rest()
+        guard body.count <= maxData else { throw ProtocolError.payloadTooLarge(body.count) }
+        return FileChunkPayload(transferId: id, offset: offset, last: flags & flagLast != 0, data: body)
+    }
+}
+
+/// `fileAck`: `[transferId u32][stored u64]`: every byte below `stored` is safely written.
+public struct FileAckPayload: Equatable, Sendable {
+    public static let size = 12
+    public var transferId: UInt32
+    public var stored: UInt64
+
+    public init(transferId: UInt32, stored: UInt64) {
+        self.transferId = transferId
+        self.stored = stored
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u32(transferId)
+        w.u64(stored)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> FileAckPayload {
+        var r = ByteReader(data)
+        return FileAckPayload(transferId: try r.u32(), stored: try r.u64())
+    }
+}
+
+/// How far a sender may run ahead of the receiver's `fileAck`.
+public enum FileTransferWindow {
+    public static let maxInFlight = 8
+
+    /// May another chunk go, with `sent` bytes sent and `acked` acknowledged?
+    public static func hasRoom(sent: UInt64, acked: UInt64) -> Bool {
+        sent - min(acked, sent) < UInt64(maxInFlight * FileChunkPayload.maxData)
+    }
+}
+
+/// `terminalData`: `[terminalId u16][bytes]`.
+public struct TerminalDataPayload: Equatable, Sendable {
+    public static let maxData = 32 * 1_024
+    public var terminalId: UInt16
+    public var data: Data
+
+    public init(terminalId: UInt16, data: Data) {
+        self.terminalId = terminalId
+        self.data = data
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: 2 + data.count)
+        w.u16(terminalId)
+        w.bytes(data)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> TerminalDataPayload {
+        var r = ByteReader(data)
+        let id = try r.u16()
+        let body = r.rest()
+        guard body.count <= maxData else { throw ProtocolError.payloadTooLarge(body.count) }
+        return TerminalDataPayload(terminalId: id, data: body)
+    }
+}
+
+/// `terminalControl`: `[terminalId u16][op u8][a u16][b u16]`.
+public struct TerminalControlPayload: Equatable, Sendable {
+    public enum Op: UInt8, Sendable {
+        /// Tablet: open a terminal of `a` columns × `b` rows. `terminalId` 0 starts a new shell; another
+        /// id re-attaches to a shell that kept running while the tablet was away.
+        case open = 1
+        /// Tablet: the terminal is now `a` columns × `b` rows.
+        case resize = 2
+        /// Tablet: end the shell.
+        case close = 3
+        /// Host: the terminal is ready under `terminalId` (`a` = 1 when it re-attached to a running shell).
+        case opened = 4
+        /// Host: the shell ended with exit status `a`.
+        case exited = 5
+        /// Host: no terminal (not allowed, or the shell could not start).
+        case refused = 6
+    }
+
+    public static let size = 7
+    public var terminalId: UInt16
+    public var op: Op
+    public var a: UInt16
+    public var b: UInt16
+
+    public init(terminalId: UInt16, op: Op, a: UInt16 = 0, b: UInt16 = 0) {
+        self.terminalId = terminalId
+        self.op = op
+        self.a = a
+        self.b = b
+    }
+
+    public func encode() -> Data {
+        var w = ByteWriter(capacity: Self.size)
+        w.u16(terminalId)
+        w.u8(op.rawValue)
+        w.u16(a)
+        w.u16(b)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> TerminalControlPayload {
+        var r = ByteReader(data)
+        let id = try r.u16()
+        let raw = try r.u8()
+        guard let op = Op(rawValue: raw) else { throw ProtocolError.invalidValue("terminalControl op=\(raw)") }
+        return TerminalControlPayload(terminalId: id, op: op, a: try r.u16(), b: try r.u16())
+    }
+}
+
+public enum RemoteJSON {
+    public static func encode(_ object: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+
+    public static func decode(_ data: Data) -> [String: Any] {
+        guard !data.isEmpty, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return object
+    }
+}
