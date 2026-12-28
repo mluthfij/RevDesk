@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The native Windows layer: Desktop Duplication capture, Media Foundation H.264, SendInput,
+    DNS-SD, power requests. Plain net10.0 so it compiles (and is type-checked) on any OS; it only
+    runs on Windows 10 21H2 or later, which the assembly attribute tells the platform analyzer.
+  -->
+  <PropertyGroup>
+    <RootNamespace>TabMon.Windows</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Vortice.Direct3D11" Version="3.9.0" />
+    <PackageReference Include="Vortice.DXGI" Version="3.9.0" />
+    <PackageReference Include="Vortice.MediaFoundation" Version="3.9.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TabMon.Host/TabMon.Host.csproj" />
+  </ItemGroup>
+</Project>
