@@ -92,7 +92,9 @@ tekan Ctrl+C: layar virtual dilepas dan jendela kembali ke layar MacBook. Opsi l
 2. **Local Network (Jaringan Lokal)** untuk aplikasi terminal yang sama, di System Settings → Privacy & Security → Local Network.
    - Tanpa izin ini, macOS memblokir video UDP ke tablet. Log host akan memuat `No route to host` disertai peringatan langkah-langkahnya.
    - Tablet tetap jalan lewat TCP, tetapi TCP lebih mudah tersendat saat Wi-Fi kehilangan paket.
-3. **Pilih cara memakai layar "TabMon SM-T285".** macOS menahan setiap layar baru dalam keadaan mati sampai Anda memilih mode. Ini titik persetujuan macOS dan tidak di-bypass oleh host.
+3. **Cara memakai layar "TabMon SM-T285".** macOS menahan setiap layar baru dalam keadaan mati sampai mode dipilih.
+   - **Default: mirror otomatis.** Begitu tablet tersambung, host langsung menjadikan tablet salinan layar Mac (resolusi Mac tidak diubah), tanpa menunggu pilihan di Control Center. Switch **Mirror layar Mac saat tersambung** di menu TabMon (aktif secara default; CLI: `--mirror`) mengaturnya. Extend tetap bisa dipilih kapan saja lewat Control Center → Screen Mirroring atau System Settings → Displays. Kalau macOS menolak mirror otomatis dalam 20 detik, host kembali menunggu pilihan seperti di bawah.
+   - Dengan switch itu mati, macOS menanyakan modenya seperti biasa:
    - **Extend / Perluas:** tablet menjadi layar tambahan dengan desktopnya sendiri. Ini cara pakai yang biasa.
    - **Share entire screen (mirror):** tablet menampilkan salinan seluruh layar Mac. Mac tetap di resolusinya sendiri. Karena bentuk layarnya berbeda, gambar Mac diregang sedikit supaya memenuhi tablet tanpa bar hitam: layar 1512×982 tampil sekitar 4% lebih lebar.
      - macOS sendiri menjadikan tablet sebagai sumber mirror, sehingga Mac turun ke 1280×800.
@@ -471,7 +473,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - MatePad (Android 12) tidak punya mode webcam USB (UVC); fungsi USB-nya hanya HiSuite, MTP, dan mass storage.
 - `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
 - Izin Screen Recording, Local Network, dan Accessibility harus diberikan manusia, sekali saja.
-- Pilihan Extend atau Share entire screen juga harus diberikan manusia, tetapi setiap kali host dijalankan, karena macOS tidak mengingatnya untuk layar virtual.
+- Tanpa mirror otomatis, pilihan Extend atau Share entire screen harus diberikan manusia setiap kali host dijalankan, karena macOS tidak mengingatnya untuk layar virtual.
 - Saat Share entire screen dipilih, layar Mac sempat turun ke ukuran tablet sekitar 2 detik sebelum host membalik mirror-nya.
 - Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
 - Kontrol sentuh belum mendukung pinch-zoom dan klik tengah. Tanpa `tabmon-inputd`, mouse Bluetooth juga belum meneruskan klik tengah dan tombol samping, dan kursornya terbatas pada layar TabMon (Android 7 belum punya *pointer capture*); dengan **Kontrol penuh Mac** keduanya teratasi.
