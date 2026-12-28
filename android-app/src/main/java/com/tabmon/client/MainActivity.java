@@ -159,6 +159,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Button hudRemote;
     /** The File & Terminal page over the video (RemotePanel). */
     private RemotePanel remotePanel;
+    /** What the tablet copies goes to the Mac's clipboard while the Mac's switch allows it. */
+    private MacClipboard macClipboard;
     /** A file picker of the File & Terminal page is open: its result belongs to the page. */
     private boolean remotePickerOpen;
     private Button hudAudio;
@@ -446,6 +448,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         control.setMicSupported(true);
         control.setCameraSupported(getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY));
         control.setRemoteAccessSupported(true);
+        control.setClipboardSupported(true);
+        macClipboard = new MacClipboard(this, control);
         receiver = new UdpVideoReceiver(PRIORITIES);
         decoder = new H264DecoderRenderer(this);
         audioPlayer = new AudioPlayer();
@@ -798,6 +802,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ui.removeCallbacks(stopSessionServiceIfIdle);
         stopSessionService();
         SessionService.clearController(sessionController);
+        macClipboard.release();
         receiver.close();
         discovery.stop();
         super.onDestroy();
@@ -905,6 +910,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void setLinkUp(boolean up) {
         if (up == linkUp) return;
         linkUp = up;
+        macClipboard.setLinkUp(up);
         if (!up) linkDownAtMs = SystemClock.elapsedRealtime();
         updateBackgroundLocks();
         updateSessionNotification();
@@ -987,6 +993,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // A system shortcut or dialog took the keys: their releases will never reach us.
         if (!hasFocus && streaming) releaseHardwareInput();
         if (hasFocus && streaming) enterImmersive();
+        // Android 10+ lets TabMon read the clipboard only with the focus: a copy made in another app goes now.
+        macClipboard.onFocusChanged(hasFocus);
         // The notification shade or a dialog needs the mouse: hand it back to Android meanwhile.
         windowFocused = hasFocus;
         updateFullControl();
@@ -1652,6 +1660,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updateKeyboardControlsVisibility();
         if (wifiLock != null && !inBackground) wifiLock.acquire();
         linkUp = false;
+        macClipboard.setLinkUp(false);
         videoPauseSent = false;
         linkDownAtMs = SystemClock.elapsedRealtime();
         if (!sessionServiceOn) sessionMacName = r.host; // the Mac's own name replaces it once it answers
@@ -1722,6 +1731,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         decoder.release();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         linkUp = false;
+        macClipboard.setLinkUp(false);
         updateBackgroundLocks(); // releases them: no session left to keep
         ui.post(stopSessionServiceIfIdle);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -2713,6 +2723,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 // A new session (first, or back after a drop) starts with video on: pause it again if
                 // the page is open or TabMon is out of sight.
                 syncVideoPause();
+            }
+        });
+    }
+
+    @Override
+    public void onClipboardStatus(final boolean fromTablet) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                macClipboard.onStatus(fromTablet);
             }
         });
     }

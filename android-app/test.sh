@@ -39,6 +39,7 @@ mkdir -p "$OUT"
   "$SRC/RemoteProtocol.java" \
   "$SRC/MacKeyRow.java" \
   "$SRC/TerminalLayout.java" \
+  "$SRC/ClipboardSync.java" \
   src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
   src/test/java/com/tabmon/client/ClientLoopbackTest.java \
   src/test/java/com/tabmon/client/TouchGesturesTest.java \
@@ -53,7 +54,8 @@ mkdir -p "$OUT"
   src/test/java/com/tabmon/client/CameraProtocolTest.java \
   src/test/java/com/tabmon/client/RemoteProtocolTest.java \
   src/test/java/com/tabmon/client/MacKeyRowTest.java \
-  src/test/java/com/tabmon/client/TerminalLayoutTest.java
+  src/test/java/com/tabmon/client/TerminalLayoutTest.java \
+  src/test/java/com/tabmon/client/ClipboardTest.java
 
 "$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
@@ -70,3 +72,4 @@ mkdir -p "$OUT"
 "$JAVA" -cp "$OUT" com.tabmon.client.RemoteProtocolTest
 "$JAVA" -cp "$OUT" com.tabmon.client.MacKeyRowTest
 "$JAVA" -cp "$OUT" com.tabmon.client.TerminalLayoutTest
+"$JAVA" -cp "$OUT" com.tabmon.client.ClipboardTest
