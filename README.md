@@ -159,7 +159,12 @@ Setelah terpasang, kabel USB boleh dicabut.
 4. Saat streaming:
    - HUD dan tombol **Putuskan** muncul dengan **ketuk tiga jari** bila sentuh aktif, atau **ketuk dua kali** bila sentuh mati;
    - tombol Kembali juga memutus sambungan;
-   - aplikasi ke latar belakang menghentikan stream, dan kembali ke aplikasi menyambung ulang otomatis.
+   - TabMon ke latar belakang (Home, pindah aplikasi, layar mati) **tidak memutus sesi**: Mac berhenti
+     mengirim video dan audio, sambungan tetap login, dan layar virtual di Mac tetap ada. Saat TabMon dibuka
+     lagi, layar Mac langsung tampil tanpa verifikasi PIN atau sambung ulang;
+   - selama itu notifikasi **Tersambung ke …** tampil: ketuk untuk kembali, atau **Putuskan** untuk memutus
+     (Android 13+ menampilkannya hanya bila notifikasi TabMon diizinkan di Setelan; sesi tetap jalan tanpa itu);
+   - sesi berakhir bila TabMon **ditutup dari Recents** (geser kartunya), lewat **Putuskan**, atau tombol Kembali.
 
 Pengaturan disimpan di tablet, tetapi **PIN tidak pernah disimpan**: PIN hanya ada di memori selama
 aplikasi terbuka.
@@ -458,8 +463,12 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - pilih 30 fps, HUD menunjukkan 30.
 - [ ] **Reconnect:**
   - matikan dan nyalakan Wi-Fi tablet, sambungan pulih sendiri (backoff 1/2/4 detik);
-  - restart `tabmon-host` dengan `--pin` yang sama, tablet menyambung lagi;
-  - Home lalu buka TabMon lagi, stream lanjut.
+  - restart `tabmon-host` dengan `--pin` yang sama, tablet menyambung lagi.
+- [ ] **Latar belakang:**
+  - Home atau pindah aplikasi, lalu buka TabMon lagi → layar Mac langsung tampil, tanpa "memverifikasi PIN" dan tanpa sambung ulang (port sesi di Mac tetap sama);
+  - matikan layar tablet sebentar lalu nyalakan → sama;
+  - tutup TabMon dari Recents → sesi putus dalam ~1 detik dan notifikasi hilang;
+  - **Putuskan** di notifikasi → sesi putus dan notifikasi hilang; membuka TabMon menampilkan layar sambung.
 - [ ] **Mouse & keyboard Bluetooth:** pasangkan lewat **Mouse & keyboard Bluetooth…**, status menjadi **Tersambung**. Saat streaming: mouse menggerakkan kursor Mac, klik kiri/kanan dan roda bekerja; di TextEdit, ketikan muncul, Ctrl+C / Ctrl+V menyalin dan menempel, Shift+panah memilih teks, Esc menutup dialog.
 - [ ] **Kontrol penuh Mac** (setelah `install-inputd.sh`, `TabMon.app` baru): layar Bluetooth menunjukkan daemon berjalan dan mouse/keyboard terdeteksi; saat streaming HUD `BT: Mac penuh`, panah Android hilang, kursor Mac bisa pindah ke layar MacBook, trackpad Mac menggerakkan kursor yang sama (tetap satu kursor), arah roda sama dengan trackpad, ⌘C dari keyboard menyalin di Mac tanpa membuka Kontak; tekan Home → mouse kembali jadi mouse tablet.
 - [ ] **Audio** (host baru):
