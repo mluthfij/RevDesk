@@ -36,7 +36,7 @@
                 android:text="@string/kbd_ctrl"
                 android:textAllCaps="false"
                 android:textColor="#FFE0F2F1"
-                android:textSize="17sp" />
+                android:textSize="22sp" />
             <Button
                 android:id="@+id/kbdOpt"
                 style="@style/HudButton"
@@ -60,7 +60,7 @@
                 android:text="@string/kbd_shift"
                 android:textAllCaps="false"
                 android:textColor="#FFE0F2F1"
-                android:textSize="17sp" />
+                android:textSize="22sp" />
             <Button
                 android:id="@+id/kbdCmd"
                 style="@style/HudButton"
