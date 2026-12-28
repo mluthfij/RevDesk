@@ -373,6 +373,7 @@ final class HostController {
             usbEnabled: usbEnabled
         )
         config.pairedDevices = pairedDevices
+        if tunnelMode == .quick { config.tunnelRelay = TunnelRelayConfig.load() }
         config.systemAudioEnabled = systemAudioEnabled
         config.micEnabled = micEnabled
         config.cameraEnabled = cameraEnabled

@@ -31,6 +31,9 @@ public struct HostConfiguration {
     public var tunnelPort: UInt16?
     /// Named Tunnel token passed only in memory to `cloudflared`'s `TUNNEL_TOKEN` environment.
     public var tunnelToken: String?
+    /// Fixed relay address for a Quick Tunnel (`cloudflare-relay/`): each new trycloudflare.com
+    /// hostname is registered with it, and the relay's `wss://` address is what the tablet is shown.
+    public var tunnelRelay: TunnelRelayConfig?
     /// Optional USB cable bridge (`adb reverse tcp:<port> tcp:<port>`) alongside existing listeners.
     public var usbEnabled = false
     /// Optional Android device serial when multiple devices are connected via USB.
@@ -138,6 +141,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let display: VirtualDisplayManager
     private let server: ControlServer
     private let tunnel = CloudflareTunnelManager()
+    /// Bumped on every tunnel state change so a late relay answer for an older tunnel is ignored.
+    private var relayGeneration = 0
     private let usbBridge = UsbBridgeManager()
     private let activeTunnelPort: UInt16?
     private let udpSender = UdpVideoSender()
@@ -292,6 +297,14 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         if let wsPort = activeTunnelPort {
             tunnel.onState = { [weak self] state in
                 guard let self else { return }
+                self.relayGeneration += 1
+                if case .ready(let url) = state, let relay = self.config.tunnelRelay,
+                   TunnelRelayConfig.quickTunnelHost(url) != nil {
+                    self.status.tunnelState = .starting
+                    self.emitStatus()
+                    self.registerWithRelay(relay, quickTunnelUrl: url, attempt: 1, generation: self.relayGeneration)
+                    return
+                }
                 self.status.tunnelState = state
                 if case .failed(let message) = state { Log.error(message) }
                 self.emitStatus()
@@ -1198,6 +1211,35 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// Tells the relay Worker about the new Quick Tunnel; the tablet is shown the relay's fixed
+    /// address once it answers. Retries a few times, then falls back to the raw trycloudflare URL.
+    private func registerWithRelay(_ relay: TunnelRelayConfig, quickTunnelUrl: String, attempt: Int, generation: Int) {
+        guard let request = relay.registerRequest(quickTunnelUrl: quickTunnelUrl) else { return }
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            DispatchQueue.main.async {
+                guard let self, self.relayGeneration == generation, self.status.running else { return }
+                if status == 200 {
+                    Log.info("Relay tetap aktif: \(relay.url) -> Quick Tunnel baru terdaftar.")
+                    self.status.tunnelState = .ready(url: relay.url)
+                    self.emitStatus()
+                    return
+                }
+                let reason = error?.localizedDescription ?? "HTTP \(status)\(status == 401 ? " (token relay salah, jalankan ulang cloudflare-relay/deploy.sh)" : "")"
+                if attempt < 4 && status != 401 && status != 400 {
+                    Log.warn("Relay belum bisa dihubungi (\(reason)), coba lagi…")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(attempt * 2)) {
+                        self.registerWithRelay(relay, quickTunnelUrl: quickTunnelUrl, attempt: attempt + 1, generation: generation)
+                    }
+                    return
+                }
+                Log.error("Relay gagal (\(reason)). Tablet perlu URL Quick Tunnel ini: \(quickTunnelUrl)")
+                self.status.tunnelState = .ready(url: quickTunnelUrl)
+                self.emitStatus()
+            }
+        }.resume()
     }
 
     private func reportFatalError(_ message: String) {

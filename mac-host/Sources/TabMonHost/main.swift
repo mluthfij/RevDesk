@@ -272,6 +272,9 @@ var hostConfig = HostConfiguration(
     usbEnabled: options.usbEnabled, usbSerial: options.usbSerial)
 // Remembered tablets are shared with TabMon.app (~/Library/Application Support/TabMon).
 hostConfig.pairedDevices = PairedDeviceStore(url: PairedDeviceStore.defaultURL())
+// A fixed relay address in front of the Quick Tunnel (cloudflare-relay/deploy.sh), shared with TabMon.app.
+let tunnelRelay = options.tunnelMode == .quick ? TunnelRelayConfig.load() : nil
+hostConfig.tunnelRelay = tunnelRelay
 hostConfig.micEnabled = options.micEnabled
 if options.micEnabled && MicDriver.device(uid: MicDriver.feedUID) == nil {
     Log.warn("--mic: driver 'TabMon Mic' belum terpasang (pasang dari menu TabMon, atau mac-host/Drivers/TabMonMic).")
@@ -297,7 +300,9 @@ let vpnLine = vpnAddresses.isEmpty
 let tunnelLine: String
 switch options.tunnelMode {
 case .off: tunnelLine = "(mati)"
-case .quick: tunnelLine = "Cloudflare Quick Tunnel -> 127.0.0.1:\(resolvedTunnelPort ?? 0) (URL dicetak saat siap)"
+case .quick:
+    tunnelLine = tunnelRelay.map { "\($0.url) (relay tetap) -> Cloudflare Quick Tunnel -> 127.0.0.1:\(resolvedTunnelPort ?? 0)" }
+        ?? "Cloudflare Quick Tunnel -> 127.0.0.1:\(resolvedTunnelPort ?? 0) (URL dicetak saat siap)"
 case .namedToken: tunnelLine = "Cloudflare Named Tunnel (token env) -> 127.0.0.1:\(resolvedTunnelPort ?? 0)"
 case .namedConfig(let name): tunnelLine = "Cloudflare Named Tunnel '\(name)' -> 127.0.0.1:\(resolvedTunnelPort ?? 0)"
 case .manual(let url): tunnelLine = "\(url) -> 127.0.0.1:\(resolvedTunnelPort ?? 0)"
