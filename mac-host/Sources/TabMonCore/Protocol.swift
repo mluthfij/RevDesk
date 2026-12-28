@@ -128,7 +128,8 @@ public enum ControlMessageType: UInt8, Sendable {
     case terminalData = 0x2A
     /// Either way: open / resize / close a terminal, or the host's opened / exited (TerminalControlPayload).
     case terminalControl = 0x2B
-    /// Tablet → host: stop or resume the video while the tablet shows its file / terminal page.
+    /// Tablet → host: stop or resume the video while the tablet does not show it (its file / terminal
+    /// page, or the app out of sight); the session stays up meanwhile.
     case setVideoPaused = 0x2C
 }
 

@@ -153,7 +153,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private lazy var remoteAccess = RemoteAccessService(
         root: config.remoteRoot ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
     private var remoteAccessEnabled = false
-    /// The tablet shows its file / terminal page: no video until it comes back.
+    /// The tablet is not showing the screen (its File & Terminal page, or TabMon out of sight there):
+    /// no video until it shows it again. The session itself stays.
     private var videoPaused = false
     /// The connected tablet is a remembered device (only those get files and a terminal).
     private var remoteDeviceKnown = false
@@ -415,7 +416,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func setVideoPaused(_ paused: Bool, sessionId: UInt64) {
         guard client?.sessionId == sessionId, paused != videoPaused else { return }
         videoPaused = paused
-        Log.info(paused ? "Tablet membuka halaman File & Terminal: video dijeda." : "Tablet kembali ke layar: video lanjut.")
+        Log.info(paused ? "Tablet tidak menampilkan layar (File & Terminal atau TabMon di latar belakang): video dijeda, sesi tetap tersambung."
+                        : "Tablet menampilkan layar lagi: video lanjut.")
         if paused {
             stopStreaming()
         } else {
