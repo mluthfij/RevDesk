@@ -131,6 +131,12 @@ public enum ControlMessageType: UInt8, Sendable {
     /// Tablet → host: stop or resume the video while the tablet does not show it (its file / terminal
     /// page, or the app out of sight); the session stays up meanwhile.
     case setVideoPaused = 0x2C
+    /// Host → tablet: whether the Mac takes the tablet's clipboard now (ClipboardStatusPayload). Only to
+    /// tablets that declared `ClientCapabilitiesExt.clipboard`: older ones reject unknown message types.
+    case clipboardStatus = 0x2D
+    /// Tablet → host: what the tablet copied, for the Mac's clipboard (ClipboardDataPayload). Only after
+    /// `clipboardStatus` said the Mac takes it: older hosts drop the connection on an unknown type.
+    case clipboardData = 0x2E
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -165,6 +171,8 @@ public struct ClientCapabilitiesExt: OptionSet, Equatable, Sendable {
     public static let camera = ClientCapabilitiesExt(rawValue: 1 << 0)
     /// The tablet has the file manager and terminal page (`fileRequest`, `terminalControl`, …).
     public static let remoteAccess = ClientCapabilitiesExt(rawValue: 1 << 1)
+    /// The tablet can send what it copied to the Mac's clipboard (`clipboardStatus` / `clipboardData`).
+    public static let clipboard = ClientCapabilitiesExt(rawValue: 1 << 2)
 }
 
 /// Which of the tablet's cameras to stream.
