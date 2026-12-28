@@ -3062,7 +3062,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             kbdInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
                 @Override
                 public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                    if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    // A hardware Enter (a physical keyboard, or a keyboard that sends key events)
+                    // comes as IME_NULL, once for down and once for up: act on the down only.
+                    boolean hardEnter = actionId == EditorInfo.IME_NULL && event != null
+                            && event.getKeyCode() == KeyEvent.KEYCODE_ENTER;
+                    if (hardEnter && event.getAction() != KeyEvent.ACTION_DOWN) return true;
+                    if (actionId == EditorInfo.IME_ACTION_SEND || hardEnter) {
                         if (kbdRawInput) sendMacKey(MacKeyRow.KEY_RETURN, 0);
                         else sendComposedText();
                         return true;
