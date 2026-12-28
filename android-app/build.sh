@@ -8,6 +8,11 @@ cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 BUILD_TOOLS="${BUILD_TOOLS:-$SDK/build-tools/34.0.0}"
 ANDROID_JAR="${ANDROID_JAR:-$SDK/platforms/android-35/android.jar}"
+# Version from TABMON_VERSION (the release workflow passes the tag), else the latest tag.
+# The version code counts commits, so every newer build installs over an older one.
+VERSION="${TABMON_VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)}"
+VERSION="${VERSION:-0.0.0}"
+BUILD_NUMBER="${TABMON_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 if [[ -z "${JAVA_HOME:-}" && -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]]; then
   export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 fi
@@ -37,10 +42,11 @@ APK="$OUT/TabMon-SM-T285.apk"
 rm -rf "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/unsigned.apk" "$OUT/aligned.apk" "$APK"
 mkdir -p "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
-echo "[1/6] aapt2: resources"
+echo "[1/6] aapt2: resources (versi $VERSION, build $BUILD_NUMBER)"
 "$BUILD_TOOLS/aapt2" compile --dir res -o "$OUT/res/resources.zip"
 "$BUILD_TOOLS/aapt2" link -o "$OUT/unsigned.apk" -I "$ANDROID_JAR" --manifest AndroidManifest.xml \
-  --min-sdk-version 23 --target-sdk-version 35 --java "$OUT/gen" "$OUT/res/resources.zip"
+  --min-sdk-version 23 --target-sdk-version 35 --version-name "$VERSION" --version-code "$BUILD_NUMBER" \
+  --replace-version --java "$OUT/gen" "$OUT/res/resources.zip"
 
 echo "[2/6] javac --release 8"
 # Vendored third-party code (Termux's terminal emulator) first, without the app's strict lint.

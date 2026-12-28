@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 NDK="${ANDROID_NDK:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
-CC="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/armv7a-linux-androideabi23-clang"
+HOST_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64"   # darwin-x86_64 or linux-x86_64
+CC="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/armv7a-linux-androideabi23-clang"
 [[ -x "$CC" ]] || { echo "NDK clang tidak ditemukan: $CC" >&2; exit 1; }
 
 OUT=../build/inputd

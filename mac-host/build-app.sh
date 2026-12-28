@@ -10,8 +10,12 @@ BUNDLE_ID="com.tabmon.host"
 OUT_DIR="build"
 APP_BUNDLE="$OUT_DIR/$APP_NAME.app"
 ICONSET="$OUT_DIR/AppIcon.iconset"
+# Version from TABMON_VERSION (the release workflow passes the tag), else the latest tag.
+VERSION="${TABMON_VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)}"
+VERSION="${VERSION:-0.0.0}"
+BUILD_NUMBER="${TABMON_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 
-echo "[1/4] swift build -c release (TabMonApp)"
+echo "[1/4] swift build -c release (TabMonApp $VERSION, build $BUILD_NUMBER)"
 swift build -c release --product TabMonApp
 
 echo "[2/4] Assemble $APP_BUNDLE"
@@ -41,9 +45,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0</string>
+  <string>$VERSION</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>$BUILD_NUMBER</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>
@@ -94,7 +98,7 @@ else
   (cd CameraExtension && xcodegen generate -q)
   if xcodebuild -project CameraExtension/TabMonCamera.xcodeproj -scheme TabMonCameraHost -configuration Release \
       -derivedDataPath "$CAMERA_DD" -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" \
-      CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD 2>/dev/null || echo 1)" build >"$OUT_DIR/camera-build.log" 2>&1; then
+      CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build >"$OUT_DIR/camera-build.log" 2>&1; then
     HOST_APP="$CAMERA_DD/Build/Products/Release/TabMon.app"
     mkdir -p "$APP_BUNDLE/Contents/Library/SystemExtensions"
     cp -R "$HOST_APP/Contents/Library/SystemExtensions/com.tabmon.host.camera.systemextension" \
