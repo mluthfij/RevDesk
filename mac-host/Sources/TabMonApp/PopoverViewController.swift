@@ -75,6 +75,7 @@ final class PopoverViewController: NSViewController {
     // Settings
     private let touchSwitch = NSSwitch()
     private let hidpiSwitch = NSSwitch()
+    private let mirrorSwitch = NSSwitch()
     private let remoteSwitch = NSSwitch()
     private let tunnelSwitch = NSSwitch()
     private let usbSwitch = NSSwitch()
@@ -338,6 +339,7 @@ final class PopoverViewController: NSViewController {
         touchSwitch.toolTip = running ? "Matikan host dulu untuk mengubah kontrol sentuh." : nil
         hidpiSwitch.state = snapshot.hiDPI ? .on : .off
         hidpiSwitch.isEnabled = !running
+        mirrorSwitch.state = snapshot.mirrorByDefault ? .on : .off
         remoteSwitch.state = snapshot.remoteMode ? .on : .off
         remoteSwitch.isEnabled = !running
         tunnelSwitch.state = snapshot.tunnelEnabled ? .on : .off
@@ -934,6 +936,11 @@ final class PopoverViewController: NSViewController {
         hidpiSwitch.action = #selector(onToggleHiDPI)
         hidpiSwitch.setAccessibilityLabel("Mode Retina HiDPI")
 
+        mirrorSwitch.controlSize = .mini
+        mirrorSwitch.target = self
+        mirrorSwitch.action = #selector(onToggleMirror)
+        mirrorSwitch.setAccessibilityLabel("Mirror layar Mac otomatis saat tablet tersambung")
+
         remoteSwitch.controlSize = .mini
         remoteSwitch.target = self
         remoteSwitch.action = #selector(onToggleRemote)
@@ -956,6 +963,7 @@ final class PopoverViewController: NSViewController {
 
         let stack = NSStackView(views: [
             makeCaption("PENGATURAN"),
+            makeSettingRow(title: "Mirror layar Mac saat tersambung", toggle: mirrorSwitch),
             makeSettingRow(title: "Mode Retina (HiDPI)", toggle: hidpiSwitch),
             makeSettingRow(title: "Mode Remote (VPN / lintas jaringan)", toggle: remoteSwitch),
             makeSettingRow(title: "Cloudflare Tunnel (WSS :443)", toggle: tunnelSwitch),
@@ -1302,6 +1310,7 @@ final class PopoverViewController: NSViewController {
     @objc private func onOpenSoundInput() { controller.openSoundInputSettings() }
     @objc private func onNoop() {}
     @objc private func onToggleHiDPI() { controller.hiDPI = hidpiSwitch.state == .on }
+    @objc private func onToggleMirror() { controller.mirrorByDefault = mirrorSwitch.state == .on }
     @objc private func onToggleRemote() { controller.remoteMode = remoteSwitch.state == .on }
     @objc private func onToggleTunnel() { controller.tunnelEnabled = tunnelSwitch.state == .on }
     @objc private func onToggleUsb() { controller.usbEnabled = usbSwitch.state == .on }

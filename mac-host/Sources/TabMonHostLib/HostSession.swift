@@ -34,6 +34,10 @@ public struct HostConfiguration {
     /// Fixed relay address for a Quick Tunnel (`cloudflare-relay/`): each new trycloudflare.com
     /// hostname is registered with it, and the relay's `wss://` address is what the tablet is shown.
     public var tunnelRelay: TunnelRelayConfig?
+    /// Mirror by default: as soon as the virtual display exists, the tablet shows a copy of the Mac
+    /// (Mac keeps its resolution) instead of waiting for Extend / Share entire screen. The user can
+    /// still switch to Extend afterwards in Control Center or System Settings.
+    public var mirrorByDefault = false
     /// Optional USB cable bridge (`adb reverse tcp:<port> tcp:<port>`) alongside existing listeners.
     public var usbEnabled = false
     /// Optional Android device serial when multiple devices are connected via USB.
@@ -141,6 +145,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let display: VirtualDisplayManager
     private let server: ControlServer
     private let tunnel = CloudflareTunnelManager()
+    /// Until when a new display is turned into a mirror of the Mac by itself (`mirrorByDefault`).
+    private var autoMirrorUntil: Date?
+    private var lastAutoMirrorAttempt: Date?
+    private static let autoMirrorWindow: TimeInterval = 20
     /// Bumped on every tunnel state change so a late relay answer for an older tunnel is ignored.
     private var relayGeneration = 0
     private let usbBridge = UsbBridgeManager()
@@ -548,24 +556,52 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             reportFatalError(error.localizedDescription)
             return
         }
-        Log.info("macOS akan menanyakan cara memakai layar baru ini: pilih Extend / Perluas untuk layar tambahan, "
-            + "atau Share entire screen untuk salinan layar Mac (resolusi Mac tidak diubah).")
+        if config.mirrorByDefault {
+            autoMirrorUntil = Date().addingTimeInterval(Self.autoMirrorWindow)
+            Log.info("Mirror otomatis: tablet akan menampilkan salinan layar Mac (resolusi Mac tidak diubah). "
+                + "Extend tetap bisa dipilih lewat Control Center → Screen Mirroring.")
+        } else {
+            Log.info("macOS akan menanyakan cara memakai layar baru ini: pilih Extend / Perluas untuk layar tambahan, "
+                + "atau Share entire screen untuk salinan layar Mac (resolusi Mac tidak diubah).")
+        }
         waitForChoice()
     }
 
     /// Waits until the user has told macOS how to use the virtual display, then streams it.
     private func waitForChoice() {
         status.displayOnline = false
-        status.displayDescription = "Pilih Extend atau Share entire screen untuk 'TabMon SM-T285' di macOS"
+        status.displayDescription = autoMirrorUntil != nil
+            ? "Menyiapkan mirror layar Mac ke tablet…"
+            : "Pilih Extend atau Share entire screen untuk 'TabMon SM-T285' di macOS"
         emitStatus()
         display.waitUntilOnline(onReminder: {
             Log.info("Masih menunggu: pilih Extend atau Share entire screen untuk 'TabMon SM-T285' (Control Center → Screen Mirroring, atau System Settings → Displays).")
+        }, whileOffline: { [weak self] in
+            self?.tryAutoMirror()
         }) { [weak self] online in
             guard let self, online else { return }
             self.displayOnline = true
             self.injector.setDisplay(self.display.displayID)
             self.watchArrangement()
             self.startStreamingIfReady()
+        }
+    }
+
+    /// While a freshly made display waits for a choice, makes it a mirror of the Mac (at most once
+    /// a second, only within `autoMirrorWindow` of its creation so a later choice of the user's is
+    /// never overridden).
+    private func tryAutoMirror() {
+        guard let until = autoMirrorUntil else { return }
+        let now = Date()
+        guard now < until else {
+            autoMirrorUntil = nil
+            return Log.warn("Mirror otomatis tidak diterima macOS; pilih Share entire screen atau Extend di Control Center.")
+        }
+        if let last = lastAutoMirrorAttempt, now.timeIntervalSince(last) < 1 { return }
+        lastAutoMirrorAttempt = now
+        if display.mirrorMac() {
+            autoMirrorUntil = nil
+            Log.info("Mirror otomatis aktif: tablet menampilkan salinan layar Mac.")
         }
     }
 

@@ -12,6 +12,7 @@ struct CLIOptions {
     var graceSeconds = -1
     var pin: String?
     var hiDPI = false
+    var mirror = false
     var verbose = false
     var name: String?
     var testPattern = false
@@ -38,6 +39,7 @@ struct CLIOptions {
           --width N --height N resolusi layar virtual (default 1280x800, sama dengan panel SM-T285)
           --fps 15|30|60       fps default bila tablet tidak meminta (default 60; 30 pada --remote/--tunnel)
           --bitrate KBPS       bitrate default 500–6000 (default 2500; 1000 pada --remote/--tunnel)
+          --mirror             tablet langsung menampilkan salinan layar Mac (tanpa memilih Extend/Share di macOS)
           --hidpi              mode Retina: tampilan "seperti" width/2 x height/2, teks lebih besar & tajam
           --grace-seconds N    lepas layar virtual N detik setelah tablet putus (default: tetap ada selama host jalan)
           --pin NNNNNN         PIN tetap 6 digit (default: acak setiap start; dilarang saat mode tunnel aktif)
@@ -130,6 +132,7 @@ struct CLIOptions {
                 options.usbEnabled = true
             case "--name": options.name = try value(argument)
             case "--hidpi": options.hiDPI = true
+            case "--mirror": options.mirror = true
             case "--verbose": options.verbose = true
             case "--test-pattern": options.testPattern = true
             case "--no-input": options.inputEnabled = false
@@ -203,7 +206,13 @@ if options.probeDisplay {
             manager.rememberOwnModes()
             let displayID = try manager.start()
             Log.info("Layar virtual dibuat: displayID=\(displayID). Jika macOS bertanya cara memakai 'TabMon SM-T285', pilih Extend/Perluas atau Share entire screen.")
-            manager.waitUntilOnline(onReminder: { Log.info("Masih menunggu pilihan Extend atau Share entire screen di macOS…") }) { online in
+            var mirrored = false
+            manager.waitUntilOnline(onReminder: { Log.info("Masih menunggu pilihan Extend atau Share entire screen di macOS…") },
+                                    whileOffline: {
+                guard options.mirror, !mirrored else { return }
+                mirrored = manager.mirrorMac()
+                if mirrored { Log.info("Mirror otomatis diterapkan.") }
+            }) { online in
                 guard online else { return }
                 manager.reconcile(firstLook: true)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -276,6 +285,7 @@ hostConfig.pairedDevices = PairedDeviceStore(url: PairedDeviceStore.defaultURL()
 let tunnelRelay = options.tunnelMode == .quick ? TunnelRelayConfig.load() : nil
 hostConfig.tunnelRelay = tunnelRelay
 hostConfig.micEnabled = options.micEnabled
+hostConfig.mirrorByDefault = options.mirror
 if options.micEnabled && MicDriver.device(uid: MicDriver.feedUID) == nil {
     Log.warn("--mic: driver 'TabMon Mic' belum terpasang (pasang dari menu TabMon, atau mac-host/Drivers/TabMonMic).")
 }

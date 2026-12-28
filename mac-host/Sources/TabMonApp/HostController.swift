@@ -26,6 +26,7 @@ final class HostController {
         var awdlActive: Bool
         var inputEnabled: Bool
         var hiDPI: Bool
+        var mirrorByDefault: Bool
         var remoteMode: Bool
         var tunnelEnabled: Bool
         var usbEnabled: Bool
@@ -48,6 +49,7 @@ final class HostController {
         static let port = "tabmon.port"
         static let inputEnabled = "tabmon.inputEnabled"
         static let hiDPI = "tabmon.hiDPI"
+        static let mirrorByDefault = "tabmon.mirrorByDefault"
         static let remoteMode = "tabmon.remoteMode"
         static let tunnelEnabled = "tabmon.tunnelEnabled"
         static let usbEnabled = "tabmon.usbEnabled"
@@ -93,6 +95,16 @@ final class HostController {
         get { defaults.bool(forKey: DefaultsKey.hiDPI) }
         set {
             defaults.set(newValue, forKey: DefaultsKey.hiDPI)
+            emit()
+        }
+    }
+
+    /// The tablet shows a copy of the Mac as soon as it connects (default on); off asks macOS for
+    /// Extend / Share entire screen as before.
+    var mirrorByDefault: Bool {
+        get { defaults.object(forKey: DefaultsKey.mirrorByDefault) as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.mirrorByDefault)
             emit()
         }
     }
@@ -283,6 +295,7 @@ final class HostController {
             awdlActive: NetworkInfo.isAwdlActive,
             inputEnabled: inputEnabled,
             hiDPI: hiDPI,
+            mirrorByDefault: mirrorByDefault,
             remoteMode: remoteMode,
             tunnelEnabled: tunnelEnabled,
             usbEnabled: usbEnabled,
@@ -373,6 +386,7 @@ final class HostController {
             usbEnabled: usbEnabled
         )
         config.pairedDevices = pairedDevices
+        config.mirrorByDefault = mirrorByDefault
         if tunnelMode == .quick { config.tunnelRelay = TunnelRelayConfig.load() }
         config.systemAudioEnabled = systemAudioEnabled
         config.micEnabled = micEnabled

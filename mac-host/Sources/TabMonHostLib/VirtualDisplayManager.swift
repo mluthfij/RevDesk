@@ -97,10 +97,12 @@ public final class VirtualDisplayManager {
     /// been in use, extended or mirrored, for `settle` seconds: right after it is created macOS
     /// sometimes reports it in use for about a second before taking it offline to ask.
     /// `onReminder` fires every `reminderInterval` while waiting.
+    /// `whileOffline` runs on every poll that finds the display still waiting for a choice.
     public func waitUntilOnline(
         settle: TimeInterval = 2,
         reminderInterval: TimeInterval = 15,
         onReminder: @escaping () -> Void,
+        whileOffline: (() -> Void)? = nil,
         completion: @escaping (Bool) -> Void
     ) {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -116,6 +118,7 @@ public final class VirtualDisplayManager {
                 inUseFor += poll
             } else {
                 inUseFor = 0
+                whileOffline?()
             }
             waited += poll
             if waited >= nextReminder {
@@ -128,6 +131,40 @@ public final class VirtualDisplayManager {
     }
 
     // MARK: - Extend or mirror
+
+    /// Makes the tablet show a copy of the Mac (its built-in display, else its main one) in the
+    /// Mac's own mode, without waiting for the user to pick in Control Center. macOS accepts this
+    /// "tablet mirrors Mac" while the new display is still offline waiting for a choice (it ignores
+    /// the other direction then). Returns whether the tablet now mirrors the Mac.
+    @discardableResult
+    public func mirrorMac() -> Bool {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let displayID else { return false }
+        let others = Self.onlineDisplays().filter { $0 != displayID && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+        let main = CGMainDisplayID()
+        guard let source = others.first(where: { CGDisplayIsBuiltin($0) != 0 })
+            ?? others.first(where: { $0 == main }) ?? others.first
+        else { return false }
+        if CGDisplayMirrorsDisplay(displayID) == source { return true }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success else { return false }
+        var result = CGConfigureDisplayMirrorOfDisplay(config, displayID, source)
+        if result == .success, let mode = ownMode(of: source) {
+            result = CGConfigureDisplayWithDisplayMode(config, source, mode, nil)
+        }
+        guard result == .success else {
+            CGCancelDisplayConfiguration(config)
+            Log.warn("Gagal menyiapkan mirror otomatis (CGError \(result.rawValue)).")
+            return false
+        }
+        // For this session only: the display gets a new identity on every start anyway.
+        result = CGCompleteDisplayConfiguration(config, .forSession)
+        if result != .success {
+            Log.warn("Gagal menerapkan mirror otomatis (CGError \(result.rawValue)).")
+            return false
+        }
+        return CGDisplayMirrorsDisplay(displayID) == source
+    }
 
     /// Each Mac display's own mode, noted while it shows its own desktop, so a mirror that shrank
     /// it to the tablet's size can be undone.
