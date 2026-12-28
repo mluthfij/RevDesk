@@ -1,5 +1,5 @@
 # Pushing a tag vX.Y.Z builds both apps at that version and publishes a GitHub release with
-# TabMon-macOS-X.Y.Z.zip, TabMon-Android-X.Y.Z.apk, tabmon-inputd and SHA256SUMS.txt.
+# RevDesk-macOS-X.Y.Z.zip, RevDesk-Android-X.Y.Z.apk, revdesk-inputd and SHA256SUMS.txt.
 name: Release
 
 on:
@@ -19,7 +19,7 @@ env:
 
 jobs:
   mac:
-    name: TabMon.app
+    name: RevDesk.app
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -32,17 +32,17 @@ jobs:
       - name: swift test
         working-directory: mac-host
         run: swift test
-      - name: Build TabMon.app
+      - name: Build RevDesk.app
         working-directory: mac-host
         run: |
-          export TABMON_VERSION="${TAG#v}" TABMON_CAMERA=0
+          export REVDESK_VERSION="${TAG#v}" REVDESK_CAMERA=0
           ./build-app.sh
       - name: Zip
-        run: ditto -c -k --sequesterRsrc --keepParent mac-host/build/TabMon.app "TabMon-macOS-${TAG#v}.zip"
+        run: ditto -c -k --sequesterRsrc --keepParent mac-host/build/RevDesk.app "RevDesk-macOS-${TAG#v}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: mac
-          path: TabMon-macOS-*.zip
+          path: RevDesk-macOS-*.zip
 
   android:
     name: APK + inputd
@@ -72,20 +72,20 @@ jobs:
           fi
           export KEYSTORE="$RUNNER_TEMP/release.jks"
           echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
-          export TABMON_VERSION="${TAG#v}"
+          export REVDESK_VERSION="${TAG#v}"
           bash android-app/build.sh
           rm -f "$KEYSTORE"
-          cp android-app/build/TabMon-SM-T285.apk "TabMon-Android-${TAG#v}.apk"
-      - name: Build tabmon-inputd
+          cp android-app/build/RevDesk-SM-T285.apk "RevDesk-Android-${TAG#v}.apk"
+      - name: Build revdesk-inputd
         run: |
           bash android-app/inputd/build.sh
-          cp android-app/build/inputd/tabmon-inputd tabmon-inputd
+          cp android-app/build/inputd/revdesk-inputd revdesk-inputd
       - uses: actions/upload-artifact@v4
         with:
           name: android
           path: |
-            TabMon-Android-*.apk
-            tabmon-inputd
+            RevDesk-Android-*.apk
+            revdesk-inputd
 
   publish:
     name: GitHub release
@@ -109,6 +109,6 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "TabMon ${TAG#v}" \
+            gh release create "$TAG" dist/* --title "RevDesk ${TAG#v}" \
               --notes-file .github/release-notes.md --generate-notes --verify-tag
           fi
