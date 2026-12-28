@@ -1,4 +1,4 @@
-# The Worker name is set by deploy.sh (tabmon-relay-<random>) so the workers.dev address is not
+# The Worker name is set by deploy.sh (revdesk-relay-<random>) so the workers.dev address is not
 # guessable; this file keeps only what is shared.
 main = "worker.js"
 compatibility_date = "2026-12-01"
