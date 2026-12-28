@@ -9,11 +9,12 @@ final class RemoteAccessServiceTests: XCTestCase {
     private var service: RemoteAccessService!
     private let lock = NSLock()
     private var frames: [ControlFrame] = []
+    private static let theme = TerminalTheme(colors: ["background": "#15191F", "foreground": "#DCDCDC"])
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("tabmon-service-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("Docs"), withIntermediateDirectories: true)
-        service = RemoteAccessService(root: root)
+        service = RemoteAccessService(root: root, theme: { Self.theme })
     }
 
     override func tearDownWithError() throws {
@@ -59,6 +60,8 @@ final class RemoteAccessServiceTests: XCTestCase {
         XCTAssertFalse(status.allowed)
         XCTAssertTrue(status.reason.contains("pairing"))
         XCTAssertEqual(request(1, ["op": "list", "path": ""])?.ok, false)
+
+        XCTAssertEqual(status.theme, Self.theme, "the Mac's terminal colours go out with every status")
 
         start(deviceId: "tablet-1", allowed: false)
         XCTAssertFalse(try RemoteStatusPayload.decode(XCTUnwrap(take { $0.type == .remoteStatus }).payload).allowed)

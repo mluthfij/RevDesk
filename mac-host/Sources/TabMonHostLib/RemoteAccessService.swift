@@ -66,8 +66,12 @@ final class RemoteAccessService {
         }
     }
 
-    init(root: URL) {
+    /// The Mac's terminal colours, read each time the status goes out (iTerm2's by default).
+    private let theme: () -> TerminalTheme?
+
+    init(root: URL, theme: @escaping () -> TerminalTheme? = ITermTheme.current) {
         files = RemoteFiles(root: root)
+        self.theme = theme
     }
 
     // MARK: - Session
@@ -132,7 +136,7 @@ final class RemoteAccessService {
         }
         let status = RemoteStatusPayload(allowed: allowed, user: NSUserName(),
                                          computer: Host.current().localizedName ?? "Mac", reason: reason,
-                                         maxTerminals: Self.maxTerminals)
+                                         maxTerminals: Self.maxTerminals, theme: theme())
         send(ControlFrame(type: .remoteStatus, payload: status.encode()))
     }
 

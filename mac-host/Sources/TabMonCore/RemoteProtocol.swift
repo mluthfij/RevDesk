@@ -8,9 +8,9 @@ import Foundation
 // id the tablet picks); file contents travel in binary `fileChunk`s that the receiver acknowledges
 // with `fileAck`, so neither side ever queues more than `FileTransferWindow.maxInFlight` chunks.
 
-/// Host → tablet (`remoteStatus`): `[allowed u8][JSON]`. JSON: `{"user", "computer", "reason", "terminals"}`.
+/// Host → tablet (`remoteStatus`): `[allowed u8][JSON]`. JSON: `{"user", "computer", "reason", "terminals", "theme"}`.
 /// `terminals` comes from hosts that let a tablet hold several shells (windows, split panes); a tablet
-/// that sees none keeps to one shell.
+/// that sees none keeps to one shell. `theme` comes when the Mac's terminal colours are known.
 public struct RemoteStatusPayload: Equatable, Sendable {
     public var allowed: Bool
     public var user: String
@@ -19,19 +19,24 @@ public struct RemoteStatusPayload: Equatable, Sendable {
     public var reason: String
     /// Shells one tablet may hold at once; 0 for a host that keeps one.
     public var maxTerminals: Int
+    /// The colours of the Mac's terminal, for the tablet's; nil keeps the tablet's own.
+    public var theme: TerminalTheme?
 
-    public init(allowed: Bool, user: String = "", computer: String = "", reason: String = "", maxTerminals: Int = 0) {
+    public init(allowed: Bool, user: String = "", computer: String = "", reason: String = "", maxTerminals: Int = 0,
+                theme: TerminalTheme? = nil) {
         self.allowed = allowed
         self.user = user
         self.computer = computer
         self.reason = reason
         self.maxTerminals = maxTerminals
+        self.theme = theme
     }
 
     public func encode() -> Data {
         var data = Data([allowed ? 1 : 0])
         var json: [String: Any] = ["user": user, "computer": computer, "reason": reason]
         if maxTerminals > 0 { json["terminals"] = maxTerminals }
+        if let theme, !theme.colors.isEmpty { json["theme"] = theme.colors }
         data.append(RemoteJSON.encode(json))
         return data
     }
@@ -42,7 +47,19 @@ public struct RemoteStatusPayload: Equatable, Sendable {
         let json = RemoteJSON.decode(r.rest())
         return RemoteStatusPayload(allowed: allowed, user: json["user"] as? String ?? "",
                                    computer: json["computer"] as? String ?? "", reason: json["reason"] as? String ?? "",
-                                   maxTerminals: (json["terminals"] as? NSNumber)?.intValue ?? 0)
+                                   maxTerminals: (json["terminals"] as? NSNumber)?.intValue ?? 0,
+                                   theme: (json["theme"] as? [String: String]).map(TerminalTheme.init(colors:)))
+    }
+}
+
+/// Terminal colours as `#RRGGBB`, under the names the tablet's terminal (Termux's) gives them:
+/// `foreground`, `background`, `cursor` and `color0` … `color15` for the ANSI colours. A missing
+/// one stays as the tablet has it.
+public struct TerminalTheme: Equatable, Sendable {
+    public var colors: [String: String]
+
+    public init(colors: [String: String]) {
+        self.colors = colors
     }
 }
 

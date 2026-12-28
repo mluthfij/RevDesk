@@ -11,6 +11,12 @@ final class RemoteProtocolTests: XCTestCase {
         let split = RemoteStatusPayload(allowed: true, user: "fm", computer: "Upi", maxTerminals: 16)
         XCTAssertEqual(try RemoteStatusPayload.decode(split.encode()), split)
         XCTAssertTrue(String(decoding: split.encode().dropFirst(), as: UTF8.self).contains("\"terminals\":16"))
+        XCTAssertNil(try RemoteStatusPayload.decode(split.encode()).theme, "absent: the tablet keeps its colours")
+        let themed = RemoteStatusPayload(allowed: true, maxTerminals: 16,
+                                         theme: TerminalTheme(colors: ["background": "#15191F", "color2": "#00C200"]))
+        XCTAssertEqual(try RemoteStatusPayload.decode(themed.encode()), themed)
+        XCTAssertTrue(String(decoding: themed.encode().dropFirst(), as: UTF8.self)
+            .contains("\"theme\":{\"background\":\"#15191F\",\"color2\":\"#00C200\"}"))
     }
 
     func testFileRequestAndResponse() throws {
