@@ -79,8 +79,14 @@ public final class RemoteFiles {
 
     // MARK: - Operations
 
-    /// `{"path", "entries": [{"name", "dir", "size", "mtime" (ms), "link"}]}`; folders first, then by name.
-    public func list(_ relative: String, showHidden: Bool) throws -> [String: Any] {
+    /// Bytes of entries one list response may carry, well under the 64 KiB control frame.
+    public static let listPageBudget = 48 * 1024
+
+    /// `{"path", "entries": [{"name", "dir", "size", "mtime" (ms), "link"}], "total", "next"?}`; folders
+    /// first, then by name. A big folder comes in pages: entries from `from` up to `budget` bytes of
+    /// JSON, and `next` is where the following page starts.
+    public func list(_ relative: String, showHidden: Bool, from: Int = 0,
+                     budget: Int = RemoteFiles.listPageBudget) throws -> [String: Any] {
         let dir = try existing(relative)
         guard isDirectory(dir) else { throw RemoteFileError("Bukan folder: \(dir.lastPathComponent)") }
         let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey, .isPackageKey]
@@ -116,7 +122,20 @@ public final class RemoteFiles {
             if ad != bd { return ad }
             return (a["name"] as? String ?? "").localizedStandardCompare(b["name"] as? String ?? "") == .orderedAscending
         }
-        return ["path": relativePath(of: dir), "entries": entries]
+        let start = min(max(from, 0), entries.count)
+        var page: [[String: Any]] = []
+        var used = 0
+        var index = start
+        while index < entries.count {
+            let size = RemoteJSON.encode(entries[index]).count + 1
+            if used + size > budget && !page.isEmpty { break }
+            page.append(entries[index])
+            used += size
+            index += 1
+        }
+        var result: [String: Any] = ["path": relativePath(of: dir), "entries": page, "total": entries.count]
+        if index < entries.count { result["next"] = index }
+        return result
     }
 
     public func makeFolder(in parent: String, name rawName: String) throws -> String {

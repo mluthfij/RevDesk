@@ -168,7 +168,8 @@ final class RemoteAccessService {
             switch request.op {
             case "list":
                 respond(RemoteFileResponse(requestId: id, ok: true,
-                                           json: try files.list(path, showHidden: json["hidden"] as? Bool ?? false)))
+                                           json: try files.list(path, showHidden: json["hidden"] as? Bool ?? false,
+                                                                 from: (json["from"] as? NSNumber)?.intValue ?? 0)))
             case "mkdir":
                 let made = try files.makeFolder(in: path, name: json["name"] as? String ?? "")
                 Log.info("File: tablet membuat folder ~/\(made)")

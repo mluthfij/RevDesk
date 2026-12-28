@@ -99,6 +99,32 @@ final class RemoteFilesTests: XCTestCase {
         XCTAssertEqual(entries[0]["dir"] as? Bool, true)
     }
 
+    func testBigFolderComesInPagesThatFitAFrame() throws {
+        let big = root.appendingPathComponent("Big")
+        try FileManager.default.createDirectory(at: big, withIntermediateDirectories: false)
+        for i in 0..<3_000 {
+            FileManager.default.createFile(atPath: big.appendingPathComponent(String(format: "file-%04d-with-a-longer-name.txt", i)).path,
+                                           contents: nil)
+        }
+        var names: [String] = []
+        var from = 0
+        var pages = 0
+        while true {
+            let page = try files.list("Big", showHidden: false, from: from)
+            let wire = RemoteFileResponse(requestId: 1, ok: true, json: page).encode()
+            XCTAssertLessThan(wire.count, ProtocolConstants.maxTcpPayload)
+            XCTAssertEqual(page["total"] as? Int, 3_000)
+            names += (page["entries"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            pages += 1
+            guard let next = page["next"] as? Int else { break }
+            from = next
+        }
+        XCTAssertGreaterThan(pages, 1)
+        XCTAssertEqual(names.count, 3_000)
+        XCTAssertEqual(names.first, "file-0000-with-a-longer-name.txt")
+        XCTAssertEqual(names.last, "file-2999-with-a-longer-name.txt")
+    }
+
     func testRefusesEverythingOutsideTheRoot() {
         for bad in ["..", "../secret", "Documents/../../secret", "escape", "escape/key", "./Documents", "a\0b"] {
             XCTAssertThrowsError(try files.resolve(bad), bad)
