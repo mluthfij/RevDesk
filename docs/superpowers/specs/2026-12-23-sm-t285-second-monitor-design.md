@@ -31,7 +31,7 @@ Menjadikan SM-T285 sebagai **Extended Display** nirkabel (Wi-Fi LAN saja, tanpa 
 ┌─────────────────────────────────────────────┐       Wi-Fi LAN (2.4 GHz)        ┌────────────────────────────────────────────┐
 │         Mac Host (mac-host/, Swift)         │                                  │    Android Client (android-app/, Java)     │
 │                                             │                                  │                                            │
-│  CGVirtualDisplay (1280×800 @ 60 Hz)        │                                  │  NsdManager (_tabmon._tcp.) / Manual IP    │
+│  CGVirtualDisplay (1280×800 @ 60 Hz)        │                                  │  NsdManager (_revdesk._tcp.) / Manual IP    │
 │           │                                 │                                  │           │                                │
 │  ScreenCaptureKit (SCStream, NV12, qDepth=1)│                                  │  ControlClient (TCP, TCP_NODELAY)          │
 │           │ (zero-copy IOSurface)           │◄──── Pairing HMAC / IDR / HB ───►│   • PIN challenge-response                 │
@@ -42,7 +42,7 @@ Menjadikan SM-T285 sebagai **Extended Display** nirkabel (Wi-Fi LAN saja, tanpa 
 │  UdpVideoSender (MTU ≤ 1200 B, DSCP EF) ────┼──── Video H.264 (UDP) ──────────►│   • Zero jitter buffer, drop frame lama    │
 │  (Opsi fallback: TCP video stream)          │                                  │           │                                │
 │                                             │                                  │  MediaCodec HW H.264 (KEY_OPERATING_RATE)  │
-│  Bonjour Advertiser (_tabmon._tcp.)         │                                  │           │ (zero-copy)                    │
+│  Bonjour Advertiser (_revdesk._tcp.)         │                                  │           │ (zero-copy)                    │
 │  ControlServer (TCP, TCP_NODELAY)           │                                  │  SurfaceView (fullscreen immersive sticky) │
 └─────────────────────────────────────────────┘                                  └────────────────────────────────────────────┘
 ```
@@ -54,7 +54,7 @@ Tab as Second Monitor/
 │   └── 2026-12-23-sm-t285-second-monitor-design.md
 ├── mac-host/                         # Swift Package (executable CLI)
 │   ├── Package.swift
-│   ├── Sources/TabMonHost/
+│   ├── Sources/RevDeskHost/
 │   │   ├── main.swift                # Entrypoint CLI, argumen, lifecycle, graceful shutdown
 │   │   ├── Protocol.swift            # Framing TCP/UDP, konstanta, HMAC-SHA256 pairing
 │   │   ├── VirtualDisplayManager.swift # Wrapper Obj-C runtime CGVirtualDisplay
@@ -63,20 +63,20 @@ Tab as Second Monitor/
 │   │   ├── ControlServer.swift       # TCP listener, Bonjour, auth, IDR throttle, HB
 │   │   ├── UdpVideoSender.swift      # Fragmentasi MTU 1200 B, DSCP EF, optional TCP fallback
 │   │   └── HostSession.swift         # Orkestrasi display ↔ capture ↔ encoder ↔ network
-│   └── Tests/TabMonHostTests/
+│   └── Tests/RevDeskHostTests/
 │       └── ProtocolTests.swift       # Unit test framing, fragmentasi, HMAC, IDR throttle
 └── android-app/                      # Aplikasi Android ringan (Java, Views murni)
     ├── AndroidManifest.xml
     ├── res/                          # Layout minimal + overlay HUD + tema fullscreen
-    ├── src/main/java/com/tabmon/client/
+    ├── src/main/java/com/revdesk/client/
     │   ├── Protocol.java             # Framing TCP/UDP, HMAC-SHA256, konstanta (sinkron Mac)
-    │   ├── DiscoveryClient.java      # NsdManager (_tabmon._tcp.) + manual IP
+    │   ├── DiscoveryClient.java      # NsdManager (_revdesk._tcp.) + manual IP
     │   ├── ControlClient.java        # TCP handshake, heartbeat, IDR request, auto-reconnect
     │   ├── FrameReassembler.java     # Pre-allocated reassembly buffer & gap detection
     │   ├── UdpVideoReceiver.java     # Socket UDP low-delay, thread URGENT_DISPLAY
     │   ├── H264DecoderRenderer.java  # MediaCodec -> SurfaceView (zero-copy, immediate render)
     │   └── MainActivity.java         # Fullscreen sticky, WiFi lock, WakeLock, HUD setting
-    └── src/test/java/com/tabmon/client/
+    └── src/test/java/com/revdesk/client/
         └── ProtocolAndReassemblerTest.java
 ```
 
@@ -88,7 +88,7 @@ Semua integer multi-byte menggunakan **big-endian (network byte order)**.
 
 ### 3.1 Discovery
 - Mac mempublikasikan layanan Bonjour/mDNS:
-  - Service type: `_tabmon._tcp.`
+  - Service type: `_revdesk._tcp.`
   - Port: TCP Control Port (default `47910`, dapat diubah via CLI `--port`).
   - TXT record: `v=1`, `w=1280`, `h=800`, `name=<hostname>` (tanpa PIN dan tanpa data sensitif).
 - Android menggunakan `NsdManager` untuk auto-discovery, disertai input manual `IP:Port` sebagai fallback jika router mengaktifkan multicast filtering / AP isolation.
@@ -105,7 +105,7 @@ Daftar `msgType`:
 |---|---|---|---|
 | `0x01` | `HELLO` | Client → Host | `udpPort: uint16`, `reqWidth: uint16`, `reqHeight: uint16`, `reqFps: uint8`, `reqBitrateKbps: uint16`, `transportPref: uint8` (`0=UDP`, `1=TCP`) |
 | `0x02` | `CHALLENGE` | Host → Client | `nonce: 32B` (CSPRNG per koneksi) |
-| `0x03` | `AUTH_PROOF` | Client → Host | `hmac: 32B` (`HMAC-SHA256(key=UTF8(pin6digit), msg=nonce || "tabmon-v1")`) |
+| `0x03` | `AUTH_PROOF` | Client → Host | `hmac: 32B` (`HMAC-SHA256(key=UTF8(pin6digit), msg=nonce || "revdesk-v1")`) |
 | `0x04` | `AUTH_OK` | Host → Client | `sessionId: uint64`, `actualWidth: uint16`, `actualHeight: uint16`, `actualFps: uint8`, `transportMode: uint8` (`0=UDP`, `1=TCP`) |
 | `0x05` | `AUTH_FAIL` | Host → Client | `reasonCode: uint8` (`1=BAD_PIN`, `2=BAD_VERSION`, `3=BUSY`), lalu koneksi ditutup |
 | `0x06` | `VIDEO_CONFIG` | Host → Client | `spsLen: uint16`, `sps: B[]`, `ppsLen: uint16`, `pps: B[]` (Annex-B atau raw NAL tanpa start code; dipilih **raw NAL tanpa start code**, Android menambahkan `00 00 00 01` saat memfeed ke `MediaCodec` agar konsisten) |
@@ -183,7 +183,7 @@ Format payload frame utuh sebelum dipecah: H.264 **Annex-B** (`00 00 00 01` + NA
 - **Display:** `SurfaceView` fullscreen dengan mode *immersive sticky* (`SYSTEM_UI_FLAG_IMMERSIVE_STICKY | FULLSCREEN | HIDE_NAVIGATION`) sehingga mendapat kanvas penuh 1280×800 tanpa lag kompositor tambahan milik `TextureView`.
 - **Power & Wi-Fi:**
   - `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` selama streaming aktif.
-  - `WifiManager.WifiLock(WIFI_MODE_FULL_HIGH_PERF, "TabMon:StreamLock")` selama sesi aktif (dilepas di `onPause`/`onDestroy` agar baterai tidak bocor).
+  - `WifiManager.WifiLock(WIFI_MODE_FULL_HIGH_PERF, "RevDesk:StreamLock")` selama sesi aktif (dilepas di `onPause`/`onDestroy` agar baterai tidak bocor).
 - **Network Thread:**
   - `Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)`
   - `DatagramSocket` dengan `setReceiveBufferSize(262144)` (256 KB) dan *pre-allocated* array byte + slot buffer reassembly (maks 2 slot aktif: *assembling* & *ready*, nol alokasi per paket untuk menghindari GC pause di RAM 1.5 GB).
@@ -274,7 +274,7 @@ Semua butir di bawah sudah diimplementasikan, diuji (`swift test` 43 test, `andr
 | Warna tidak ditentukan | BT.601 (matriks capture dan tag VUI sama) | Cocok dengan asumsi default decoder Android lama, jadi warna tidak bergeser. |
 | Grace period 15 detik | Default: layar virtual hidup selama host berjalan (`--grace-seconds N` tetap ada) | macOS 27 menahan setiap layar baru dalam `.noChoiceMade` sampai user memilih Extend/Mirror. Melepas dan membuat ulang layar akan memunculkan pertanyaan itu lagi dan memindahkan jendela. |
 | Mode tunggal non-HiDPI | Default non-HiDPI; `--hidpi` opsional | Teks lebih besar untuk yang membutuhkan. |
-| TXT `name=<hostname>` | TXT `v`, `w`, `h`; nama ada di nama layanan `TabMon @ <nama Mac>` | Nama layanan sudah tampil di daftar tablet. |
+| TXT `name=<hostname>` | TXT `v`, `w`, `h`; nama ada di nama layanan `RevDesk @ <nama Mac>` | Nama layanan sudah tampil di daftar tablet. |
 | — | Refinement idle: setelah 120 ms diam, frame terakhir di-encode ulang hingga 4 kali (jeda 60 ms) | Mempertajam teks yang buram saat gerakan. |
 | — | **Pengulangan frame terakhir** (`flushRepeats = 2`, ~1,25 interval frame setelah perubahan terakhir, dan 1 kali setelah tiap refinement) | Decoder SM-T285 baru mengeluarkan frame N setelah frame N+1 tiba. Tanpa ini, perubahan terakhir (ketikan, posisi kursor, keyframe pemulihan) tertahan sampai refinement ~120 ms kemudian. Hasil ukur: ~106 ms → ~20–40 ms. |
 | — | Power assertion `PreventUserIdleDisplaySleep` selama streaming | Layar Mac tidak tidur selama tablet menampilkannya. |
@@ -301,7 +301,7 @@ Semua butir di bawah sudah diimplementasikan, diuji (`swift test` 43 test, `andr
 | Ikon vector | PNG mipmap (`tools/make_icons.py`) | Launcher API 25 gagal membuat badged icon dari vector. |
 | TCP fallback hanya pilihan manual | Pilihan manual + **otomatis**: `VIDEO_CONFIG` diterima tetapi tidak ada byte UDP dalam 3 detik → sambung ulang lewat TCP | Menangani blokir UDP (Local Network macOS, router) tanpa campur tangan user. |
 | `releaseOutputBuffer(idx, true)` | `releaseOutputBuffer(idx, System.nanoTime())`, hanya output terbaru | Sama-sama render segera; frame usang dilepas tanpa render. |
-| — | HUD menambah `decode … ms (tahan N)` dan menulis baris HUD ke logcat tiap 5 detik (`adb logcat -s TabMon`) | Membedakan decoder yang menahan frame dari yang lambat; memudahkan uji panjang. |
+| — | HUD menambah `decode … ms (tahan N)` dan menulis baris HUD ke logcat tiap 5 detik (`adb logcat -s RevDesk`) | Membedakan decoder yang menahan frame dari yang lambat; memudahkan uji panjang. |
 | — | Fallback 60 → 30 fps otomatis bila 3 kali input decoder penuh dalam 5 detik, atau bila decoder melaporkan 60 fps tidak didukung | Sesuai §6, dengan kriteria konkret. |
 
 **Temuan perangkat (SM-T285, `OMX.sprd.h264.decoder`):**
@@ -355,7 +355,7 @@ Layar sentuh SM-T285 mengontrol Mac seperti mouse: ketuk = klik, ketuk dua kali 
 - Sudah dicek: `NSEvent(cgEvent:)` membaca `wheel1 = +dy` sebagai `scrollingDeltaY` positif (konten turun searah jari), dengan fase yang benar.
 **Swipe tiga jari (2026-12-24).**
 - Tablet mengenali geser 3 jari dengan ambang `max(3 * touchSlop, 40 dp)` pada sumbu dominan, dan mengirim `INPUT_SWIPE` sekali per gerakan lalu beralih ke `IGNORING` sehingga saat jari diangkat tidak memicu HUD (`toggleHud()` tetap hanya untuk ketuk 3 jari yang diam).
-- Host (`InputInjector.swift`) memindahkan kursor ke layar tujuan (agar Mission Control / Spaces aktif di display TabMon) lalu mengirim shortcut macOS standar via `CGEvent` dengan sumber `.hidSystemState` (`kVK_Control` ditekan terpisah sebagai event sendiri + arrow key dengan `[.maskControl, .maskNumericPad, .maskSecondaryFn]`):
+- Host (`InputInjector.swift`) memindahkan kursor ke layar tujuan (agar Mission Control / Spaces aktif di display RevDesk) lalu mengirim shortcut macOS standar via `CGEvent` dengan sumber `.hidSystemState` (`kVK_Control` ditekan terpisah sebagai event sendiri + arrow key dengan `[.maskControl, .maskNumericPad, .maskSecondaryFn]`):
   - atas → `Ctrl+↑` (`126`, Mission Control);
   - bawah → `Ctrl+↓` (`125`, App Exposé);
   - kiri → `Ctrl+→` (`124`, Space kanan — searah trackpad Mac);

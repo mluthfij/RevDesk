@@ -15,10 +15,10 @@
 - **Target Mac Host:** MacBook Pro M1 Pro, `arm64`, macOS 27.2.1, Apple Swift 6.4.4.
 - **Target Android Client:** SM-T285, LineageOS 14.1.1 (Android 7.1, API 25), RAM 1.5 GB, **1280×800 (16:10)**, Wi-Fi **2.4 GHz saja (`802.11 b/g/n`)**.
 - **Android API level:** `minSdk = 23`, `compileSdk = 35`, `targetSdk = 35`, bytecode `--release 8`.
-- **Protokol TCP Control:** `magic = 0x54 0x4D ("TM")`, `version = 0x01`, big-endian, max `length = 65536` byte, `TCP_NODELAY = true`, port default `47910`, mDNS `_tabmon._tcp.`.
+- **Protokol TCP Control:** `magic = 0x54 0x4D ("TM")`, `version = 0x01`, big-endian, max `length = 65536` byte, `TCP_NODELAY = true`, port default `47910`, mDNS `_revdesk._tcp.`.
 - **Protokol UDP Video:** `magic = 0x54 0x56 ("TV")`, `version = 0x01`, header tetap **28 byte**, max datagram **1200 byte**, max payload chunk **1172 byte**, `IP_TOS = 0xB8` (DSCP EF).
 - **Video default:** H.264 Baseline, 0 B-frames, `MaxFrameDelayCount = 0`, 1280×800, 60 fps (auto-fallback 30 fps), bitrate default `2500 kbps` (preset `1500`/`2500`/`4000`, valid range `1000..6000`).
-- **Keamanan:** Pairing PIN 6 digit acak per startup (`SecRandomCopyBytes`), HMAC-SHA256 challenge-response (`nonce` 32B, pesan `nonce || "tabmon-v1"`), rate-limit 5 gagal/60s (cooldown 30s), `sessionId` 64-bit, payload UDP tanpa enkripsi (khusus Wi-Fi pribadi tepercaya), zero PII di log.
+- **Keamanan:** Pairing PIN 6 digit acak per startup (`SecRandomCopyBytes`), HMAC-SHA256 challenge-response (`nonce` 32B, pesan `nonce || "revdesk-v1"`), rate-limit 5 gagal/60s (cooldown 30s), `sessionId` 64-bit, payload UDP tanpa enkripsi (khusus Wi-Fi pribadi tepercaya), zero PII di log.
 - **Git & Commit:** Remote `https://github.com/mluthfij/SecondMonitorSM-T285.git`, branch `main`, atomic & semantic commits per unit kerja (`feat(mac-host): ...`, `feat(android): ...`, `test: ...`, `docs: ...`). Push hanya saat diminta user.
 - **Nol dependency pihak ketiga berat** di `mac-host` maupun `android-app`.
 
@@ -36,8 +36,8 @@
 
 **Files:**
 - Create: `mac-host/Package.swift`
-- Create: `mac-host/Sources/TabMonCore/Protocol.swift`
-- Create: `mac-host/Tests/TabMonCoreTests/ProtocolTests.swift`
+- Create: `mac-host/Sources/RevDeskCore/Protocol.swift`
+- Create: `mac-host/Tests/RevDeskCoreTests/ProtocolTests.swift`
 
 **Interfaces:**
 - Produces:
@@ -57,32 +57,32 @@
 import PackageDescription
 
 let package = Package(
-    name: "TabMonHost",
+    name: "RevDeskHost",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "TabMonCore", targets: ["TabMonCore"]),
-        .executable(name: "tabmon-host", targets: ["TabMonHost"]),
+        .library(name: "RevDeskCore", targets: ["RevDeskCore"]),
+        .executable(name: "revdesk-host", targets: ["RevDeskHost"]),
     ],
     targets: [
         .target(
-            name: "TabMonCore",
-            path: "Sources/TabMonCore"
+            name: "RevDeskCore",
+            path: "Sources/RevDeskCore"
         ),
         .executableTarget(
-            name: "TabMonHost",
-            dependencies: ["TabMonCore"],
-            path: "Sources/TabMonHost"
+            name: "RevDeskHost",
+            dependencies: ["RevDeskCore"],
+            path: "Sources/RevDeskHost"
         ),
         .testTarget(
-            name: "TabMonCoreTests",
-            dependencies: ["TabMonCore"],
-            path: "Tests/TabMonCoreTests"
+            name: "RevDeskCoreTests",
+            dependencies: ["RevDeskCore"],
+            path: "Tests/RevDeskCoreTests"
         ),
     ]
 )
 ```
 
-- [ ] **Step 2: Tulis unit test yang gagal terlebih dahulu di `mac-host/Tests/TabMonCoreTests/ProtocolTests.swift`**
+- [ ] **Step 2: Tulis unit test yang gagal terlebih dahulu di `mac-host/Tests/RevDeskCoreTests/ProtocolTests.swift`**
 
 Tes mencakup:
 - Round-trip encode/decode `ControlFrame` (endianness big-endian, partial buffer returns `nil`, invalid magic throws, `length > 65536` throws)
@@ -94,9 +94,9 @@ Tes mencakup:
 - [ ] **Step 3: Jalankan test untuk memastikan gagal**
 
 Run: `cd mac-host && swift test`
-Expected: FAIL (module `TabMonCore` belum memiliki file sumber).
+Expected: FAIL (module `RevDeskCore` belum memiliki file sumber).
 
-- [ ] **Step 4: Implementasikan `mac-host/Sources/TabMonCore/Protocol.swift` (minimal & idiomatic)**
+- [ ] **Step 4: Implementasikan `mac-host/Sources/RevDeskCore/Protocol.swift` (minimal & idiomatic)**
 
 Gunakan `CryptoKit.HMAC<SHA256>` untuk pairing, `SecRandomCopyBytes` untuk PIN/nonce/sessionId, dan perbandingan *constant-time* (XOR loop) untuk `verifyProof`. Pastikan `Protocol.swift` juga menyediakan helper `Data` big-endian read/write dan `HelloPayload` / `AuthOkPayload` / `VideoConfigPayload` / `UpdateParamsPayload` codec yang ketat memvalidasi panjang & batas (`fps ∈ {30, 60}`, `bitrateKbps ∈ 1000...6000`).
 
@@ -108,7 +108,7 @@ Expected: PASS semua test `ProtocolTests`.
 - [ ] **Step 6: Commit atomik**
 
 ```bash
-git add mac-host/Package.swift mac-host/Sources/TabMonCore/Protocol.swift mac-host/Tests/TabMonCoreTests/ProtocolTests.swift
+git add mac-host/Package.swift mac-host/Sources/RevDeskCore/Protocol.swift mac-host/Tests/RevDeskCoreTests/ProtocolTests.swift
 git commit -m "feat(mac-host): add binary protocol, fragmentation, and HMAC pairing"
 ```
 
@@ -117,7 +117,7 @@ git commit -m "feat(mac-host): add binary protocol, fragmentation, and HMAC pair
 ### Task 2: Mac Host Virtual Display Manager (`CGVirtualDisplay`)
 
 **Files:**
-- Create: `mac-host/Sources/TabMonHost/VirtualDisplayManager.swift`
+- Create: `mac-host/Sources/RevDeskHost/VirtualDisplayManager.swift`
 
 **Interfaces:**
 - Produces:
@@ -128,7 +128,7 @@ git commit -m "feat(mac-host): add binary protocol, fragmentation, and HMAC pair
 
 Gunakan `NSClassFromString` untuk `CGVirtualDisplayDescriptor`, `CGVirtualDisplay`, `CGVirtualDisplayMode`, dan `CGVirtualDisplaySettings`. Verifikasi setiap class & selector sebelum memanggil dengan `@convention(c)` `method_getImplementation` / `objc_msgSend` (aman di Swift 6 tanpa crash `KVC` atau `NSSelectorFromString` tak tercek). Konfigurasi `maxPixelsWide`, `maxPixelsHigh`, `sizeInMillimeters` (rasio fisik ~7 inch diagonal ≈ `151 × 94 mm` agar scaling macOS proporsional!), `vendorID = 0x1A2B`, `productID = 0x0285`, `serialNum = 1`, `queue = DispatchQueue.main`, `hiDPI = false`, mode tunggal `(width, height, refreshRate)`. Jika salah satu class/selector tidak tersedia, lempar `VirtualDisplayError.unavailable(detail:)` dengan nama exact yang gagal.
 
-- [ ] **Step 2: Buat stub `mac-host/Sources/TabMonHost/main.swift` sementara hanya untuk verifikasi kompilasi**
+- [ ] **Step 2: Buat stub `mac-host/Sources/RevDeskHost/main.swift` sementara hanya untuk verifikasi kompilasi**
 
 - [ ] **Step 3: Build untuk memverifikasi kompilasi Swift 6**
 
@@ -142,7 +142,7 @@ Tambahkan flag uji sementara atau jalankan binary dengan `--probe-display` (taha
 - [ ] **Step 5: Commit atomik**
 
 ```bash
-git add mac-host/Sources/TabMonHost/VirtualDisplayManager.swift mac-host/Sources/TabMonHost/main.swift
+git add mac-host/Sources/RevDeskHost/VirtualDisplayManager.swift mac-host/Sources/RevDeskHost/main.swift
 git commit -m "feat(mac-host): add CGVirtualDisplay dynamic runtime manager"
 ```
 
@@ -151,13 +151,13 @@ git commit -m "feat(mac-host): add CGVirtualDisplay dynamic runtime manager"
 ### Task 3: Zero-Copy Capture & Low-Latency H.264 Encoder
 
 **Files:**
-- Create: `mac-host/Sources/TabMonHost/ScreenCaptureService.swift`
-- Create: `mac-host/Sources/TabMonHost/VideoEncoder.swift`
-- Create: `mac-host/Sources/TabMonCore/AnnexBConverter.swift`
-- Create: `mac-host/Tests/TabMonCoreTests/AnnexBConverterTests.swift`
+- Create: `mac-host/Sources/RevDeskHost/ScreenCaptureService.swift`
+- Create: `mac-host/Sources/RevDeskHost/VideoEncoder.swift`
+- Create: `mac-host/Sources/RevDeskCore/AnnexBConverter.swift`
+- Create: `mac-host/Tests/RevDeskCoreTests/AnnexBConverterTests.swift`
 
 **Interfaces:**
-- Consumes: `TabMonCore.ProtocolConstants`
+- Consumes: `RevDeskCore.ProtocolConstants`
 - Produces:
   - `enum AnnexBConverter` (`static let startCode: [UInt8]`, `static func extractParameterSets(sps: Data, pps: Data) -> Data`, `static func avccToAnnexB(sampleBufferData: Data, nalLengthSize: Int, prependSpsPps: (sps: Data, pps: Data)? ) -> Data`)
   - `struct EncodedFrame` (`data: Data`, `isKeyframe: Bool`, `ptsUs: UInt64`, `sps: Data?`, `pps: Data?`)
@@ -195,7 +195,7 @@ Expected: PASS semua test & build bersih.
 - [ ] **Step 5: Commit atomik**
 
 ```bash
-git add mac-host/Sources/TabMonCore/AnnexBConverter.swift mac-host/Tests/TabMonCoreTests/AnnexBConverterTests.swift mac-host/Sources/TabMonHost/VideoEncoder.swift mac-host/Sources/TabMonHost/ScreenCaptureService.swift
+git add mac-host/Sources/RevDeskCore/AnnexBConverter.swift mac-host/Tests/RevDeskCoreTests/AnnexBConverterTests.swift mac-host/Sources/RevDeskHost/VideoEncoder.swift mac-host/Sources/RevDeskHost/ScreenCaptureService.swift
 git commit -m "feat(mac-host): add NV12 ScreenCaptureKit and low-latency VideoToolbox H264 encoder"
 ```
 
@@ -204,14 +204,14 @@ git commit -m "feat(mac-host): add NV12 ScreenCaptureKit and low-latency VideoTo
 ### Task 4: Mac Host Network Server, Bonjour, Grace Period & CLI
 
 **Files:**
-- Create: `mac-host/Sources/TabMonHost/UdpVideoSender.swift`
-- Create: `mac-host/Sources/TabMonHost/ControlServer.swift`
-- Create: `mac-host/Sources/TabMonHost/HostSession.swift`
-- Modify: `mac-host/Sources/TabMonHost/main.swift`
+- Create: `mac-host/Sources/RevDeskHost/UdpVideoSender.swift`
+- Create: `mac-host/Sources/RevDeskHost/ControlServer.swift`
+- Create: `mac-host/Sources/RevDeskHost/HostSession.swift`
+- Modify: `mac-host/Sources/RevDeskHost/main.swift`
 
 **Interfaces:**
-- Consumes: `TabMonCore.*`, `VirtualDisplayManager`, `ScreenCaptureService`, `VideoEncoder`
-- Produces: Executable CLI `mac-host/.build/debug/tabmon-host` (dan `release`) dengan opsi `--port`, `--fps`, `--bitrate`, `--width`, `--height`, `--grace-seconds`, `--pin` (opsional khusus test lokal; default acak CSPRNG), `--probe-display`.
+- Consumes: `RevDeskCore.*`, `VirtualDisplayManager`, `ScreenCaptureService`, `VideoEncoder`
+- Produces: Executable CLI `mac-host/.build/debug/revdesk-host` (dan `release`) dengan opsi `--port`, `--fps`, `--bitrate`, `--width`, `--height`, `--grace-seconds`, `--pin` (opsional khusus test lokal; default acak CSPRNG), `--probe-display`.
 
 - [ ] **Step 1: Implementasikan `UdpVideoSender.swift`**
 
@@ -222,7 +222,7 @@ Panggil `PacketFragmenter.fragment(...)` dan kirim tiap datagram ke `(clientIP, 
 
 - [ ] **Step 2: Implementasikan `ControlServer.swift`**
 
-Gunakan `Network.framework` (`NWListener` TCP dengan `parameters.tcp.noDelay = true` dan `listener.service = NWListener.Service(type: "_tabmon._tcp.", txtRecord: ...)`).
+Gunakan `Network.framework` (`NWListener` TCP dengan `parameters.tcp.noDelay = true` dan `listener.service = NWListener.Service(type: "_revdesk._tcp.", txtRecord: ...)`).
 Alur koneksi:
 1. Terima `HELLO` → jika sudah ada client aktif, kirim `AUTH_FAIL(BUSY)` dan tutup.
 2. Cek `AuthRateLimiter.isBlocked(ip:)` → jika terblokir, tutup.
@@ -240,13 +240,13 @@ Alur koneksi:
 
 - [ ] **Step 4: Build release & uji loopback CLI**
 
-Run: `cd mac-host && swift build -c release && ./.build/release/tabmon-host --probe-display`
+Run: `cd mac-host && swift build -c release && ./.build/release/revdesk-host --probe-display`
 Expected: PASS build release, dan `--probe-display` melaporkan `displayID` valid lalu keluar bersih.
 
 - [ ] **Step 5: Commit atomik**
 
 ```bash
-git add mac-host/Sources/TabMonHost/UdpVideoSender.swift mac-host/Sources/TabMonHost/ControlServer.swift mac-host/Sources/TabMonHost/HostSession.swift mac-host/Sources/TabMonHost/main.swift
+git add mac-host/Sources/RevDeskHost/UdpVideoSender.swift mac-host/Sources/RevDeskHost/ControlServer.swift mac-host/Sources/RevDeskHost/HostSession.swift mac-host/Sources/RevDeskHost/main.swift
 git commit -m "feat(mac-host): add Bonjour TCP control server, UDP DSCP sender, and CLI session"
 ```
 
@@ -256,9 +256,9 @@ git commit -m "feat(mac-host): add Bonjour TCP control server, UDP DSCP sender, 
 
 **Files:**
 - Create: `android-app/test.sh`
-- Create: `android-app/src/main/java/com/tabmon/client/Protocol.java`
-- Create: `android-app/src/main/java/com/tabmon/client/FrameReassembler.java`
-- Create: `android-app/src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java`
+- Create: `android-app/src/main/java/com/revdesk/client/Protocol.java`
+- Create: `android-app/src/main/java/com/revdesk/client/FrameReassembler.java`
+- Create: `android-app/src/test/java/com/revdesk/client/ProtocolAndReassemblerTest.java`
 
 **Interfaces:**
 - Produces:
@@ -293,7 +293,7 @@ Expected: PASS semua assertion.
 - [ ] **Step 5: Commit atomik**
 
 ```bash
-git add android-app/test.sh android-app/src/main/java/com/tabmon/client/Protocol.java android-app/src/main/java/com/tabmon/client/FrameReassembler.java android-app/src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java
+git add android-app/test.sh android-app/src/main/java/com/revdesk/client/Protocol.java android-app/src/main/java/com/revdesk/client/FrameReassembler.java android-app/src/test/java/com/revdesk/client/ProtocolAndReassemblerTest.java
 git commit -m "feat(android): add binary protocol parity and zero-alloc FrameReassembler"
 ```
 
@@ -302,9 +302,9 @@ git commit -m "feat(android): add binary protocol parity and zero-alloc FrameRea
 ### Task 6: Android Discovery, Control Client & UDP Video Receiver
 
 **Files:**
-- Create: `android-app/src/main/java/com/tabmon/client/DiscoveryClient.java`
-- Create: `android-app/src/main/java/com/tabmon/client/ControlClient.java`
-- Create: `android-app/src/main/java/com/tabmon/client/UdpVideoReceiver.java`
+- Create: `android-app/src/main/java/com/revdesk/client/DiscoveryClient.java`
+- Create: `android-app/src/main/java/com/revdesk/client/ControlClient.java`
+- Create: `android-app/src/main/java/com/revdesk/client/UdpVideoReceiver.java`
 
 **Interfaces:**
 - Consumes: `Protocol`, `FrameReassembler`
@@ -315,7 +315,7 @@ git commit -m "feat(android): add binary protocol parity and zero-alloc FrameRea
 
 - [ ] **Step 1: Implementasikan `DiscoveryClient.java`**
 
-Gunakan `NsdManager.discoverServices("_tabmon._tcp.", PROTOCOL_DNS_SD, ...)`, resolve satu-per-satu dengan antrean sederhana (karena `NsdManager` Android 7.1 mengembalikan `FAILURE_ALREADY_ACTIVE` jika memanggil `resolveService` paralel!), ekstrak host IPv4 & port, bersihkan listener di `stop()`.
+Gunakan `NsdManager.discoverServices("_revdesk._tcp.", PROTOCOL_DNS_SD, ...)`, resolve satu-per-satu dengan antrean sederhana (karena `NsdManager` Android 7.1 mengembalikan `FAILURE_ALREADY_ACTIVE` jika memanggil `resolveService` paralel!), ekstrak host IPv4 & port, bersihkan listener di `stop()`.
 
 - [ ] **Step 2: Implementasikan `ControlClient.java`**
 
@@ -336,7 +336,7 @@ Gunakan `NsdManager.discoverServices("_tabmon._tcp.", PROTOCOL_DNS_SD, ...)`, re
 - [ ] **Step 4: Commit atomik**
 
 ```bash
-git add android-app/src/main/java/com/tabmon/client/DiscoveryClient.java android-app/src/main/java/com/tabmon/client/ControlClient.java android-app/src/main/java/com/tabmon/client/UdpVideoReceiver.java
+git add android-app/src/main/java/com/revdesk/client/DiscoveryClient.java android-app/src/main/java/com/revdesk/client/ControlClient.java android-app/src/main/java/com/revdesk/client/UdpVideoReceiver.java
 git commit -m "feat(android): add Bonjour discovery, TCP control client, and UDP receiver"
 ```
 
@@ -345,8 +345,8 @@ git commit -m "feat(android): add Bonjour discovery, TCP control client, and UDP
 ### Task 7: Android Hardware Decoder, Fullscreen UI & APK Build
 
 **Files:**
-- Create: `android-app/src/main/java/com/tabmon/client/H264DecoderRenderer.java`
-- Create: `android-app/src/main/java/com/tabmon/client/MainActivity.java`
+- Create: `android-app/src/main/java/com/revdesk/client/H264DecoderRenderer.java`
+- Create: `android-app/src/main/java/com/revdesk/client/MainActivity.java`
 - Create: `android-app/AndroidManifest.xml`
 - Create: `android-app/res/layout/activity_main.xml`
 - Create: `android-app/res/values/strings.xml`
@@ -355,7 +355,7 @@ git commit -m "feat(android): add Bonjour discovery, TCP control client, and UDP
 
 **Interfaces:**
 - Consumes: `DiscoveryClient`, `ControlClient`, `UdpVideoReceiver`, `Protocol`
-- Produces: APK ter-sign siap pasang di `android-app/build/TabMon-SM-T285.apk` (`minSdk 23`, `targetSdk 35`, package `com.tabmon.client`).
+- Produces: APK ter-sign siap pasang di `android-app/build/RevDesk-SM-T285.apk` (`minSdk 23`, `targetSdk 35`, package `com.revdesk.client`).
 
 - [ ] **Step 1: Implementasikan `H264DecoderRenderer.java`**
 
@@ -368,7 +368,7 @@ git commit -m "feat(android): add Bonjour discovery, TCP control client, and UDP
 
 - Izin manifest minimal: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `WAKE_LOCK`.
 - Orientasi default `sensorLandscape` (ideal untuk 1280×800 SM-T285).
-- `WifiManager.WifiLock(WIFI_MODE_FULL_HIGH_PERF, "TabMon:StreamLock")` aktif selama streaming, dilepas di `onPause`/`onDestroy`.
+- `WifiManager.WifiLock(WIFI_MODE_FULL_HIGH_PERF, "RevDesk:StreamLock")` aktif selama streaming, dilepas di `onPause`/`onDestroy`.
 - `FLAG_KEEP_SCREEN_ON` & *immersive sticky fullscreen*.
 - Panel connect ringkas (tema gelap kontras tinggi, nyaman dibaca di layar TFT 7"): daftar Mac auto-discover, form manual `IP:Port`, input PIN 6 digit, switch `UDP (Low Latency)` / `TCP Fallback`, tombol `Connect`.
 - Panel HUD tersembunyi default (muncul lewat double-tap atau tombol sudut kecil): status, mode, codec HW/SW, FPS aktual, RTT ms, drop/gap count, preset bitrate (`1.5`/`2.5`/`4.0` Mbps), FPS (`30`/`60`), dan `Disconnect`.
@@ -388,13 +388,13 @@ Pipeline menggunakan toolchain terverifikasi di Mac ini:
 
 - [ ] **Step 4: Jalankan `bash android-app/build.sh` dan cek ukuran serta verifikasi APK**
 
-Run: `bash android-app/build.sh && ls -lh android-app/build/TabMon-SM-T285.apk`
+Run: `bash android-app/build.sh && ls -lh android-app/build/RevDesk-SM-T285.apk`
 Expected: PASS `apksigner verify` dan file APK terbentuk (target ringan < 200 KB).
 
 - [ ] **Step 5: Commit atomik**
 
 ```bash
-git add android-app/AndroidManifest.xml android-app/build.sh android-app/res/ android-app/src/main/java/com/tabmon/client/H264DecoderRenderer.java android-app/src/main/java/com/tabmon/client/MainActivity.java
+git add android-app/AndroidManifest.xml android-app/build.sh android-app/res/ android-app/src/main/java/com/revdesk/client/H264DecoderRenderer.java android-app/src/main/java/com/revdesk/client/MainActivity.java
 git commit -m "feat(android): add MediaCodec SurfaceView decoder, fullscreen HUD, and APK build script"
 ```
 
@@ -411,18 +411,18 @@ git commit -m "feat(android): add MediaCodec SurfaceView decoder, fullscreen HUD
 - [ ] **Step 1: Jalankan seluruh suite test dan build kedua komponen**
 
 Run: `cd mac-host && swift test && swift build -c release && cd .. && bash android-app/test.sh && bash android-app/build.sh`
-Expected: semua test PASS dan kedua artefak (`tabmon-host` & `TabMon-SM-T285.apk`) siap dipakai.
+Expected: semua test PASS dan kedua artefak (`revdesk-host` & `RevDesk-SM-T285.apk`) siap dipakai.
 
 - [ ] **Step 2: Smoke test loopback `mac-host` dengan Python/Swift client kecil (verifikasi handshake HMAC, `VIDEO_CONFIG`, dan clean shutdown)**
 
-Jalankan `tabmon-host --pin 123456 --port 47999` (bila izin *Screen Recording* sudah aktif, verifikasi SPS/PPS dan stream frame H.264 diterima; bila izin belum aktif, pastikan pesan instruksi muncul jelas tanpa crash). Pastikan tidak ada proses yatim tersisa dan virtual display hilang bersih saat `SIGTERM`.
+Jalankan `revdesk-host --pin 123456 --port 47999` (bila izin *Screen Recording* sudah aktif, verifikasi SPS/PPS dan stream frame H.264 diterima; bila izin belum aktif, pastikan pesan instruksi muncul jelas tanpa crash). Pastikan tidak ada proses yatim tersisa dan virtual display hilang bersih saat `SIGTERM`.
 
 - [ ] **Step 3: Tulis `README.md` Bahasa Indonesia yang ringkas & scannable**
 
 Sertakan:
 - Arsitektur ringkas & ekspektasi latensi realistis Wi-Fi 2.4 GHz (~25–60 ms).
 - Cara menjalankan `mac-host` + mengaktifkan izin *Screen Recording*.
-- Cara install APK ke SM-T285 (`~/Library/Android/sdk/platform-tools/adb install -r android-app/build/TabMon-SM-T285.apk`).
+- Cara install APK ke SM-T285 (`~/Library/Android/sdk/platform-tools/adb install -r android-app/build/RevDesk-SM-T285.apk`).
 - Cara konek tanpa kabel (auto-discovery atau manual IP + PIN 6 digit).
 - Checklist uji nyata di SM-T285 (stopwatch kamera *glass-to-glass*, uji 30 menit, *fallback* TCP/30 fps, reconnect Wi-Fi).
 - Catatan keamanan: khusus Wi-Fi LAN pribadi tepercaya.

@@ -17,7 +17,7 @@
 ## 2. Arsitektur
 
 ```text
-SM-T285 (TabMon APK)                           MacBook (TabMon.app / tabmon-host)
+SM-T285 (RevDesk APK)                           MacBook (RevDesk.app / revdesk-host)
   └─ 127.0.0.1:47910 (TCP v1) ── USB/adb ──►     └─ ControlServer :47910 (NWListener)
                                                     └─ UsbBridgeManager (adb reverse)
 ```
@@ -32,11 +32,11 @@ SM-T285 (TabMon APK)                           MacBook (TabMon.app / tabmon-host
 
 ## 3. Antarmuka & QR
 
-- **Mac `TabMon.app`:**
+- **Mac `RevDesk.app`:**
   - Switch **Kabel USB (adb reverse)** (default mati, tersimpan di `UserDefaults`, hanya bisa diubah saat host berhenti).
   - Baris status **USB** saat mode USB aktif (`Menunggu kabel USB tablet…`, `Izinkan USB debugging di tablet`, `Lebih dari 1 perangkat adb`, `Siap · SM-T285 (127.0.0.1:47910)`, atau error).
-  - Segmen QR **`USB`** muncul saat `usbState == .ready` (`tabmon://connect?mode=usb&host=127.0.0.1&port=<port>&secret=<pin>`).
-- **Mac CLI (`tabmon-host`):** flag `--usb` dan `--usb-serial <serial>`.
+  - Segmen QR **`USB`** muncul saat `usbState == .ready` (`revdesk://connect?mode=usb&host=127.0.0.1&port=<port>&secret=<pin>`).
+- **Mac CLI (`revdesk-host`):** flag `--usb` dan `--usb-serial <serial>`.
 - **Android (`SM-T285`):**
   - Tombol cepat **Kabel USB** di sebelah **Scan QR** mengisi `127.0.0.1`, port `47910`, `remote = false`, `TCP`, `60 fps`, lalu memfokuskan kolom PIN.
   - Parser `QrPayload.MODE_USB` menerima host loopback saja dan memvalidasi PIN/secret seperti mode LAN.

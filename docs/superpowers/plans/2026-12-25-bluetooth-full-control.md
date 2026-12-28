@@ -3,14 +3,14 @@
 > Status: **rencana, belum dieksekusi** (2026-12-25). Menunggu persetujuan pengguna.
 
 **Goal:** Selama mouse atau keyboard Bluetooth tersambung ke tablet dan tablet streaming, perangkat itu
-mengontrol **seluruh Mac** (layar MacBook dan layar TabMon), seperti mouse yang dicolok langsung ke Mac.
+mengontrol **seluruh Mac** (layar MacBook dan layar RevDesk), seperti mouse yang dicolok langsung ke Mac.
 Trackpad dan keyboard Mac tetap bekerja. Hanya ada **satu kursor**, yaitu kursor macOS: tidak ada
 panah Android dan tidak ada kursor kedua.
 
 ## Kenapa mode sekarang belum bisa
 
 Sejak commit `4919b48`, mouse Bluetooth bekerja **absolut**: posisi panah Android di layar tablet dipetakan
-ke layar TabMon.
+ke layar RevDesk.
 
 - Panah Android mentok di tepi layar tablet, jadi kursor Mac tidak bisa keluar ke layar MacBook.
 - Android 7 (API 25) belum punya *pointer capture*, yang baru ada di API 26. Aplikasi biasa tidak bisa
@@ -34,10 +34,10 @@ yang berjalan sebagai bagian dari sistem. Root lewat ADB sudah aktif, dan `/syst
 dipakai untuk perbaikan uhid.
 
 ```text
-BT mouse/keyboard ──► /dev/input/eventN ──► tabmon-inputd (init service, grup input)
+BT mouse/keyboard ──► /dev/input/eventN ──► revdesk-inputd (init service, grup input)
                                                  │  EVIOCGRAB hanya saat diminta aplikasi
-                                                 ▼  LocalSocket "@tabmon-input" (abstrak, hanya uid aplikasi TabMon)
-                                          TabMon app (MainActivity)
+                                                 ▼  LocalSocket "@revdesk-input" (abstrak, hanya uid aplikasi RevDesk)
+                                          RevDesk app (MainActivity)
                                                  │  ControlClient (koneksi TCP/UDP yang sudah ada)
                                                  ▼
                                           Mac host: InputInjector ──► CGEvent di posisi kursor macOS saat ini
@@ -47,7 +47,7 @@ BT mouse/keyboard ──► /dev/input/eventN ──► tabmon-inputd (init serv
 - Host selalu membaca posisi kursor macOS yang sebenarnya, lalu menambahkan delta mouse Bluetooth. Logika
   ini sudah ada untuk mode trackpad (`moveRelative` + `currentCursor`). Kalau trackpad Mac menggeser kursor,
   mouse Bluetooth melanjutkan dari posisi itu, dan sebaliknya. Hanya ada satu kursor, yaitu milik macOS.
-- Di layar TabMon, kursor tampak karena ScreenCaptureKit merekamnya (`showsCursor`). Panah Android tidak
+- Di layar RevDesk, kursor tampak karena ScreenCaptureKit merekamnya (`showsCursor`). Panah Android tidak
   pernah muncul karena device di-grab.
 - **Kunci Mac** (fitur lama) tetap opsional. Kalau dikunci, trackpad Mac mati dan hanya mouse Bluetooth
   yang bergerak. Defaultnya tidak dikunci, sesuai permintaan bahwa Mac tetap bisa bergerak.
@@ -73,18 +73,18 @@ BT mouse/keyboard ──► /dev/input/eventN ──► tabmon-inputd (init serv
 - `InputInjector.mouseRelative(_:)`:
   - posisi = kursor macOS sekarang (`CGEvent(source:nil).location`) + delta yang sudah diakselerasi;
   - dijepit ke gabungan semua layar online (`onlineDisplayBounds`, sudah ada), sehingga kursor bebas
-    berpindah antara layar MacBook dan TabMon;
+    berpindah antara layar MacBook dan RevDesk;
   - mengirim `mouseMoved` / `leftMouseDragged` dengan `mouseEventDeltaX/Y` diisi, supaya game dan aplikasi
     3D juga menerima delta.
 - Akselerasi mengikuti kurva macOS (`com.apple.mouse.scaling` dibaca dari defaults), dengan fallback kurva
-  sederhana. Kurvanya fungsi murni di `TabMonCore` agar bisa diuji.
+  sederhana. Kurvanya fungsi murni di `RevDeskCore` agar bisa diuji.
 - Tombol ditekan dan dilepas **di posisi kursor saat ini**: kiri, kanan, dan klik tengah (`otherMouseDown`,
   baru). Klik ganda memakai `ClickCounter` yang ada.
 - Roda mouse: `scrollWheel` diskret (`units: .line`, tanpa phase). Dengan begitu macOS sendiri yang
   menerapkan setelan *natural scrolling* untuk mouse, tidak lagi dipaksa arah sentuhan.
 - Saat sesi berakhir, `reset()` melepas tombol mouse yang masih ditahan (sama seperti tombol keyboard).
 
-### Task 3 — Daemon `tabmon-inputd` (di tablet)
+### Task 3 — Daemon `revdesk-inputd` (di tablet)
 - **Native C**, dibangun dengan NDK r27 yang sudah terpasang (`armeabi-v7a`, ±20 KB), karena butuh `ioctl`
   dan `inotify`. Sumber di `android-app/inputd/`, dibangun oleh `build.sh` atau skrip terpisah.
 - Fungsi:
@@ -92,14 +92,14 @@ BT mouse/keyboard ──► /dev/input/eventN ──► tabmon-inputd (init serv
     (`KEY_A`…);
   - layar sentuh, `sec_touchkey`, `sci-keypad`, dan sensor tidak pernah disentuh. Device disaring
     berdasarkan `bus == BUS_BLUETOOTH/BUS_USB`, karena uhid melaporkan bus aslinya;
-  - membuka `@tabmon-input` (LocalSocket abstrak). Hanya uid aplikasi `com.tabmon.client` yang diterima
+  - membuka `@revdesk-input` (LocalSocket abstrak). Hanya uid aplikasi `com.revdesk.client` yang diterima
     (`SO_PEERCRED`);
   - perintah dari aplikasi: `GRAB on/off` dan `LIST` (nama + jenis device). Event dikirim ke aplikasi dalam
     batch per `SYN_REPORT`: delta mouse, tombol, roda, dan kode tombol keyboard Linux + down/up/repeat;
   - socket putus berarti grab dilepas.
-- Dipasang lewat `init` (`/system/etc/init/tabmon-inputd.rc`: `service tabmon-inputd /system/bin/tabmon-inputd`,
+- Dipasang lewat `init` (`/system/etc/init/revdesk-inputd.rc`: `service revdesk-inputd /system/bin/revdesk-inputd`,
   `user system`, `group input`, `class late_start`), bersama perbaikan uhid. Skrip `android-app/tools/install-inputd.sh`
-  menjalankan `adb root` → remount → salin → `start tabmon-inputd`, dan juga punya perintah `--uninstall`.
+  menjalankan `adb root` → remount → salin → `start revdesk-inputd`, dan juga punya perintah `--uninstall`.
 
 ### Task 4 — Aplikasi: memakai daemon
 - `InputDaemonClient` (LocalSocket, thread sendiri, reconnect): `available()`, `setGrab(bool)`, dan
@@ -125,7 +125,7 @@ BT mouse/keyboard ──► /dev/input/eventN ──► tabmon-inputd (init serv
   kursor, roda, dan ⌘C asli tanpa membuka Kontak. `getevent` juga harus menunjukkan device di-grab
   (Android tidak menerima event).
 - Uji oleh pengguna di Mac asli:
-  - kursor berpindah mulus dari layar TabMon ke layar MacBook dan kembali;
+  - kursor berpindah mulus dari layar RevDesk ke layar MacBook dan kembali;
   - trackpad Mac tetap menggerakkan kursor yang sama;
   - di layar tablet hanya ada satu kursor;
   - natural scrolling mouse mengikuti setelan Mac.

@@ -1,4 +1,4 @@
-# Desain Sistem: Streaming Audio Nirkabel TabMon (macOS → SM-T285)
+# Desain Sistem: Streaming Audio Nirkabel RevDesk (macOS → SM-T285)
 
 Tanggal: 2026-12-24
 Status: Diimplementasikan (2026-12-24), menunggu uji perangkat akhir oleh pengguna
@@ -11,7 +11,7 @@ Target Perangkat:
 
 ## 1. Tujuan, Keputusan Produk & Batasan
 
-Menambahkan mode agar **audio sistem MacBook** dapat ikut terdengar di speaker/headphone tablet **TabMon** lewat Wi-Fi LAN yang sama, dengan latensi rendah dan bisa diaktifkan atau dinonaktifkan kapan saja.
+Menambahkan mode agar **audio sistem MacBook** dapat ikut terdengar di speaker/headphone tablet **RevDesk** lewat Wi-Fi LAN yang sama, dengan latensi rendah dan bisa diaktifkan atau dinonaktifkan kapan saja.
 
 **Keputusan yang disetujui:**
 - **Sumber audio:** `ScreenCaptureKit` bawaan macOS (`capturesAudio = true`, `excludesCurrentProcessAudio = true`). Tidak perlu driver virtual (seperti BlackHole) dan **speaker Mac tetap dapat menyala** (pengguna mengecilkan/mute volume Mac secara manual bila tidak ingin suara dobel).
@@ -36,13 +36,13 @@ ScreenCaptureService                                                         Udp
   SCStream (.audio → serial audioQueue)                                        • "TV" → FrameReassembler (video)
         │ (Float32 planar / Float32 / Int16)                                   • "TA" → AudioPlayer (non-blocking)
         ▼                                                                           │
-AudioEncoder (TabMonHostLib)                                                        │  atau TCP fallback:
+AudioEncoder (RevDeskHostLib)                                                        │  atau TCP fallback:
   • Konversi ke Int16 stereo 48 kHz                                                 │  ControlClient → AudioPlayer
   • Chunk tetap 960 frame (20 ms)                                                   ▼
   • Lewati chunk hening total (semua sampel == 0)                            Bounded drop-oldest queue
         │                                                                      (maks. 6 paket = 120 ms)
         ▼                                                                           │
-ImaAdpcmCodec (TabMonCore, murni)                                                   ▼
+ImaAdpcmCodec (RevDeskCore, murni)                                                   ▼
   • Encode self-contained packet (978 B payload)                             ImaAdpcmDecoder (Java murni)
         │                                                                           │
         ├─ UDP (utama): UdpVideoSender ("TA" + header, 990 B,               ▼
@@ -55,16 +55,16 @@ ImaAdpcmCodec (TabMonCore, murni)                                               
 
 | Komponen | Lokasi | Peran |
 |---|---|---|
-| `ImaAdpcmCodec` + tipe protokol audio | `mac-host/Sources/TabMonCore/Protocol.swift` dan `ImaAdpcmCodec.swift` | Encode/decode IMA-ADPCM 4-bit murni, header paket UDP `"TA"` & `AudioFrame`, konstanta dan validasi ketat (unit-testable tanpa capture/socket). |
-| `AudioEncoder` | `mac-host/Sources/TabMonHostLib/AudioEncoder.swift` | Membaca `CMSampleBuffer` audio dari `ScreenCaptureKit` (membaca `AudioStreamBasicDescription`: mendukung Float32 non-interleaved planar, Float32 interleaved, dan Int16 interleaved), mengumpulkan tepat `960` sample frame per kanal (`20 ms` pada `48 kHz`), melewati chunk yang seluruh sampelnya bernilai `0` (digital silence), lalu memanggil `ImaAdpcmCodec.encode`. |
-| `ScreenCaptureService` | `mac-host/Sources/TabMonHostLib/ScreenCaptureService.swift` | Menambah `audioQueue` serial terpisah (`qos: .userInteractive`), properti `capturesAudio`, dan method `setAudioEnabled(_:)`. Mengatur `config.sampleRate = 48_000`, `config.channelCount = 2`, `config.excludesCurrentProcessAudio = true`. |
-| `UdpVideoSender` | `mac-host/Sources/TabMonHostLib/UdpVideoSender.swift` | Menambah `sendAudio(datagram:)` ke socket BSD yang sama (DSCP EF `0xB8`, port UDP tablet yang sama). Hanya `1x sendto()` non-blocking tanpa retry loop agar audio tidak pernah menahan thread video atau antrean driver. |
-| `ControlServer` | `mac-host/Sources/TabMonHostLib/ControlServer.swift` | Menangani `MSG_SET_AUDIO`, mengirim `MSG_AUDIO_STATUS`, dan menyediakan `sendTcpAudioFrame(...)` dengan batas inflight `maxTcpAudioInflightBytes = maxTcpInflightBytes + 16_384` (112 KB) agar keyframe video tidak langsung mematikan audio tetapi antrean TCP tetap terbatas. |
-| `HostSession` | `mac-host/Sources/TabMonHostLib/HostSession.swift` | Menyimpan status `audioRequested` per sesi client (reset ke `false` saat sesi baru/putus), menyalakan/mematikan capture audio di `ScreenCaptureService`, menjaga `audioSeq`, dan merutekan paket ke `UdpVideoSender` atau `ControlServer`. |
-| `ImaAdpcmDecoder` | `android-app/src/main/java/com/tabmon/client/ImaAdpcmDecoder.java` | Decoder IMA-ADPCM 4-bit Java murni (tanpa import `android.*`), menulis PCM 16-bit stereo ke buffer `short[]` yang dipakai ulang. |
-| `AudioPlayer` | `android-app/src/main/java/com/tabmon/client/AudioPlayer.java` | Antrean ring/FIFO terbatas **6 paket (120 ms)** yang membuang paket tertua saat penuh (non-blocking pada `enqueue`), thread `tabmon-audio` (`Process.THREAD_PRIORITY_URGENT_AUDIO`), *jitter buffer* awal **2 paket (40 ms)** saat start atau setelah jeda hening/underrun, lalu menulis ke `AudioTrack` (`USAGE_MEDIA` / `CONTENT_TYPE_MUSIC`, `48 kHz`, `CHANNEL_OUT_STEREO`, `ENCODING_PCM_16BIT`, `MODE_STREAM`, ukuran buffer `max(minBufferSize, 4 * 960 * 4)` byte). |
-| `UdpVideoReceiver` | `android-app/src/main/java/com/tabmon/client/UdpVideoReceiver.java` | Memeriksa 2 byte pertama tiap datagram: `"TV"` tetap ke `FrameReassembler`, `"TA"` diteruskan ke `AudioCallback` (hanya menyalin byte ke antrean `AudioPlayer`, tanpa operasi blocking). |
-| `ControlClient` & `Protocol` | `android-app/src/main/java/com/tabmon/client/{ControlClient,Protocol}.java` | Menambah `CAP_AUDIO`, `MSG_SET_AUDIO`, `MSG_TCP_AUDIO_FRAME`, `MSG_AUDIO_STATUS`, `AUDIO_*`, `sendSetAudio(boolean)`, dan parsing header audio. |
+| `ImaAdpcmCodec` + tipe protokol audio | `mac-host/Sources/RevDeskCore/Protocol.swift` dan `ImaAdpcmCodec.swift` | Encode/decode IMA-ADPCM 4-bit murni, header paket UDP `"TA"` & `AudioFrame`, konstanta dan validasi ketat (unit-testable tanpa capture/socket). |
+| `AudioEncoder` | `mac-host/Sources/RevDeskHostLib/AudioEncoder.swift` | Membaca `CMSampleBuffer` audio dari `ScreenCaptureKit` (membaca `AudioStreamBasicDescription`: mendukung Float32 non-interleaved planar, Float32 interleaved, dan Int16 interleaved), mengumpulkan tepat `960` sample frame per kanal (`20 ms` pada `48 kHz`), melewati chunk yang seluruh sampelnya bernilai `0` (digital silence), lalu memanggil `ImaAdpcmCodec.encode`. |
+| `ScreenCaptureService` | `mac-host/Sources/RevDeskHostLib/ScreenCaptureService.swift` | Menambah `audioQueue` serial terpisah (`qos: .userInteractive`), properti `capturesAudio`, dan method `setAudioEnabled(_:)`. Mengatur `config.sampleRate = 48_000`, `config.channelCount = 2`, `config.excludesCurrentProcessAudio = true`. |
+| `UdpVideoSender` | `mac-host/Sources/RevDeskHostLib/UdpVideoSender.swift` | Menambah `sendAudio(datagram:)` ke socket BSD yang sama (DSCP EF `0xB8`, port UDP tablet yang sama). Hanya `1x sendto()` non-blocking tanpa retry loop agar audio tidak pernah menahan thread video atau antrean driver. |
+| `ControlServer` | `mac-host/Sources/RevDeskHostLib/ControlServer.swift` | Menangani `MSG_SET_AUDIO`, mengirim `MSG_AUDIO_STATUS`, dan menyediakan `sendTcpAudioFrame(...)` dengan batas inflight `maxTcpAudioInflightBytes = maxTcpInflightBytes + 16_384` (112 KB) agar keyframe video tidak langsung mematikan audio tetapi antrean TCP tetap terbatas. |
+| `HostSession` | `mac-host/Sources/RevDeskHostLib/HostSession.swift` | Menyimpan status `audioRequested` per sesi client (reset ke `false` saat sesi baru/putus), menyalakan/mematikan capture audio di `ScreenCaptureService`, menjaga `audioSeq`, dan merutekan paket ke `UdpVideoSender` atau `ControlServer`. |
+| `ImaAdpcmDecoder` | `android-app/src/main/java/com/revdesk/client/ImaAdpcmDecoder.java` | Decoder IMA-ADPCM 4-bit Java murni (tanpa import `android.*`), menulis PCM 16-bit stereo ke buffer `short[]` yang dipakai ulang. |
+| `AudioPlayer` | `android-app/src/main/java/com/revdesk/client/AudioPlayer.java` | Antrean ring/FIFO terbatas **6 paket (120 ms)** yang membuang paket tertua saat penuh (non-blocking pada `enqueue`), thread `revdesk-audio` (`Process.THREAD_PRIORITY_URGENT_AUDIO`), *jitter buffer* awal **2 paket (40 ms)** saat start atau setelah jeda hening/underrun, lalu menulis ke `AudioTrack` (`USAGE_MEDIA` / `CONTENT_TYPE_MUSIC`, `48 kHz`, `CHANNEL_OUT_STEREO`, `ENCODING_PCM_16BIT`, `MODE_STREAM`, ukuran buffer `max(minBufferSize, 4 * 960 * 4)` byte). |
+| `UdpVideoReceiver` | `android-app/src/main/java/com/revdesk/client/UdpVideoReceiver.java` | Memeriksa 2 byte pertama tiap datagram: `"TV"` tetap ke `FrameReassembler`, `"TA"` diteruskan ke `AudioCallback` (hanya menyalin byte ke antrean `AudioPlayer`, tanpa operasi blocking). |
+| `ControlClient` & `Protocol` | `android-app/src/main/java/com/revdesk/client/{ControlClient,Protocol}.java` | Menambah `CAP_AUDIO`, `MSG_SET_AUDIO`, `MSG_TCP_AUDIO_FRAME`, `MSG_AUDIO_STATUS`, `AUDIO_*`, `sendSetAudio(boolean)`, dan parsing header audio. |
 | `MainActivity`, `activity_main.xml`, `strings.xml` | `android-app/` | Checkbox **"Putar audio Mac di tablet"** di panel sambung, tombol **`Audio: Aktif` / `Audio: Mati`** di HUD 3 jari, status ringkas `audio: ...` di teks HUD, serta integrasi lifecycle (`onPause`, `onDestroy`, disconnect, reconnect). |
 
 ---
@@ -181,7 +181,7 @@ Untuk `channels = 2` dan `sampleCount = 960`:
 
 ## 6. Rencana Pengujian & Verifikasi
 
-1. **Unit test Swift (`mac-host/Tests/TabMonCoreTests/`):**
+1. **Unit test Swift (`mac-host/Tests/RevDeskCoreTests/`):**
    - `ImaAdpcmCodec`: round-trip gelombang sinus (SNR/selisih maksimum wajar untuk ADPCM 4-bit), nilai ekstrem `-32768` / `32767` tanpa overflow, pemisahan kanal L vs R, deteksi chunk hening total.
    - Paket audio UDP `"TA"` dan `AudioFrame` TCP: encode/decode simetris, penolakan magic/versi salah, `channels != 2`, `sampleCount == 0` atau `> 1024`, `stepIndex > 88`, payload terpotong/berlebih.
    - Golden test vector tetap (array byte heksadesimal + output PCM16 yang diharapkan) yang disalin identik ke test Java untuk membuktikan interoperabilitas Swift ↔ Java byte-for-byte.
@@ -191,13 +191,13 @@ Untuk `channels = 2` dan `sampleCount = 960`:
    - `ProtocolTest`: round-trip `CAP_AUDIO`, `MSG_SET_AUDIO`, `MSG_AUDIO_STATUS`, `MSG_TCP_AUDIO_FRAME`, `AUTH_OK` 14/15/16 byte, dan validasi magic `"TA"`.
    - `ClientLoopbackTest`: handshake dengan `CAP_AUDIO`, pengiriman `MSG_SET_AUDIO(1/0)`, penerimaan `MSG_AUDIO_STATUS`, dan penerimaan `MSG_TCP_AUDIO_FRAME`.
 3. **Build & Uji Perangkat Nyata (`SM-T285`):**
-   - `cd mac-host && swift test && swift build -c release --product tabmon-host && bash build-app.sh`
+   - `cd mac-host && swift test && swift build -c release --product revdesk-host && bash build-app.sh`
    - `bash android-app/test.sh && bash android-app/build.sh`
-   - Pasang APK ke SM-T285 (`adb install -r android-app/build/TabMon-SM-T285.apk`).
+   - Pasang APK ke SM-T285 (`adb install -r android-app/build/RevDesk-SM-T285.apk`).
    - Checklist uji manual di perangkat:
      - Default awal audio mati; video & kontrol sentuh tetap normal.
      - Nyalakan audio dari panel sambung dan putar video/YouTube di Mac → suara terdengar jelas di tablet tanpa delay mengganggu dan tanpa patah-patah video.
      - Matikan/nyalakan audio live lewat tombol HUD 3 jari → audio berhenti/jalan kembali tanpa reconnect.
-     - Uji di mode TCP cadangan (host CLI Terminal saat ini) dan di mode UDP (`TabMon.app` bila sudah diberi izin Jaringan Lokal).
+     - Uji di mode TCP cadangan (host CLI Terminal saat ini) dan di mode UDP (`RevDesk.app` bila sudah diberi izin Jaringan Lokal).
      - Uji `onPause` (tekan Home) dan kembali lagi → `AudioTrack` dilepas bersih saat pause dan audio tersambung ulang saat kembali.
-     - Cek `adb logcat -s TabMon` memastikan tidak ada spam error atau kebocoran memori / CPU tinggi.
+     - Cek `adb logcat -s RevDesk` memastikan tidak ada spam error atau kebocoran memori / CPU tinggi.
