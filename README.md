@@ -396,6 +396,9 @@ terbuka, video dijeda supaya hemat baterai dan bandwidth, tetapi koneksinya teta
     (jendela ke-n). Android baru menahan ⌘+huruf untuk dirinya sendiri, jadi di sana pakai Ctrl+Alt.
   - Di Android 11 ke atas, halaman berhenti di atas keyboard layar, jadi semua panel dan baris tombol tetap terlihat.
     Di Android yang lebih lama, keyboard layar masih menutupi bagian bawah terminal.
+  - **Warna seperti iTerm2:** latar, teks, kursor, dan 16 warna ANSI diambil dari profil default iTerm2 di Mac. Kalau
+    profil itu memakai warna terpisah untuk mode terang dan gelap, yang dipakai adalah warna untuk mode macOS saat
+    tablet tersambung. Warna dibaca ulang setiap kali tablet tersambung. Tanpa iTerm2, terminal memakai warna bawaannya.
   - Shell **tetap hidup 10 menit** saat koneksi putus. Begitu tersambung lagi, setiap panel kembali ke shell-nya dan
     layarnya diputar ulang. Shell yang tidak lagi dipegang tablet (misalnya setelah TabMon ditutup dari Recents)
     diakhiri saat tablet tersambung lagi. Shell ditutup bila switch dimatikan, tablet lain tersambung, atau host
@@ -536,6 +539,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
     sesuai lebarnya; geser pembatas; `exit` di satu panel → panel itu hilang; tahan tab → jendela tertutup;
   - keyboard layar terbuka (Android 11+) → panel paling bawah dan baris tombol tetap di atas keyboard;
   - keyboard Bluetooth: Ctrl+Alt+D, Ctrl+Alt+T, Ctrl+Alt+W, Ctrl+Alt+] dan Ctrl+Alt+1 bekerja;
+  - warna terminal sama dengan iTerm2 di Mac (latar, teks, warna prompt), juga di panel split baru dan sesudah `reset`;
   - matikan Wi-Fi tablet sebentar → setelah tersambung lagi, semua jendela dan panel kembali dengan isi layarnya.
 - [ ] **Clipboard tablet ke Mac:**
   - saat menyambung, clipboard Mac tidak berubah;
