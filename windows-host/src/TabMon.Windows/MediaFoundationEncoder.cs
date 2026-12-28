@@ -263,32 +263,59 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
 
     private sealed record Candidate(IMFActivate Activate, string Name, bool Hardware);
 
+    /// <summary>
+    /// How much of the Mac's tuning an encoder is asked for. Some take every setting and then fail to
+    /// start streaming with a bare E_FAIL, so each level asks for less, on a fresh transform.
+    /// </summary>
+    private enum Tuning
+    {
+        /// <summary>Constrained Baseline, CBR, low latency, a 10 s GOP, no B-frames, one reference, CAVLC.</summary>
+        Full,
+
+        /// <summary>The same in plain Baseline (66).</summary>
+        Baseline,
+
+        /// <summary>Baseline, low latency and CBR at the bitrate; GOP and references are the encoder's.</summary>
+        RateOnly,
+
+        /// <summary>Baseline at the media type's bitrate; everything else is the encoder's own.</summary>
+        Defaults,
+    }
+
+    private static string Describe(Tuning tuning) => tuning switch
+    {
+        Tuning.Full => "pengaturan penuh",
+        Tuning.Baseline => "profil Baseline",
+        Tuning.RateOnly => "hanya latensi rendah + CBR",
+        _ => "pengaturan bawaan encoder",
+    };
+
     private void Open()
     {
         var candidates = new List<Candidate>();
         if (_allowHardware && _d3d is { VideoSupport: true, IsSoftware: false }) candidates.AddRange(Enumerate(hardware: true));
         candidates.AddRange(Enumerate(hardware: false));
         var errors = new List<string>();
-        var released = new HashSet<Candidate>(ReferenceEqualityComparer.Instance);
         Candidate? chosen = null;
-        foreach (var candidate in candidates)
+        try
         {
-            try
+            foreach (var candidate in candidates)
             {
-                Configure(candidate);
-                chosen = candidate;
-                break;
-            }
-            catch (Exception e) when (e is SharpGenException or InvalidOperationException or COMException)
-            {
-                errors.Add($"{candidate.Name}: {e.Message.Trim()}");
-                Close(); // releases this candidate's activation object too
-                released.Add(candidate);
+                if (TryConfigure(candidate, out var error))
+                {
+                    chosen = candidate;
+                    break;
+                }
+                errors.Add($"{candidate.Name}: {error}");
             }
         }
-        foreach (var candidate in candidates)
+        finally
         {
-            if (!ReferenceEquals(candidate, chosen) && !released.Contains(candidate)) candidate.Activate.Dispose();
+            // The chosen one's activation object is ours until Close; the rest go now.
+            foreach (var candidate in candidates)
+            {
+                if (!ReferenceEquals(candidate, chosen)) candidate.Activate.Dispose();
+            }
         }
         if (chosen is null)
         {
@@ -297,6 +324,30 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
                 : "semua encoder H.264 Media Foundation gagal: " + string.Join("; ", errors));
         }
         foreach (var error in errors) Log.Warn($"Encoder dilewati: {error}");
+    }
+
+    /// <summary>Configures the candidate at the first tuning level it starts with; else why each failed.</summary>
+    private bool TryConfigure(Candidate candidate, out string error)
+    {
+        var failures = new List<string>();
+        foreach (var tuning in Enum.GetValues<Tuning>())
+        {
+            try
+            {
+                Configure(candidate, tuning);
+                if (failures.Count > 0) Log.Info($"Encoder {candidate.Name} jalan dengan {Describe(tuning)}; ditolak: {string.Join("; ", failures)}.");
+                error = "";
+                return true;
+            }
+            catch (Exception e) when (e is SharpGenException or InvalidOperationException or COMException)
+            {
+                failures.Add($"{Describe(tuning)} → {e.Message.Trim()}");
+                Close(releaseActivate: false); // the activation object makes a fresh transform for the next level
+                if (e is StepFailedException { Step: "ActivateObject" }) break; // no tuning helps an encoder that will not load
+            }
+        }
+        error = string.Join("; ", failures);
+        return false;
     }
 
     private List<Candidate> Enumerate(bool hardware)
@@ -380,28 +431,26 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
         return hardware ? "encoder H.264 GPU" : "Microsoft H.264";
     }
 
-    private void Configure(Candidate candidate)
+    private void Configure(Candidate candidate, Tuning tuning)
     {
         _activate = candidate.Activate;
         _hardware = candidate.Hardware;
         var transform = Step("ActivateObject", () => candidate.Activate.ActivateObject<IMFTransform>());
         _transform = transform;
-        ReadTransformAttributes(transform);
+        ReadTransformAttributes(transform, lowLatency: tuning != Tuning.Defaults);
         if (_d3dAware) AttachDevice(transform);
         _codecApi = CodecApi.From(transform);
-        ApplyCodecSettings();
-        Step("SetOutputType", SetOutputType);
+        ApplyCodecSettings(tuning);
+        uint[] profiles = tuning == Tuning.Full ? [ProfileConstrainedBaseline, ProfileBaseline] : [ProfileBaseline];
+        Step("SetOutputType", () => SetOutputType(profiles));
         Step("SetInputType", SetInputType);
         ReadSequenceHeader();
         Step("GetOutputStreamInfo", ReadOutputStreamInfo);
-        Step("NotifyBeginStreaming", () =>
-        {
-            transform.ProcessMessage(TMessageType.MessageCommandFlush, 0);
-            transform.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
-            transform.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
-        });
+        // No flush before the first frame: there is nothing to flush.
+        Step("MFT_MESSAGE_NOTIFY_BEGIN_STREAMING", () => transform.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0));
+        Step("MFT_MESSAGE_NOTIFY_START_OF_STREAM", () => transform.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0));
         _configuredFps = Fps;
-        _name = $"Media Foundation {candidate.Name} ({(candidate.Hardware ? "hardware" : "software")}{(_d3dAware ? ", tekstur GPU" : "")})";
+        _name = $"Media Foundation {candidate.Name} ({(candidate.Hardware ? "hardware" : "software")}{(_d3dAware ? ", tekstur GPU" : "")}{(tuning == Tuning.Full ? "" : ", " + Describe(tuning))})";
         if (_async)
         {
             var events = Step("IMFMediaEventGenerator", transform.QueryInterface<IMFMediaEventGenerator>);
@@ -413,7 +462,7 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
     }
 
     /// <summary>Whether the transform is asynchronous (then unlocked) and takes textures; asks for low latency.</summary>
-    private void ReadTransformAttributes(IMFTransform transform)
+    private void ReadTransformAttributes(IMFTransform transform, bool lowLatency)
     {
         _async = false;
         _d3dAware = false;
@@ -433,7 +482,7 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
             // Textures only on a device that can do D3D11 video: WARP (a VM, a server) cannot, and an
             // encoder handed one fails with E_FAIL instead of falling back to memory by itself.
             _d3dAware = _d3d is { VideoSupport: true } && attributes.GetUInt32(TransformAttributeKeys.D3D11Aware, out var aware).Success && aware != 0;
-            attributes.Set(MfGuids.LowLatency, 1u);
+            if (lowLatency) attributes.Set(MfGuids.LowLatency, 1u);
         }
     }
 
@@ -455,7 +504,13 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
         }
     }
 
-    /// <summary>One configuration step, named in its failure: Media Foundation's E_FAIL says nothing by itself.</summary>
+    /// <summary>A configuration step that failed, by name: Media Foundation's E_FAIL says nothing by itself.</summary>
+    private sealed class StepFailedException(string step, SharpGenException inner)
+        : InvalidOperationException($"{step}: {Describe(inner)}", inner)
+    {
+        public string Step { get; } = step;
+    }
+
     private static T Step<T>(string name, Func<T> step)
     {
         try
@@ -464,7 +519,7 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
         }
         catch (SharpGenException e)
         {
-            throw new InvalidOperationException($"{name}: {Describe(e)}", e);
+            throw new StepFailedException(name, e);
         }
     }
 
@@ -476,8 +531,9 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
 
     private static string Describe(SharpGenException e) => $"0x{e.ResultCode.Code:X8} {e.ResultCode.Description.Trim()}";
 
-    private void ApplyCodecSettings()
+    private void ApplyCodecSettings(Tuning tuning)
     {
+        if (tuning == Tuning.Defaults) return;
         if (_codecApi is null)
         {
             Log.Warn("Encoder tanpa ICodecAPI: memakai pengaturan bawaannya.");
@@ -491,31 +547,37 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
         if (!_codecApi.TrySet(MfGuids.LowLatencyMode, true)) refused.Add("mode latensi rendah");
         Set(MfGuids.RateControlMode, 0, "CBR"); // eAVEncCommonRateControlMode_CBR
         Set(MfGuids.MeanBitRate, (uint)(BitrateKbps * 1000), "bitrate");
-        Set(MfGuids.GopSize, (uint)(Fps * 10), "GOP 10 detik");
-        Set(MfGuids.BPictureCount, 0, "tanpa B-frame");
-        Set(MfGuids.MaxNumRefFrame, 1, "1 reference frame");
-        if (!_codecApi.TrySet(MfGuids.CabacEnable, false)) refused.Add("CAVLC");
+        if (tuning is Tuning.Full or Tuning.Baseline)
+        {
+            Set(MfGuids.GopSize, (uint)(Fps * 10), "GOP 10 detik");
+            Set(MfGuids.BPictureCount, 0, "tanpa B-frame");
+            Set(MfGuids.MaxNumRefFrame, 1, "1 reference frame");
+            if (!_codecApi.TrySet(MfGuids.CabacEnable, false)) refused.Add("CAVLC");
+        }
         if (refused.Count > 0) Log.Info($"Encoder menolak pengaturan: {string.Join(", ", refused)} (memakai bawaannya).");
     }
 
-    private void SetOutputType()
+    /// <summary>
+    /// H.264 out, trying each profile in turn. Older encoders only know Baseline (66), which without
+    /// FMO/ASO decodes the same as Constrained Baseline.
+    /// </summary>
+    private void SetOutputType(uint[] profiles)
     {
-        foreach (var profile in new[] { ProfileConstrainedBaseline, ProfileBaseline })
+        for (var i = 0; i < profiles.Length; i++)
         {
             using var type = MediaFactory.MFCreateMediaType();
             type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
             type.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.H264);
             type.Set(MediaTypeAttributeKeys.AvgBitrate, (uint)(BitrateKbps * 1000));
-            type.Set(MediaTypeAttributeKeys.Mpeg2Profile, profile);
+            type.Set(MediaTypeAttributeKeys.Mpeg2Profile, profiles[i]);
             FillVideo(type);
             try
             {
                 _transform!.SetOutputType(0, type, 0);
                 return;
             }
-            catch (SharpGenException) when (profile == ProfileConstrainedBaseline)
+            catch (SharpGenException) when (i < profiles.Length - 1)
             {
-                // Older encoders only know Baseline (66); without FMO/ASO it decodes the same.
             }
         }
     }
@@ -599,7 +661,11 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
         _outputBufferSize = Math.Max(info.Size, Width * Height);
     }
 
-    private void Close()
+    /// <param name="releaseActivate">
+    /// False between tuning levels: the activation object stays its candidate's, ready to make a fresh
+    /// transform (ShutdownObject lets go of the old one).
+    /// </param>
+    private void Close(bool releaseActivate = true)
     {
         Thread? thread;
         IMFMediaEventGenerator? events;
@@ -651,7 +717,7 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
                 catch (SharpGenException)
                 {
                 }
-                _activate.Dispose();
+                if (releaseActivate) _activate.Dispose();
                 _activate = null;
             }
             _deviceManager?.Dispose();
