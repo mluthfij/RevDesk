@@ -15,6 +15,7 @@ struct CLIOptions {
     var mirror = false
     var remoteAccess = false
     var remoteRoot: String?
+    var clipboard = true
     var verbose = false
     var name: String?
     var testPattern = false
@@ -43,6 +44,7 @@ struct CLIOptions {
           --bitrate KBPS       bitrate default 500–6000 (default 2500; 1000 pada --remote/--tunnel)
           --remote-access      izinkan tablet tersimpan membuka file Home & terminal Mac (halaman File & Terminal)
           --remote-root DIR    folder yang dilihat file manager tablet (default: Home; untuk uji)
+          --no-clipboard       jangan taruh teks yang disalin di tablet ke clipboard Mac
           --mirror             tablet langsung menampilkan salinan layar Mac (tanpa memilih Extend/Share di macOS)
           --hidpi              mode Retina: tampilan "seperti" width/2 x height/2, teks lebih besar & tajam
           --grace-seconds N    lepas layar virtual N detik setelah tablet putus (default: tetap ada selama host jalan)
@@ -139,6 +141,7 @@ struct CLIOptions {
             case "--mirror": options.mirror = true
             case "--remote-access": options.remoteAccess = true
             case "--remote-root": options.remoteRoot = try value(argument)
+            case "--no-clipboard": options.clipboard = false
             case "--verbose": options.verbose = true
             case "--test-pattern": options.testPattern = true
             case "--no-input": options.inputEnabled = false
@@ -293,6 +296,7 @@ hostConfig.tunnelRelay = tunnelRelay
 hostConfig.micEnabled = options.micEnabled
 hostConfig.mirrorByDefault = options.mirror
 hostConfig.remoteAccessEnabled = options.remoteAccess
+hostConfig.clipboardFromTabletEnabled = options.clipboard
 hostConfig.remoteRoot = options.remoteRoot.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
 if options.micEnabled && MicDriver.device(uid: MicDriver.feedUID) == nil {
     Log.warn("--mic: driver 'TabMon Mic' belum terpasang (pasang dari menu TabMon, atau mac-host/Drivers/TabMonMic).")

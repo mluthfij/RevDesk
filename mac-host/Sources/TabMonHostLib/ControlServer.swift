@@ -56,6 +56,8 @@ protocol ControlServerDelegate: AnyObject {
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveCameraStatus status: CameraStatusPayload)
     /// File, terminal and video-pause messages from a tablet that declared `.remoteAccess`.
     func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveRemote frame: ControlFrame)
+    /// What a tablet that declared `.clipboard` copied (a `clipboardData` payload).
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveClipboard payload: Data)
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String)
     /// The tablet acknowledged TCP video, so a frame held back by `videoPipeHasRoom()` may go now.
     func controlServer(_ server: ControlServer, videoPipeDrainedFor sessionId: UInt64)
@@ -99,6 +101,7 @@ final class ControlServer {
         .setAudio, .setInputLock, .inputSwipeTrack, .micFrame, .micStatus, .videoAck,
         .cameraFrame, .cameraStatus,
         .fileRequest, .fileChunk, .fileAck, .terminalData, .terminalControl, .setVideoPaused,
+        .clipboardData,
     ]
 
     init(port: UInt16, pin: String, serviceName: String, txtRecord: [String: String],
@@ -251,6 +254,14 @@ final class ControlServer {
     func sendRemote(_ frame: ControlFrame, sessionId: UInt64) {
         queue.async { [self] in
             guard let active, active.sessionId == sessionId, active.capabilitiesExt.contains(.remoteAccess) else { return }
+            send(frame, to: active)
+        }
+    }
+
+    /// Clipboard status to a tablet that declared `.clipboard` (older ones reject the type).
+    func sendClipboard(_ frame: ControlFrame, sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilitiesExt.contains(.clipboard) else { return }
             send(frame, to: active)
         }
     }
@@ -635,6 +646,11 @@ final class ControlServer {
              (.authenticated(let sessionId), .terminalControl), (.authenticated(let sessionId), .setVideoPaused):
             if client.capabilitiesExt.contains(.remoteAccess) {
                 delegate?.controlServer(self, sessionId: sessionId, didReceiveRemote: frame)
+            }
+
+        case (.authenticated(let sessionId), .clipboardData):
+            if client.capabilitiesExt.contains(.clipboard) {
+                delegate?.controlServer(self, sessionId: sessionId, didReceiveClipboard: frame.payload)
             }
 
         case (.authenticated(let sessionId), .videoAck):

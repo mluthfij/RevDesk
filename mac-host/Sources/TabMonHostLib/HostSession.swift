@@ -39,6 +39,9 @@ public struct HostConfiguration {
     public var remoteAccessEnabled = false
     /// The folder the tablet's file manager sees (default: the user's home). Tests point it elsewhere.
     public var remoteRoot: URL?
+    /// Put text copied on the tablet on the Mac's clipboard (the "Clipboard tablet ke Mac" switch).
+    /// On by default; `setClipboardFromTabletEnabled` changes it while running.
+    public var clipboardFromTabletEnabled = true
     /// Mirror by default: as soon as the virtual display exists, the tablet shows a copy of the Mac
     /// (Mac keeps its resolution) instead of waiting for Extend / Share entire screen. The user can
     /// still switch to Extend afterwards in Control Center or System Settings.
@@ -119,6 +122,10 @@ public struct HostStatus: Equatable, Sendable {
     public var virtualCamera: VirtualCameraSink.State = .unavailable
     /// The Mac's sound is playing on the tablet right now.
     public var systemAudioActive = false
+    /// Whether the connected tablet's app can send its clipboard; nil when no tablet is connected.
+    public var tabletClipboard: Bool?
+    /// The last text from the tablet that landed on the Mac's clipboard (how long, and when).
+    public var lastClipboardFromTablet: TabletClipboard.Received?
 
     public init() {}
 }
@@ -153,6 +160,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private lazy var remoteAccess = RemoteAccessService(
         root: config.remoteRoot ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
     private var remoteAccessEnabled = false
+    private lazy var tabletClipboard = TabletClipboard(enabled: config.clipboardFromTabletEnabled)
     /// The tablet is not showing the screen (its File & Terminal page, or TabMon out of sight there):
     /// no video until it shows it again. The session itself stays.
     private var videoPaused = false
@@ -402,6 +410,31 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         remoteAccess.setAllowed(enabled && remoteDeviceKnown)
     }
 
+    /// The Mac's "Clipboard tablet ke Mac" switch, while the host keeps running. The connected tablet
+    /// hears about it at once, so it stops (or starts) sending what it copies.
+    public func setClipboardFromTabletEnabled(_ enabled: Bool) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard enabled != tabletClipboard.enabled else { return }
+        tabletClipboard.setEnabled(enabled)
+        Log.info(enabled ? "Clipboard tablet ke Mac dinyalakan." : "Clipboard tablet ke Mac dimatikan.")
+    }
+
+    private func startClipboard(request: ClientRequest, sessionId: UInt64) {
+        guard request.hello.capabilitiesExt.contains(.clipboard) else {
+            tabletClipboard.sessionEnded()
+            return
+        }
+        let server = self.server
+        tabletClipboard.sessionStarted { frame in server.sendClipboard(frame, sessionId: sessionId) }
+    }
+
+    private func clipboardReceived(_ payload: Data, sessionId: UInt64) {
+        guard client?.sessionId == sessionId, let received = tabletClipboard.handle(payload) else { return }
+        status.lastClipboardFromTablet = received
+        emitStatus()
+        Log.info("Teks dari tablet masuk ke clipboard Mac (\(received.characters) karakter).")
+    }
+
     private func startRemoteAccess(request: ClientRequest, sessionId: UInt64) {
         guard request.hello.capabilitiesExt.contains(.remoteAccess) else { return }
         let deviceId = request.identity.map { DevicePairing.hex($0.deviceId) }
@@ -563,6 +596,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.activeConnection = nil
         status.tabletMic = nil
         status.tabletCamera = nil
+        status.tabletClipboard = nil
         status.systemAudioActive = false
         micPlayer.stop()
         status.displayOnline = false
@@ -575,6 +609,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         usbBridge.stop()
         tunnel.stop()
         remoteAccess.stop()
+        tabletClipboard.sessionEnded()
         server.stop()
         stopPermissionPolling()
         injector.reset()  // a finger still down must not leave the Mac's button held
@@ -751,6 +786,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.tabletMic = request.hello.capabilities.contains(.microphone) ? .off : nil
         status.tabletCamera = request.hello.capabilitiesExt.contains(.camera)
             ? CameraStatusPayload(state: .off, facing: cameraFacing) : nil
+        status.tabletClipboard = request.hello.capabilitiesExt.contains(.clipboard)
         status.systemAudioActive = false
         emitStatus()
         refreshMicRequest()
@@ -766,6 +802,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         applyInputState(stream.inputState, sessionId: sessionId)
         videoPaused = false
         startRemoteAccess(request: request, sessionId: sessionId)
+        startClipboard(request: request, sessionId: sessionId)
         ensureDisplay()
         startStreamingIfReady()
     }
@@ -776,6 +813,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         videoPaused = false
         remoteAccess.sessionEnded()
         remoteDeviceKnown = false
+        tabletClipboard.sessionEnded()
+        status.tabletClipboard = nil
         audioRequested = false
         tabletWantsAudio = false
         audioQueue.async { self.audioEncoder.reset() }
@@ -1480,6 +1519,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         } else {
             remoteAccess.handle(frame)
         }
+    }
+
+    func controlServer(_ server: ControlServer, sessionId: UInt64, didReceiveClipboard payload: Data) {
+        DispatchQueue.main.async { self.clipboardReceived(payload, sessionId: sessionId) }
     }
 
     func controlServer(_ server: ControlServer, sessionDidEnd sessionId: UInt64, reason: String) {
