@@ -176,6 +176,27 @@ final class RemoteAccessServiceTests: XCTestCase {
         XCTAssertEqual(exited.a, 3)
     }
 
+    func testANewShellClosesTheOnesTheTabletLeftBehind() throws {
+        start()
+        _ = take { $0.type == .remoteStatus }
+        func open() throws -> UInt16 {
+            service.handle(ControlFrame(type: .terminalControl,
+                                        payload: TerminalControlPayload(terminalId: 0, op: .open, a: 80, b: 24).encode()))
+            let opened = try TerminalControlPayload.decode(XCTUnwrap(take { $0.type == .terminalControl }).payload)
+            XCTAssertEqual(opened.op, .opened)
+            return opened.terminalId
+        }
+        let first = try open()
+        for _ in 0..<5 { _ = try open() }  // more than the old limit of four
+        // The first shell is gone: asking for it again starts a fresh one instead of re-attaching.
+        service.handle(ControlFrame(type: .terminalControl,
+                                    payload: TerminalControlPayload(terminalId: first, op: .open, a: 80, b: 24).encode()))
+        let again = try TerminalControlPayload.decode(XCTUnwrap(take { $0.type == .terminalControl }).payload)
+        XCTAssertEqual(again.op, .opened)
+        XCTAssertNotEqual(again.terminalId, first)
+        XCTAssertNotEqual(again.a, 1)
+    }
+
     func testShellSurvivesADroppedConnectionAndReplays() throws {
         start()
         _ = take { $0.type == .remoteStatus }

@@ -29,7 +29,6 @@ final class RemoteAccessService {
     private var nextTerminalId: UInt16 = 1
     private var detachedSince: Date?
     private static let detachedLifetime: TimeInterval = 10 * 60
-    private static let maxTerminals = 4
 
     private final class Download {
         let id: UInt32
@@ -360,7 +359,9 @@ final class RemoteAccessService {
                 sendOutput(existing.replayData, terminal: existing.id)
                 return
             }
-            guard terminals.count < Self.maxTerminals else { return send(terminalFrame(0, .refused)) }
+            // The tablet shows one shell at a time and asks for a new one only when it holds none:
+            // any shell still here is out of its reach, so it is closed instead of piling up.
+            if !terminals.isEmpty { closeTerminals(reason: "tablet membuka shell baru") }
             let id = nextTerminalId
             nextTerminalId = nextTerminalId == UInt16.max ? 1 : nextTerminalId + 1
             guard let terminal = RemoteTerminal(id: id, cols: control.a, rows: control.b, queue: queue) else {
