@@ -205,6 +205,7 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
 | **Suara Mac ke tablet** | ya, live | Screen Recording. Tablet tetap memakai tombol **Audio** miliknya; switch ini hanya mengizinkan atau melarang. |
 | **Mic tablet ke Mac** | ya, live | Driver **TabMon Mic** (dipasang sekali; macOS meminta password admin) + izin mikrofon di tablet |
 | **Kamera tablet ke Mac** | ya, live | Izin kamera di tablet. Tampil di jendela **Kamera Tablet**, dan sebagai webcam **TabMon Camera**: di semua aplikasi bila TabMon ditandatangani tim Apple Developer berbayar, atau lewat plug-in DAL (satu langkah di Recovery) hanya di aplikasi yang menerima plug-in, seperti Zen dan CapCut (bukan Discord desktop) |
+| **Clipboard tablet ke Mac** | ya, live (default nyala) | Tidak ada izin tambahan. Teks yang disalin di tablet bisa ditempel di Mac dengan ⌘V. Butuh aplikasi TabMon baru di tablet dan di Mac |
 
 **Mic tablet ke Mac:**
 - Nyalakan switch **Mic tablet ke Mac**. Bila driver belum ada, TabMon memasangnya ke `/Library/Audio/Plug-Ins/HAL/TabMonMic.driver` dan memulai ulang Core Audio (suara Mac hilang sesaat).
@@ -250,6 +251,16 @@ Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya s
   - Menghapus: `sudo rm -rf /Library/CoreMediaIO/Plug-Ins/DAL/TabMonCamera.plugin`.
 - **Izinkan kamera di tablet** berarti izinnya ditolak: aktifkan di Settings → Apps → TabMon → Permissions, lalu sambung ulang. **Kamera tablet tidak bisa dibuka** biasanya berarti aplikasi lain di tablet sedang memakai kamera.
 - Tablet dengan aplikasi TabMon lama tidak mengumumkan kamera, sehingga Mac tidak memintanya.
+
+**Clipboard tablet ke Mac:**
+- Teks yang disalin di tablet masuk ke clipboard Mac, lalu tempel di Mac dengan ⌘V (dari keyboard Mac, baris tombol Mac di tablet, atau keyboard Bluetooth). Hanya arah tablet → Mac, dan hanya teks (bukan gambar atau file), maksimal 64 KB.
+- Switch **Clipboard tablet ke Mac** di menu TabMon menyala secara default. Mematikannya langsung menghentikan kiriman dari tablet. CLI: `tabmon-host --no-clipboard`.
+- Kapan teks dikirim:
+  - **Otomatis.** Di Android 10 ke atas, aplikasi hanya boleh membaca clipboard saat sedang di depan. Jadi teks yang disalin di aplikasi lain (misalnya Chrome di tablet) dikirim begitu TabMon dibuka lagi. Salinan di dalam TabMon sendiri, misalnya **Salin layar** di terminal, langsung terkirim. Di Android 7–9, setiap salinan langsung terkirim, juga saat TabMon di belakang.
+  - **Salin ke Mac.** Pilih teks di aplikasi (Chrome dan sebagian besar aplikasi lain), lalu pilih **Salin ke Mac** di menu teks (bila tidak terlihat, ada di ⋮), atau bagikan teks lewat **Bagikan → Salin ke Mac**. Cara ini tidak membuka TabMon dan selalu mengirim, juga teks yang sama dengan sebelumnya. Bila tidak terkirim, toast menjelaskan sebabnya (belum tersambung, switch di Mac mati, TabMon di Mac versi lama, atau teks terlalu panjang).
+- Toast **Disalin ke Mac** muncul di tablet setiap kali teks masuk ke clipboard Mac. Android 12 ke atas juga bisa menampilkan pemberitahuan singkat dari sistem bahwa TabMon membaca clipboard, setiap kali TabMon mengambil teks yang baru disalin. Itu normal.
+- Saat menyambung, isi clipboard yang sudah ada di tablet tidak dikirim, jadi clipboard Mac tidak tertimpa salinan lama. Teks yang sama juga tidak dikirim dua kali secara otomatis.
+- Chip di menu TabMon menulis **Terakhir HH:mm · N karakter** setelah teks masuk. **Perbarui aplikasi TabMon di tablet** berarti aplikasi di tablet belum mendukung clipboard. Log host hanya mencatat jumlah karakter, tidak pernah isinya.
 
 ## Kontrol sentuh
 
@@ -526,6 +537,12 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - keyboard layar terbuka (Android 11+) → panel paling bawah dan baris tombol tetap di atas keyboard;
   - keyboard Bluetooth: Ctrl+Alt+D, Ctrl+Alt+T, Ctrl+Alt+W, Ctrl+Alt+] dan Ctrl+Alt+1 bekerja;
   - matikan Wi-Fi tablet sebentar → setelah tersambung lagi, semua jendela dan panel kembali dengan isi layarnya.
+- [ ] **Clipboard tablet ke Mac:**
+  - saat menyambung, clipboard Mac tidak berubah;
+  - salin teks di browser tablet → toast **Disalin ke Mac** langsung muncul di SM-T285 (Android 7), atau begitu TabMon dibuka lagi di Android 10+; ⌘V di TextEdit Mac menempelkan teks itu, chip menulis **Terakhir HH:mm · N karakter**;
+  - pilih teks → **Salin ke Mac** di menu teks, dan **Bagikan → Salin ke Mac** → keduanya masuk tanpa membuka TabMon;
+  - teks dengan emoji dan huruf non-Latin tetap utuh; teks > 64 KB ditolak dengan toast;
+  - matikan switch di Mac → **Salin ke Mac** menjawab "Nyalakan \"Clipboard tablet ke Mac\"…" dan clipboard Mac tidak berubah.
 - [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
 - [ ] **Sentuh** (setelah izin Accessibility):
   - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;
@@ -552,6 +569,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 - Hanya satu tablet aktif. Tablet lain ditolak BUSY selama tablet aktif masih berkomunikasi dalam 4 detik terakhir; tablet dengan IP yang sama boleh langsung mengambil alih.
 - Log tidak memuat PIN maupun isi layar. Aplikasi tidak menyimpan PIN.
 - **File & Terminal memberi tablet akses penuh ke folder Home dan shell sebagai user Mac.** Karena itu fitur ini mati secara default, hanya untuk tablet yang tersimpan (pairing), dan bisa dimatikan kapan saja dari menu TabMon. Data file dan terminal lewat kanal kontrol yang sama: terenkripsi di WSS, tetapi **tidak terenkripsi di LAN/Remote**. Nyalakan hanya di jaringan tepercaya.
+- **Clipboard tablet ke Mac** hanya menulis ke clipboard Mac; tablet tidak bisa membaca clipboard Mac. Teks lewat kanal kontrol: terenkripsi di WSS, tetapi **tidak terenkripsi di LAN/Remote**. Matikan switch-nya bila menyalin password atau data rahasia di tablet saat tersambung lewat jaringan yang tidak tepercaya.
 
 ## Batasan yang diketahui
 
