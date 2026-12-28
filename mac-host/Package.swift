@@ -44,6 +44,11 @@ let package = Package(
             path: "Sources/TabMonApp"
         ),
         .testTarget(
+            name: "TabMonHostLibTests",
+            dependencies: ["TabMonHostLib", "TabMonCore"],
+            path: "Tests/TabMonHostLibTests"
+        ),
+        .testTarget(
             name: "TabMonCoreTests",
             dependencies: ["TabMonCore"],
             path: "Tests/TabMonCoreTests"
