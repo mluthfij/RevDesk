@@ -1030,13 +1030,23 @@ final class RemotePanel {
 
     private void onTerminalControl(int id, int op, int a) {
         switch (op) {
-            case RemoteProtocol.TERM_OPENED:
+            case RemoteProtocol.TERM_OPENED: {
+                if (!terminalOpening && id != terminalId) {
+                    // A shell this page did not ask for (a late answer): close it rather than leave it running.
+                    host.sendRemote(Protocol.MSG_TERMINAL_CONTROL,
+                            RemoteProtocol.encodeTerminalControl(id, RemoteProtocol.TERM_CLOSE, 0, 0));
+                    return;
+                }
                 terminalOpening = false;
                 terminalExited = false;
-                if (id != terminalId || a == 1) terminal.reset(); // a fresh shell, or a replay follows
+                boolean clear = id != terminalId || a == 1; // a fresh shell, or a replay follows
+                // The id first: reset() reports the size at once, and with no shell yet that would ask
+                // for a second one (two shells per tap, one of them never shown).
                 terminalId = id;
+                if (clear) terminal.reset();
                 if (terminalTabActive && showing) terminal.showKeyboard();
                 break;
+            }
             case RemoteProtocol.TERM_EXITED:
                 if (id != terminalId) return;
                 terminalId = 0;
@@ -1076,8 +1086,8 @@ final class RemotePanel {
         terminalId = 0;
         terminalExited = false;
         terminalOpening = false;
-        terminal.reset();
-        maybeOpenTerminal();
+        terminal.reset(); // reports the size, which asks for the new shell
+        maybeOpenTerminal(); // in case the view has no size yet to report
     }
 
     private View buildExtraKeys(Context c) {
