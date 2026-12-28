@@ -378,8 +378,8 @@ or the Back button brings the Mac screen back.
   over every path (LAN, Remote, WSS). Turning the switch off closes running transfers and shells immediately.
 - **Files:** browse Home (folders first, then by name; tick **Tersembunyi** (hidden) for dotfiles), download to the tablet
   (**Unduh ke tablet**, then choose where to save), upload one or more files from the tablet (**Unggah**; existing names are not
-  overwritten, so you get `name 2.ext`), new folder (**Folder baru**), rename (**Ganti nama**), delete (**Hapus**: it goes to the
-  Mac's **Trash** and can be restored), and open on the Mac (**Buka di Mac**, which opens the file with the Mac's default app).
+  overwritten, so you get `name 2.ext`), new folder (**Folder baru**), rename (**Ganti nama**), delete (**Pindahkan ke Trash**:
+  it goes to the Mac's Trash and can be restored), and open on the Mac (**Buka di Mac**, which opens the file with the Mac's default app).
   Hold an item for its full menu.
   - Everything is confined to the Home folder. `..` paths, absolute paths, and symlinks pointing outside Home are refused,
     and such symlinks are not shown.
