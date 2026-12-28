@@ -60,6 +60,12 @@
                 android:text="@string/hud_kbd_on" />
 
             <Button
+                android:id="@+id/hudRemote"
+                style="@style/HudButton"
+                android:text="File &amp; Terminal"
+                android:visibility="gone" />
+
+            <Button
                 android:id="@+id/hudAudio"
                 style="@style/HudButton"
                 android:text="@string/hud_audio_off" />

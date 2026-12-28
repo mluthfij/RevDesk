@@ -150,6 +150,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView hudText;
     private Button hudMode;
     private Button hudKeyboard;
+    private Button hudRemote;
+    /** The File & Terminal page over the video (RemotePanel). */
+    private RemotePanel remotePanel;
+    /** A file picker of the File & Terminal page is open: keep the session through the pause. */
+    private boolean remotePickerOpen;
     private Button hudAudio;
     private Button hudLock;
     private Button lockBadge;
@@ -321,6 +326,32 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudText = (TextView) findViewById(R.id.hudText);
         hudMode = (Button) findViewById(R.id.hudMode);
         hudKeyboard = (Button) findViewById(R.id.hudKeyboard);
+        hudRemote = (Button) findViewById(R.id.hudRemote);
+        remotePanel = new RemotePanel(this, new RemotePanel.Host() {
+            @Override
+            public void sendRemote(int type, byte[] payload) {
+                control.sendRemote(type, payload);
+            }
+
+            @Override
+            public void startPicker(Intent intent, int requestCode) {
+                try {
+                    remotePickerOpen = true;
+                    startActivityForResult(intent, requestCode);
+                } catch (android.content.ActivityNotFoundException e) {
+                    remotePickerOpen = false;
+                    android.widget.Toast.makeText(MainActivity.this, "Tidak ada aplikasi untuk itu di tablet.",
+                            android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
+
+            @Override
+            public void closePanel() {
+                closeRemotePanel();
+            }
+        });
+        root.addView(remotePanel.view, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         hudAudio = (Button) findViewById(R.id.hudAudio);
         hudLock = (Button) findViewById(R.id.hudLock);
         lockBadge = (Button) findViewById(R.id.lockBadge);
@@ -363,6 +394,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         control.setPairingKeys(new PairingKeysImpl());
         control.setMicSupported(true);
         control.setCameraSupported(getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY));
+        control.setRemoteAccessSupported(true);
         receiver = new UdpVideoReceiver(PRIORITIES);
         decoder = new H264DecoderRenderer(this);
         audioPlayer = new AudioPlayer();
@@ -494,6 +526,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 updateHud();
             }
         });
+        hudRemote.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openRemotePanel();
+            }
+        });
         hudKeyboard.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -610,6 +648,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (remotePickerOpen) {
+            remotePickerOpen = false;
+            remotePanel.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
         if (requestCode != REQ_SCAN_QR || resultCode != RESULT_OK || data == null) return;
         String raw = data.getStringExtra(ScanQrActivity.EXTRA_QR_TEXT);
         QrPayload payload = QrPayload.decodeURI(raw);
@@ -663,7 +706,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     protected void onPause() {
-        if (micPermissionDialogOpen || cameraPermissionDialogOpen) {
+        if (micPermissionDialogOpen || cameraPermissionDialogOpen || remotePickerOpen) {
             super.onPause(); // only Android's permission dialog is on top: keep streaming
             return;
         }
@@ -688,7 +731,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (kbdOpen) {
+        if (remotePanel.isShowing()) {
+            if (!remotePanel.onBackPressed()) closeRemotePanel();
+        } else if (kbdOpen) {
             closeKeyboardBar();
         } else if (streaming) {
             stopStreaming(null, true);
@@ -1384,6 +1429,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void stopStreaming(String error, boolean showPanel) {
         boolean wasStreaming = streaming;
+        if (remotePanel.isShowing()) remotePanel.hide();
+        remotePanel.onSessionEnded();
         pairedTarget = null;
         pairedSession = null;
         ui.removeCallbacks(pairedFallback);
@@ -1488,6 +1535,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudMode.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
         hudKeyboard.setText(keyboardEnabled ? R.string.hud_kbd_on : R.string.hud_kbd_off);
         hudKeyboard.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
+        hudRemote.setVisibility(remotePanel.hostOffersRemote() ? View.VISIBLE : View.GONE);
         hudAudio.setText(audioEnabled ? R.string.hud_audio_on : R.string.hud_audio_off);
         hudAudio.setVisibility(audioSupported() ? View.VISIBLE : View.GONE);
         hudLock.setText(Protocol.isLocked(lockState) ? R.string.hud_lock_off : R.string.hud_lock_on);
@@ -1511,7 +1559,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (forwardHardwareKey(event)) return true;
+        // On the File & Terminal page keys belong to the page (the terminal), not the Mac's screen.
+        if (!remotePanel.isShowing() && forwardHardwareKey(event)) return true;
         return super.dispatchKeyEvent(event);
     }
 
@@ -1556,6 +1605,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /** A physical mouse points, clicks and scrolls on the Mac where it is over the picture. */
     private boolean forwardMouse(MotionEvent e) {
+        if (remotePanel.isShowing()) return false;
         if (!streaming || !touchControlsMac() || !e.isFromSource(InputDevice.SOURCE_MOUSE)) return false;
         // Clicks on the HUD, the keyboard button or the lock badge still work them on the tablet.
         if (!mouse.isPressed() && hitsTabletControl(e.getX(), e.getY())) return false;
@@ -1630,6 +1680,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void updateFullControl() {
         fullControlSwap = prefs.getBoolean(BluetoothActivity.PREF_FULL_SWAP_CTRL_CMD, false);
         boolean want = streaming && windowFocused && touchControlsMac() && hostTakesMouseRel
+                && !(remotePanel != null && remotePanel.isShowing())
                 && prefs.getBoolean(BluetoothActivity.PREF_FULL_CONTROL, true)
                 && daemonConnected && !daemonDevices.isEmpty();
         if (want == fullControl) return;
@@ -2261,6 +2312,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         }
                         break;
                     case ControlClient.STATE_RECONNECTING:
+                        remotePanel.onDisconnected();
                         showOverlay("Koneksi terputus: " + detail);
                         if (pairedSession != null && pairedTarget == null) {
                             // The Mac app may come back on a new address (restart, new DHCP lease).
@@ -2278,6 +2330,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void onAuthenticated(final Protocol.AuthOk session, InetAddress hostAddress) {
+        remotePanel.onConnected();
         ControlClient.Route used = sessionRoutes != null ? control.currentRoute() : null;
         if (used != null && used.remote && request != null && !request.remoteMode && request.fps > 30) {
             // An all-in-one QR fell through to VPN/WSS: 30 fps at <= 1.5 Mbps suits a WAN path.
@@ -2359,6 +2412,39 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 updateHud();
             }
         });
+    }
+
+    @Override
+    public void onRemoteMessage(int type, byte[] payload, int length) {
+        remotePanel.onRemoteMessage(type, payload, length);
+        if (type != Protocol.MSG_REMOTE_STATUS) return;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming) return;
+                updateHud();
+                // Back after a drop with the page open: the Mac starts with video on again.
+                if (remotePanel.isShowing()) control.sendRemote(Protocol.MSG_SET_VIDEO_PAUSED, new byte[] {1});
+            }
+        });
+    }
+
+    /** "File & Terminal" in the three-finger menu: leave the screen for the Mac's files and a shell. */
+    private void openRemotePanel() {
+        if (!streaming || !remotePanel.hostOffersRemote()) return;
+        hud.setVisibility(View.GONE);
+        closeKeyboardBar();
+        releaseHardwareInput();
+        remotePanel.show();
+        control.sendRemote(Protocol.MSG_SET_VIDEO_PAUSED, new byte[] {1});
+        updateFullControl(); // a grabbed Bluetooth keyboard goes back to Android, so it types here
+    }
+
+    private void closeRemotePanel() {
+        if (!remotePanel.isShowing()) return;
+        remotePanel.hide();
+        control.sendRemote(Protocol.MSG_SET_VIDEO_PAUSED, new byte[] {0});
+        updateFullControl();
     }
 
     @Override
