@@ -373,8 +373,22 @@ terbuka, video dijeda supaya hemat baterai dan bandwidth, tetapi koneksinya teta
 - **Terminal:** shell login `zsh` penuh di *pty* (emulator Termux), jadi `vim`, `htop`, `less`, `ssh`, dan warna
   berjalan. Ada baris tombol ESC, TAB, CTRL, ALT, panah, HOME/END, PGUP/PGDN, ^C, simbol, **Tempel**, **Salin layar**,
   ukuran huruf A−/A+, ⌨ (keyboard), dan **Shell baru**. Keyboard Bluetooth mengetik langsung ke terminal.
-  - Shell **tetap hidup 10 menit** saat koneksi putus. Begitu tersambung lagi, terminal yang sama dibuka kembali
-    dan layarnya diputar ulang. Shell ditutup bila switch dimatikan, tablet lain tersambung, atau host berhenti.
+  - **Jendela dan split** seperti iTerm2. Tab di atas terminal adalah jendela: **+** membuka jendela baru, ketuk tab
+    untuk pindah, tahan tab untuk menutup jendela beserta shell-nya. **Split kanan** dan **Split bawah** membagi panel
+    aktif, dan garis pembatasnya bisa digeser. **Tutup panel** menutup panel aktif beserta shell-nya; `exit` juga
+    menutup panelnya. Panel aktif bergaris hijau, dan mengetuk panel lain memindahkan keyboard ke sana. Judul tab
+    mengikuti folder kerja shell, dan `·2` berarti jendela itu berisi 2 panel.
+  - Tiap panel adalah shell sendiri di Mac, paling banyak **16** per tablet. Mac yang masih memakai TabMon lama hanya
+    melayani satu panel: panel lain ditutup saat tersambung, dan tombol split meminta TabMon di Mac diperbarui.
+  - Pintasan keyboard Bluetooth: **⌘** atau **Ctrl+Alt** ditambah D (split kanan), ⇧D (split bawah), T (jendela baru),
+    W (tutup panel), `[` `]` (panel sebelumnya/berikutnya), ⇧`[` ⇧`]` (jendela sebelumnya/berikutnya), 1–9
+    (jendela ke-n). Android baru menahan ⌘+huruf untuk dirinya sendiri, jadi di sana pakai Ctrl+Alt.
+  - Di Android 11 ke atas, halaman berhenti di atas keyboard layar, jadi semua panel dan baris tombol tetap terlihat.
+    Di Android yang lebih lama, keyboard layar masih menutupi bagian bawah terminal.
+  - Shell **tetap hidup 10 menit** saat koneksi putus. Begitu tersambung lagi, setiap panel kembali ke shell-nya dan
+    layarnya diputar ulang. Shell yang tidak lagi dipegang tablet (misalnya setelah TabMon ditutup dari Recents)
+    diakhiri saat tablet tersambung lagi. Shell ditutup bila switch dimatikan, tablet lain tersambung, atau host
+    berhenti.
   - Shell berjalan sebagai user Mac dengan environment bersih (`HOME`, `USER`, `PATH`, `TERM=xterm-256color`, …).
     Tidak ada variabel lain dari host, termasuk token, yang ikut terbawa.
 
@@ -507,7 +521,11 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - buka halaman → video Mac berhenti, isi Home tampil; **← Layar Mac** → gambar kembali;
   - folder baru, ganti nama, hapus (cek item ada di Trash Mac), unggah foto dari tablet, unduh file ke tablet, buka file di Mac;
   - terminal: `ls`, `vim` (ESC/:wq dari baris tombol), `htop`, putar tablet (ukuran terminal ikut berubah);
-  - matikan Wi-Fi tablet sebentar → setelah tersambung lagi, terminal yang sama kembali dengan isi layarnya.
+  - **Split kanan**, **Split bawah**, dan **+** → tiap panel punya shell sendiri (`tty` berbeda) dan `tput cols`
+    sesuai lebarnya; geser pembatas; `exit` di satu panel → panel itu hilang; tahan tab → jendela tertutup;
+  - keyboard layar terbuka (Android 11+) → panel paling bawah dan baris tombol tetap di atas keyboard;
+  - keyboard Bluetooth: Ctrl+Alt+D, Ctrl+Alt+T, Ctrl+Alt+W, Ctrl+Alt+] dan Ctrl+Alt+1 bekerja;
+  - matikan Wi-Fi tablet sebentar → setelah tersambung lagi, semua jendela dan panel kembali dengan isi layarnya.
 - [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
 - [ ] **Sentuh** (setelah izin Accessibility):
   - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;
