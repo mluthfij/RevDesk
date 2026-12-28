@@ -1,102 +1,105 @@
-# TabMon: SM-T285 sebagai layar kedua MacBook lewat Wi-Fi
+# TabMon: the SM-T285 as a second MacBook screen over Wi-Fi
 
 [![CI](https://github.com/mluthfij/SecondMonitorSM-T285/actions/workflows/ci.yml/badge.svg)](https://github.com/mluthfij/SecondMonitorSM-T285/actions/workflows/ci.yml)
-[![Rilis](https://img.shields.io/github/v/release/mluthfij/SecondMonitorSM-T285)](https://github.com/mluthfij/SecondMonitorSM-T285/releases/latest)
+[![Release](https://img.shields.io/github/v/release/mluthfij/SecondMonitorSM-T285)](https://github.com/mluthfij/SecondMonitorSM-T285/releases/latest)
 
-TabMon menjadikan Samsung Galaxy Tab A 7.0 (SM-T285, LineageOS 14.1 / Android 7.1.2) sebagai
-**layar kedua (extended display)** untuk MacBook Pro M1 Pro, sepenuhnya lewat Wi-Fi. Kabel USB
-hanya dipakai sekali untuk memasang APK.
+TabMon turns a Samsung Galaxy Tab A 7.0 (SM-T285, LineageOS 14.1 / Android 7.1.2) into a
+**second screen (extended display)** for a MacBook Pro M1 Pro, entirely over Wi-Fi. The USB cable
+is only needed once, to install the APK.
 
-Proyek ini terdiri dari dua bagian:
+The app's interface is in Indonesian. This README quotes its labels exactly as they appear on screen,
+usually followed by an English translation in parentheses.
 
-| Bagian | Isi |
+The project has two parts:
+
+| Part | Contents |
 |---|---|
-| `mac-host/` | Aplikasi menu bar macOS `TabMon.app` (tanpa jendela Terminal) + CLI Swift `tabmon-host`: layar virtual, ScreenCaptureKit, encoder H.264 VideoToolbox, server Bonjour/TCP, pengirim UDP |
-| `android-app/` | APK Java ringan (~324 KB, hanya menyertakan `zxing-core-3.5.4.jar` offline untuk scan QR — tanpa Google Play Services): discovery, kontrol TCP/WSS (RFC 6455), penerima UDP, decoder MediaCodec ke SurfaceView, audio IMA-ADPCM (`AudioTrack`), pengenal gerakan sentuh & zoom cubit lokal, pemindai QR kamera belakang, tombol cepat Kabel USB, host tersimpan & mode Remote/Tunnel |
+| `mac-host/` | The macOS menu bar app `TabMon.app` (no Terminal window) + the Swift CLI `tabmon-host`: virtual display, ScreenCaptureKit, VideoToolbox H.264 encoder, Bonjour/TCP server, UDP sender |
+| `android-app/` | A lightweight Java APK (~324 KB; it bundles only `zxing-core-3.5.4.jar`, offline, for QR scanning — no Google Play Services): discovery, TCP/WSS control (RFC 6455), UDP receiver, MediaCodec decoder to a SurfaceView, IMA-ADPCM audio (`AudioTrack`), touch gesture recogniser & local pinch zoom, rear-camera QR scanner, USB cable quick button, saved hosts & Remote/Tunnel mode |
 
-Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
-klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
+The tablet's touch screen can also **control the Mac**: tap to click, slide to drag, hold to
+right-click, and use two fingers to scroll. See [Touch control](#touch-control).
 
-## Unduh
+## Download
 
-Ambil versi terbaru di halaman [Releases](https://github.com/mluthfij/SecondMonitorSM-T285/releases/latest):
+Get the latest version from the [Releases](https://github.com/mluthfij/SecondMonitorSM-T285/releases/latest) page:
 
-| File | Untuk |
+| File | For |
 |---|---|
-| `TabMon-macOS-<versi>.zip` | Mac Apple Silicon, macOS 14 ke atas: aplikasi menu bar `TabMon.app` |
-| `TabMon-Android-<versi>.apk` | Tablet (dibuat untuk SM-T285, Android 6.0 ke atas) |
-| `tabmon-inputd` | Opsional, tablet ber-root: lihat [Mouse & keyboard Bluetooth](#mouse--keyboard-bluetooth-dipasangkan-ke-tablet) |
-| `SHA256SUMS.txt` | Checksum unduhan |
+| `TabMon-macOS-<version>.zip` | Apple Silicon Macs, macOS 14 or later: the `TabMon.app` menu bar app |
+| `TabMon-Android-<version>.apk` | The tablet (built for the SM-T285, Android 6.0 or later) |
+| `tabmon-inputd` | Optional, rooted tablet: see [Bluetooth mouse & keyboard](#bluetooth-mouse--keyboard-paired-to-the-tablet) |
+| `SHA256SUMS.txt` | Download checksums |
 
-- **Mac:** ekstrak zip dan pindahkan `TabMon.app` ke Applications. Aplikasinya belum dinotarisasi Apple,
-  jadi saat pertama dibuka macOS menolaknya. Buka System Settings → Privacy & Security, lalu klik
-  **Open Anyway**. Izin macOS (lihat [Izin macOS](#izin-macos-sekali-saja)) perlu diberikan lagi setiap
-  kali memasang versi baru, karena build rilis belum ditandatangani dengan Developer ID.
-- **Tablet:** `adb install -r TabMon-Android-<versi>.apk`, atau buka file APK-nya di tablet. APK rilis
-  ditandatangani dengan kunci rilis TabMon. Kalau tablet masih memakai APK hasil build sendiri, hapus
-  aplikasi itu dulu, karena tanda tangannya berbeda.
-- Untuk membangun sendiri dari kode, ikuti langkah 1 dan 2 di bawah.
+- **Mac:** unzip and move `TabMon.app` to Applications. The app is not notarised by Apple yet,
+  so macOS refuses it the first time it is opened. Open System Settings → Privacy & Security, then click
+  **Open Anyway**. The macOS permissions (see [macOS permissions](#macos-permissions-once)) must be granted again every
+  time a new version is installed, because release builds are not signed with a Developer ID yet.
+- **Tablet:** `adb install -r TabMon-Android-<version>.apk`, or open the APK file on the tablet. Release APKs
+  are signed with the TabMon release key. If the tablet still has an APK you built yourself, uninstall
+  that app first, because the signatures differ.
+- To build from source yourself, follow steps 1 and 2 below.
 
-## Cara kerja
+## How it works
 
 ```text
 Mac                                                         SM-T285
-CGVirtualDisplay "TabMon SM-T285" 1280x800@60               NsdManager (Bonjour) / IP manual
-  └─ ScreenCaptureKit (NV12, BT.601, kursor ikut)           ControlClient (TCP_NODELAY, PIN HMAC, PING 1 s)
-      └─ VideoToolbox H.264 (Constrained Baseline,           UdpVideoReceiver (tanpa jitter buffer)
-         low-latency RC, tanpa B-frame, 1 ref frame)           └─ FrameReassembler (nol alokasi per paket)
+CGVirtualDisplay "TabMon SM-T285" 1280x800@60               NsdManager (Bonjour) / manual IP
+  └─ ScreenCaptureKit (NV12, BT.601, with cursor)           ControlClient (TCP_NODELAY, PIN HMAC, PING 1 s)
+      └─ VideoToolbox H.264 (Constrained Baseline,           UdpVideoReceiver (no jitter buffer)
+         low-latency RC, no B-frames, 1 ref frame)             └─ FrameReassembler (zero allocations per packet)
           └─ UDP 1200 B, DSCP EF  ── Wi-Fi ──►                    └─ MediaCodec HW (OMX.sprd.h264.decoder)
-             (TCP bila UDP terblokir)                                 └─ SurfaceView, render frame terbaru saja
+             (TCP if UDP is blocked)                                  └─ SurfaceView, renders only the newest frame
 ```
 
-- Kontrolnya lewat TCP: pairing PIN, konfigurasi, permintaan keyframe, PING/RTT, dan putus bersih. Videonya lewat UDP. Bila UDP tidak sampai ke tablet, tablet otomatis pindah ke TCP setelah 3 detik.
-- Paket yang hilang tidak ditunggu. Frame rusak dibuang, tablet meminta keyframe, lalu gambar pulih di keyframe berikutnya.
-- Decoder SM-T285 baru mengeluarkan sebuah frame setelah frame berikutnya datang. Karena itu, begitu layar Mac berhenti berubah, host langsung mengirim ulang frame terakhir, sehingga ketikan atau posisi kursor terakhir tidak tertahan di tablet. Bukti ukurnya ada di bagian [Diagnostik](#diagnostik).
-- Saat Space di layar laptop bergeser (swipe 3 jari atau Ctrl+←/→), ScreenCaptureKit kadang menggambar jendela laptop yang lewat sebagai blok hitam di layar TabMon. Sisa blok itu bahkan bisa tertinggal beberapa detik sesudahnya. Host mengenali pergeseran itu dari daftar jendela macOS. Selama Space bergeser, frame ditahan dan tablet tetap menampilkan gambar bersih terakhir. Sesudahnya, ScreenCaptureKit dipaksa menggambar ulang seluruh layar.
-- Sentuhan dikenali di tablet, lalu dikirim lewat koneksi TCP yang sama sebagai perintah mouse dan scroll (posisi relatif terhadap layar). Host mengubahnya menjadi event mouse macOS di layar "TabMon SM-T285".
+- Control goes over TCP: PIN pairing, configuration, keyframe requests, PING/RTT, and clean disconnects. Video goes over UDP. If UDP does not reach the tablet, the tablet switches to TCP by itself after 3 seconds.
+- Lost packets are not waited for. Broken frames are dropped, the tablet asks for a keyframe, and the picture recovers at the next keyframe.
+- The SM-T285's decoder only outputs a frame once the next frame arrives. That is why, as soon as the Mac's screen stops changing, the host resends the last frame right away, so the last keystroke or cursor position is not held back on the tablet. The measurements are in [Diagnostics](#diagnostics).
+- When a Space slides on the laptop screen (3-finger swipe or Ctrl+←/→), ScreenCaptureKit sometimes draws the laptop windows passing by as black blocks on the TabMon screen. Leftover blocks can even stay for a few seconds afterwards. The host recognises the slide from the macOS window list. While a Space is sliding, frames are held back and the tablet keeps showing the last clean picture. Afterwards, ScreenCaptureKit is forced to redraw the whole screen.
+- Touches are recognised on the tablet, then sent over the same TCP connection as mouse and scroll commands (positions relative to the screen). The host turns them into macOS mouse events on the "TabMon SM-T285" display.
 
-### Latensi: target dan hasil ukur
+### Latency: target and measurements
 
-Target awalnya ~25–60 ms *motion-to-photon*. Pengukuran pada 2026-12-24 memakai pola uji sintetis dan transport TCP, karena izin Local Network belum diberikan:
+The initial target was ~25–60 ms *motion-to-photon*. The measurements on 2026-12-24 used the synthetic test pattern and the TCP transport, because the Local Network permission had not been granted yet:
 
-| Tahap | Hasil ukur |
+| Stage | Measured |
 |---|---|
-| Encode di Mac (1280x800@60) | ~10–11 ms per frame |
-| Decoder tablet, gerakan terus-menerus 60 fps | ~44–49 ms dari antre sampai keluar. Satu frame ditahan sampai frame berikutnya datang, dan decoder bekerja dekat batasnya di 1280x800@60 |
-| Decoder tablet, perubahan tunggal di layar diam | ~20–40 ms sesudah frame tiba (sebelum perbaikan: ~106 ms) |
-| RTT Wi-Fi 2.4 GHz saat AWDL Mac aktif | 6–118 ms, dengan jeda sesekali sampai ~200 ms |
+| Encoding on the Mac (1280x800@60) | ~10–11 ms per frame |
+| Tablet decoder, continuous motion at 60 fps | ~44–49 ms from queueing to output. One frame is held until the next one arrives, and the decoder works close to its limit at 1280x800@60 |
+| Tablet decoder, a single change on a still screen | ~20–40 ms after the frame arrives (before the fix: ~106 ms) |
+| 2.4 GHz Wi-Fi RTT while the Mac's AWDL is active | 6–118 ms, with occasional stalls of up to ~200 ms |
 
-Decoder SM-T285 sendiri sudah memakan sekitar 45 ms. Jadi latensi total *glass-to-glass* yang
-realistis kira-kira **70–110 ms**, tergantung kondisi Wi-Fi. Angka pastinya perlu diukur dengan
-uji stopwatch di bagian [Checklist](#checklist-verifikasi-di-sm-t285). Yang paling berpengaruh dari
-sisi Anda adalah kebersihan Wi-Fi: lihat [Tuning Wi-Fi](#tuning-wi-fi).
+The SM-T285's decoder alone already takes about 45 ms. So a realistic total *glass-to-glass*
+latency is roughly **70–110 ms**, depending on Wi-Fi conditions. The exact figure has to be measured with
+the stopwatch test in the [checklist](#verification-checklist-on-the-sm-t285). The biggest factor on
+your side is how clean the Wi-Fi is: see [Wi-Fi tuning](#wi-fi-tuning).
 
-## Kebutuhan
+## Requirements
 
-- **Mac:** Apple Silicon, macOS 27, Swift 6 (Xcode atau Command Line Tools).
-- **Android SDK** di `~/Library/Android/sdk` (atau `ANDROID_HOME`), berisi:
-  - `platforms/android-35`, `build-tools/34.0.0` dan `platform-tools`;
-  - `cmdline-tools/latest`, karena D8 9.x di dalamnya dipakai untuk membuat dex;
-  - JDK dari Android Studio (JBR), atau `JAVA_HOME`. Tidak perlu Gradle.
-- **Tablet:** SM-T285 dengan USB debugging aktif, hanya untuk pemasangan pertama.
-- Mac dan tablet berada di **Wi-Fi yang sama**, dan router tidak memakai *AP/client isolation*.
+- **Mac:** Apple Silicon, macOS 27, Swift 6 (Xcode or the Command Line Tools).
+- **Android SDK** in `~/Library/Android/sdk` (or `ANDROID_HOME`), with:
+  - `platforms/android-35`, `build-tools/34.0.0` and `platform-tools`;
+  - `cmdline-tools/latest`, because the D8 9.x inside it is used to build the dex;
+  - the JDK from Android Studio (JBR), or `JAVA_HOME`. Gradle is not needed.
+- **Tablet:** an SM-T285 with USB debugging on, only for the first install.
+- The Mac and the tablet are on the **same Wi-Fi**, and the router does not use *AP/client isolation*.
 
-## 1. Jalankan host di Mac
+## 1. Run the host on the Mac
 
-### Cara utama: aplikasi menu bar `TabMon.app` (tanpa Terminal)
+### Main way: the `TabMon.app` menu bar app (no Terminal)
 
 ```bash
 bash mac-host/build-app.sh
-cp -R mac-host/build/TabMon.app /Applications/   # opsional
-open mac-host/build/TabMon.app                   # atau buka TabMon dari Applications/Spotlight
+cp -R mac-host/build/TabMon.app /Applications/   # optional
+open mac-host/build/TabMon.app                   # or open TabMon from Applications/Spotlight
 ```
 
-- Ikon **TabMon** muncul di menu bar kanan atas (tanpa ikon Dock dan tanpa jendela Terminal).
-- Klik ikon → nyalakan switch **TabMon** untuk mengaktifkan host, lihat/salin **PIN 6 digit** dan alamat Mac, klik ikon **QR** di sebelah PIN untuk menampilkan kode QR pairing (`LAN`, `VPN`, atau `WSS` sesuai transport aktif), atur kontrol sentuh / HiDPI / mulai otomatis, atau buka jendela **Log** bila perlu.
-- Gunakan **PIN kustom…** jika ingin PIN tetap sementara (hanya disimpan di memori, tidak ditulis ke disk).
-- Skrip `build-app.sh` otomatis memakai sertifikat **Apple Development** lokal jika tersedia (agar macOS mengingat izin Screen Recording, Local Network, dan Accessibility saat build ulang).
+- The **TabMon** icon appears at the top right of the menu bar (no Dock icon and no Terminal window).
+- Click the icon → turn on the **TabMon** switch to start the host, view/copy the **6-digit PIN** and the Mac's address, click the **QR** icon next to the PIN to show the pairing QR code (`LAN`, `VPN`, or `WSS`, matching the active transport), set touch control / HiDPI / start automatically, or open the **Log** window when needed.
+- Use **PIN kustom…** (custom PIN) if you want a temporarily fixed PIN (kept only in memory, never written to disk).
+- The `build-app.sh` script automatically uses a local **Apple Development** certificate if one is available (so that macOS remembers the Screen Recording, Local Network, and Accessibility permissions across rebuilds).
 
-### Alternatif: CLI `tabmon-host` di Terminal
+### Alternative: the `tabmon-host` CLI in Terminal
 
 ```bash
 cd mac-host
@@ -104,516 +107,517 @@ swift build -c release
 .build/release/tabmon-host
 ```
 
-Terminal menampilkan IP Mac, port (default `47910`), nama Bonjour `TabMon @ <nama Mac>`, dan
-**PIN 6 digit** yang acak setiap start. Pakai `--pin 123456` bila ingin PIN tetap. Untuk berhenti,
-tekan Ctrl+C: layar virtual dilepas dan jendela kembali ke layar MacBook. Opsi lengkapnya ada di
+The Terminal shows the Mac's IP, the port (default `47910`), the Bonjour name `TabMon @ <Mac name>`, and
+a **6-digit PIN** that is random on every start. Use `--pin 123456` if you want a fixed PIN. To stop,
+press Ctrl+C: the virtual display is released and windows go back to the MacBook screen. The full list of options is in
 `tabmon-host --help`.
 
-### Izin macOS (sekali saja)
+### macOS permissions (once)
 
-1. **Screen Recording** untuk aplikasi terminal yang menjalankan host (Terminal, iTerm, dan sebagainya). Buka System Settings → Privacy & Security → Screen & System Audio Recording, aktifkan aplikasinya, lalu buka ulang terminal.
-2. **Local Network (Jaringan Lokal)** untuk aplikasi terminal yang sama, di System Settings → Privacy & Security → Local Network.
-   - Tanpa izin ini, macOS memblokir video UDP ke tablet. Log host akan memuat `No route to host` disertai peringatan langkah-langkahnya.
-   - Tablet tetap jalan lewat TCP, tetapi TCP lebih mudah tersendat saat Wi-Fi kehilangan paket.
-3. **Cara memakai layar "TabMon SM-T285".** macOS menahan setiap layar baru dalam keadaan mati sampai mode dipilih.
-   - **Default: mirror otomatis.** Begitu tablet tersambung, host langsung menjadikan tablet salinan layar Mac (resolusi Mac tidak diubah), tanpa menunggu pilihan di Control Center. Switch **Mirror layar Mac saat tersambung** di menu TabMon (aktif secara default; CLI: `--mirror`) mengaturnya. Extend tetap bisa dipilih kapan saja lewat Control Center → Screen Mirroring atau System Settings → Displays. Kalau macOS menolak mirror otomatis dalam 20 detik, host kembali menunggu pilihan seperti di bawah.
-   - Dengan switch itu mati, macOS menanyakan modenya seperti biasa:
-   - **Extend / Perluas:** tablet menjadi layar tambahan dengan desktopnya sendiri. Ini cara pakai yang biasa.
-   - **Share entire screen (mirror):** tablet menampilkan salinan seluruh layar Mac. Mac tetap di resolusinya sendiri. Karena bentuk layarnya berbeda, gambar Mac diregang sedikit supaya memenuhi tablet tanpa bar hitam: layar 1512×982 tampil sekitar 4% lebih lebar.
-     - macOS sendiri menjadikan tablet sebagai sumber mirror, sehingga Mac turun ke 1280×800.
-     - Host membalik mirror itu sekitar 2 detik setelah dipilih, supaya tablet yang mengikuti Mac.
-   - Bila pilihan tidak muncul, buka System Settings → Displays, pilih "TabMon SM-T285", lalu pilih cara memakainya di sana.
-   - macOS memberi layar virtual identitas baru setiap kali host dijalankan, jadi pertanyaan ini muncul lagi setiap start.
-4. **Accessibility**, untuk kontrol sentuh, juga untuk aplikasi terminal yang sama: System Settings → Privacy & Security → Accessibility.
-   - Saat tablet yang meminta kontrol sentuh pertama kali tersambung, macOS menampilkan permintaan izin ini sendiri.
-   - Host memeriksa izin setiap detik, jadi sentuhan biasanya langsung aktif setelah diizinkan, tanpa sambung ulang. Bila belum aktif, jalankan ulang host.
-   - Tanpa izin ini, tablet tetap menampilkan layar, dan HUD menunjukkan `sentuh: menunggu izin Accessibility di Mac`.
-   - Tidak perlu kontrol sentuh? Jalankan host dengan `--no-input`, maka izin ini tidak diminta.
+1. **Screen Recording** for the terminal app that runs the host (Terminal, iTerm, and so on). Open System Settings → Privacy & Security → Screen & System Audio Recording, turn the app on, then reopen the terminal.
+2. **Local Network** for the same terminal app, in System Settings → Privacy & Security → Local Network.
+   - Without this permission, macOS blocks UDP video to the tablet. The host log then contains `No route to host` together with a warning that lists the steps.
+   - The tablet keeps working over TCP, but TCP stutters more easily when the Wi-Fi loses packets.
+3. **How to use the "TabMon SM-T285" display.** macOS keeps every new display switched off until a mode is chosen.
+   - **Default: automatic mirroring.** As soon as the tablet connects, the host makes the tablet a copy of the Mac's screen (the Mac's resolution is not changed), without waiting for a choice in Control Center. The **Mirror layar Mac saat tersambung** (mirror the Mac's screen while connected) switch in the TabMon menu controls this (on by default; CLI: `--mirror`). Extend can still be chosen at any time through Control Center → Screen Mirroring or System Settings → Displays. If macOS refuses automatic mirroring within 20 seconds, the host goes back to waiting for a choice as described below.
+   - With that switch off, macOS asks for the mode as usual:
+   - **Extend:** the tablet becomes an extra display with its own desktop. This is the usual way to use it.
+   - **Share entire screen (mirror):** the tablet shows a copy of the whole Mac screen. The Mac stays at its own resolution. Because the screens have different shapes, the Mac's picture is stretched slightly to fill the tablet without black bars: a 1512×982 screen appears about 4% wider.
+     - macOS itself makes the tablet the mirror source, so the Mac drops to 1280×800.
+     - The host reverses that mirror about 2 seconds after it is chosen, so that the tablet follows the Mac.
+   - If the choice does not appear, open System Settings → Displays, select "TabMon SM-T285", and choose how to use it there.
+   - macOS gives the virtual display a new identity every time the host starts, so this question comes back on every start.
+4. **Accessibility**, for touch control, also for the same terminal app: System Settings → Privacy & Security → Accessibility.
+   - When a tablet that asks for touch control connects for the first time, macOS shows this permission request by itself.
+   - The host checks the permission every second, so touch usually works as soon as it is granted, without reconnecting. If it still does not, restart the host.
+   - Without this permission, the tablet still shows the screen, and the HUD shows `sentuh: menunggu izin Accessibility di Mac` (touch: waiting for the Accessibility permission on the Mac).
+   - Don't need touch control? Run the host with `--no-input`, and this permission is not requested.
 
-## 2. Pasang APK di tablet
+## 2. Install the APK on the tablet
 
 ```bash
-bash android-app/build.sh          # menghasilkan android-app/build/TabMon-SM-T285.apk
+bash android-app/build.sh          # produces android-app/build/TabMon-SM-T285.apk
 adb install -r android-app/build/TabMon-SM-T285.apk
 ```
 
-APK ditandatangani dengan debug keystore lokal (`~/.android/debug.keystore`, dibuat otomatis bila
-belum ada). Dependency pemindai QR offline di-pin di `android-app/libs/zxing-core-3.5.4.jar`
+The APK is signed with the local debug keystore (`~/.android/debug.keystore`, created automatically if
+it does not exist). The offline QR scanner dependency is pinned at `android-app/libs/zxing-core-3.5.4.jar`
 (Maven Central, SHA-256 `71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13`).
-Setelah terpasang, kabel USB boleh dicabut.
+Once it is installed, the USB cable can be unplugged.
 
-## 3. Menyambung
+## 3. Connecting
 
-1. Buka **TabMon** di tablet. Cara tercepat: klik ikon **QR** di popover `TabMon.app` Mac (pilih tab `LAN`, `VPN`, atau `WSS` bila tersedia), lalu ketuk **Scan QR** di tablet dan izinkan akses **Kamera** (sekali saja). Mode, alamat, port, preset, dan kunci langsung terisi lalu tersambung otomatis.
-   - Cara manual: Mac yang menjalankan host muncul di daftar "Mac di jaringan ini"; ketuk untuk mengisi IP dan port. Bila router memblokir mDNS, isi IP dan port secara manual.
-2. Untuk sambung manual, masukkan **PIN** (atau passphrase tunnel/remote) dari Mac, lalu ketuk **Hubungkan** atau tombol Done di keyboard.
-3. Pilihan yang tersedia:
-   - transport **UDP** (default, latensi terendah) atau **TCP** (cadangan);
-   - **15 / 30 / 60 fps** (disarankan 60 fps di LAN; 15–30 fps di mode Remote/WAN);
+1. Open **TabMon** on the tablet. The quickest way: click the **QR** icon in the Mac's `TabMon.app` popover (pick the `LAN`, `VPN`, or `WSS` tab when available), then tap **Scan QR** on the tablet and allow **Camera** access (only once). The mode, address, port, preset, and key are filled in and it connects automatically.
+   - The manual way: a Mac running the host appears in the "Mac di jaringan ini" (Macs on this network) list; tap it to fill in the IP and port. If the router blocks mDNS, enter the IP and port by hand.
+2. To connect manually, enter the **PIN** (or the tunnel/remote passphrase) from the Mac, then tap **Hubungkan** (connect) or the Done key on the keyboard.
+3. The available options:
+   - the **UDP** transport (default, lowest latency) or **TCP** (fallback);
+   - **15 / 30 / 60 fps** (60 fps recommended on a LAN; 15–30 fps in Remote/WAN mode);
    - bitrate **0,5 / 1 / 1,5 / 2,5 / 4 Mbps**;
-   - **Mode Remote (VPN / lintas jaringan)** — timeout lebih longgar (12 dtk), preset 30 fps / 1 Mbps / TCP / audio mati, dan mendukung passphrase 12–128 karakter;
-   - **Host tersimpan** — ketuk **Simpan host ini** untuk menyimpan label + IP/hostname + port (PIN/passphrase tidak pernah disimpan); tekan lama baris untuk menghapus;
-   - decoder (Otomatis = hardware dulu);
-   - **Sentuh layar mengontrol Mac** (default aktif).
-   - **Putar audio Mac di tablet** (default mati; juga bisa dinyalakan/dimatikan live dari tombol **Audio: Aktif / Mati** di HUD 3 jari).
-4. Saat streaming:
-   - HUD dan tombol **Putuskan** muncul dengan **ketuk tiga jari** bila sentuh aktif, atau **ketuk dua kali** bila sentuh mati;
-   - tombol Kembali juga memutus sambungan;
-   - TabMon ke latar belakang (Home, pindah aplikasi, layar mati) **tidak memutus sesi**: Mac berhenti
-     mengirim video dan audio, sambungan tetap login, dan layar virtual di Mac tetap ada. Saat TabMon dibuka
-     lagi, layar Mac langsung tampil tanpa verifikasi PIN atau sambung ulang;
-   - selama itu notifikasi **Tersambung ke …** tampil: ketuk untuk kembali, atau **Putuskan** untuk memutus
-     (Android 13+ menampilkannya hanya bila notifikasi TabMon diizinkan di Setelan; sesi tetap jalan tanpa itu);
-   - sesi berakhir bila TabMon **ditutup dari Recents** (geser kartunya), lewat **Putuskan**, atau tombol Kembali.
+   - **Mode Remote (VPN / lintas jaringan)** (Remote mode: VPN / across networks) — looser timeouts (12 s), a 30 fps / 1 Mbps / TCP / audio-off preset, and support for passphrases of 12–128 characters;
+   - **Host tersimpan** (saved hosts) — tap **Simpan host ini** (save this host) to save a label + IP/hostname + port (the PIN/passphrase is never saved); long-press a row to delete it;
+   - the decoder (Otomatis = hardware first);
+   - **Sentuh layar mengontrol Mac** (touching the screen controls the Mac; on by default).
+   - **Putar audio Mac di tablet** (play the Mac's audio on the tablet; off by default; it can also be turned on/off live with the **Audio: Aktif / Mati** button in the 3-finger HUD).
+4. While streaming:
+   - the HUD and the **Putuskan** (disconnect) button appear with a **three-finger tap** when touch is on, or a **double tap** when touch is off;
+   - the Back button also disconnects;
+   - sending TabMon to the background (Home, switching apps, screen off) **does not end the session**: the Mac stops
+     sending video and audio, the connection stays logged in, and the virtual display on the Mac stays. When TabMon is opened
+     again, the Mac's screen shows up right away, without PIN verification or reconnecting;
+   - meanwhile the **Tersambung ke …** (connected to …) notification is shown: tap it to go back, or **Putuskan** to disconnect
+     (Android 13+ shows it only if TabMon's notifications are allowed in Settings; the session keeps running without it);
+   - the session ends when TabMon is **closed from Recents** (swipe its card away), through **Putuskan**, or with the Back button.
 
-Pengaturan disimpan di tablet, tetapi **PIN tidak pernah disimpan**: PIN hanya ada di memori selama
-aplikasi terbuka.
+Settings are saved on the tablet, but **the PIN is never saved**: it only exists in memory while
+the app is open.
 
-**Membaca HUD:**
+**Reading the HUD:**
 
-| Bagian | Arti |
+| Part | Meaning |
 |---|---|
-| `UDP`/`TCP` | Transport yang sedang dipakai |
-| `fps diminta`, `Mbps` | Frame rate yang diminta tablet dan bitrate yang benar-benar diterima |
-| `RTT` | Waktu bolak-balik PING ke Mac |
-| `decode … ms (tahan N)` | Rata-rata waktu dari frame masuk decoder sampai keluar. N = berapa frame baru masuk selama frame itu ada di decoder (~3,5 normal di SM-T285 pada 60 fps) |
-| `tampil` | Frame per detik yang benar-benar dirender |
-| `hilang` | Celah paket UDP. Ini Wi-Fi, bukan aplikasi |
-| `lewati` | Frame usang yang dilewati demi frame terbaru |
-| `input penuh` | Decoder tidak sempat menerima frame. Bila terjadi 3 kali dalam 5 detik, aplikasi otomatis turun ke 30 fps dan memberi tahu |
-| `sentuh` | `aktif`; `menunggu izin Accessibility di Mac`; `mode uji` (host `--test-pattern`: sentuhan hanya dicatat di log host); `tidak didukung host` (host versi lama atau `--no-input`); `mati` (dimatikan di tablet) |
-| `audio` | `aktif` (IMA-ADPCM 48 kHz stereo); `mati` (dimatikan di tablet); `tidak didukung host` (host lama, `--test-pattern`, atau layanan *Suara Mac ke tablet* dimatikan di Mac) |
-| `mic` | `aktif` (mic tablet terkirim ke TabMon Mic); `menunggu`; `izin ditolak`; `tidak bisa dibuka`; `mati` (Mac tidak meminta mic) |
+| `UDP`/`TCP` | The transport in use |
+| `fps diminta` (fps requested), `Mbps` | The frame rate the tablet requested and the bitrate actually received |
+| `RTT` | The PING round-trip time to the Mac |
+| `decode … ms (tahan N)` | The average time from a frame entering the decoder to leaving it. N (`tahan`, held) = how many new frames went in while that frame was in the decoder (~3.5 is normal on the SM-T285 at 60 fps) |
+| `tampil` (shown) | Frames per second actually rendered |
+| `hilang` (lost) | Gaps in the UDP packets. This is the Wi-Fi, not the app |
+| `lewati` (skipped) | Stale frames skipped in favour of the newest frame |
+| `input penuh` (input full) | The decoder had no room to accept a frame. If it happens 3 times within 5 seconds, the app drops to 30 fps by itself and says so |
+| `sentuh` (touch) | `aktif` (on); `menunggu izin Accessibility di Mac` (waiting for the Accessibility permission on the Mac); `mode uji` (test mode: host `--test-pattern`, touches are only written to the host log); `tidak didukung host` (not supported by the host: an older host or `--no-input`); `mati` (turned off on the tablet) |
+| `audio` | `aktif` (IMA-ADPCM 48 kHz stereo); `mati` (turned off on the tablet); `tidak didukung host` (an older host, `--test-pattern`, or the *Suara Mac ke tablet* service is turned off on the Mac) |
+| `mic` | `aktif` (the tablet mic is sent to TabMon Mic); `menunggu` (waiting); `izin ditolak` (permission denied); `tidak bisa dibuka` (cannot be opened); `mati` (the Mac does not request the mic) |
 
-### Perangkat tersimpan (tanpa PIN berikutnya)
+### Saved devices (no PIN after the first time)
 
-- Setelah tablet masuk **sekali** dengan PIN (ketik atau scan QR), Mac dan tablet sama-sama menyimpan pairing. Berikutnya tablet tersambung **tanpa PIN**, dan saat aplikasi dibuka langsung tersambung otomatis ke Mac terakhir (centang *Sambung otomatis…* di bagian **Mac terpasang**).
-- Mac: bagian **PERANGKAT TERSIMPAN** di menu TabMon menampilkan tiap tablet: Online/Offline, koneksi saat ini atau terakhir (mis. `USB · TCP`, `LAN · UDP`, `VPN`, `WSS`), tanggal disimpan, ganti nama (ikon pensil), dan **Hapus** (sesi yang berjalan ikut diputus). Switch *Simpan otomatis perangkat baru* mengatur apakah PIN yang benar langsung menyimpan tablet. Data ada di `~/Library/Application Support/TabMon/paired-devices.json` (izin 0600, maks. 8 perangkat, dipakai bersama oleh `TabMon.app` dan CLI).
-- Tablet: bagian **Mac terpasang** menampilkan tiap Mac dengan jenis koneksi terakhir, tombol **Sambung**, dan **Hapus**. Bila Mac sudah menghapus tablet, pairing di tablet ikut terhapus dan tablet meminta PIN lagi.
-- **IP Mac berubah (DHCP) tidak masalah:** Mac mengumumkan ID pairing-nya di Bonjour (TXT `id`). **Sambung** (dan sambung otomatis) untuk Mac yang terakhir lewat LAN mencari Mac itu dulu, hingga 3 detik, lalu menyambung ke alamatnya yang sekarang. Kalau belum terlihat, tablet mencoba alamat tersimpan; begitu Mac muncul di alamat lain (misalnya TabMon di Mac baru dinyalakan), tablet pindah sendiri. Hal yang sama berlaku saat koneksi putus dan Mac kembali di alamat baru. Mac lewat USB, VPN, dan WSS langsung memakai alamat tersimpan. Host lama tanpa `id` dicocokkan lewat nama Bonjour.
-- Agar tablet bisa langsung tersambung setelah TabMon di Mac dibuka ulang, nyalakan **Mulai otomatis** di menu TabMon. Tanpa itu, host baru berjalan setelah switch utama dinyalakan.
-- Keamanan: kunci perangkat diturunkan di kedua sisi dari PIN + nonce handshake (HMAC-SHA256), jadi tidak ada rahasia baru yang dikirim lewat jaringan. Kekuatannya sama dengan PIN/passphrase saat pairing. Tablet/host versi lama tetap memakai PIN seperti biasa.
+- After the tablet signs in **once** with the PIN (typed or via QR scan), the Mac and the tablet both save the pairing. From then on the tablet connects **without a PIN**, and opening the app connects automatically to the last Mac (tick *Sambung otomatis…* in the **Mac terpasang** (paired Macs) section).
+- Mac: the **PERANGKAT TERSIMPAN** (saved devices) section in the TabMon menu lists each tablet: Online/Offline, the current or last connection (e.g. `USB · TCP`, `LAN · UDP`, `VPN`, `WSS`), the date it was saved, rename (pencil icon), and **Hapus** (remove; a running session is disconnected too). The *Simpan otomatis perangkat baru* (save new devices automatically) switch decides whether a correct PIN saves the tablet right away. The data lives in `~/Library/Application Support/TabMon/paired-devices.json` (mode 0600, at most 8 devices, shared by `TabMon.app` and the CLI).
+- Tablet: the **Mac terpasang** section lists each Mac with its last connection type, a **Sambung** (connect) button, and **Hapus**. If the Mac has removed the tablet, the pairing on the tablet is deleted too and the tablet asks for the PIN again.
+- **A changed Mac IP (DHCP) is not a problem:** the Mac announces its pairing ID over Bonjour (TXT `id`). **Sambung** (and auto-connect) for a Mac last reached over the LAN looks for that Mac first, for up to 3 seconds, then connects to its current address. If it is not visible yet, the tablet tries the saved address; as soon as the Mac appears at another address (for example when TabMon on the Mac has just been turned on), the tablet switches by itself. The same applies when the connection drops and the Mac comes back at a new address. Macs reached over USB, VPN, and WSS use the saved address directly. Older hosts without `id` are matched by their Bonjour name.
+- So that the tablet can connect right after TabMon on the Mac is reopened, turn on **Mulai otomatis** (start automatically) in the TabMon menu. Without it, the host only runs once the main switch is turned on.
+- Security: the device key is derived on both sides from the PIN + the handshake nonce (HMAC-SHA256), so no new secret is sent over the network. It is as strong as the PIN/passphrase used for pairing. Older tablets/hosts keep using the PIN as usual.
 
-### Layanan: layar, sentuhan, suara, dan mic tablet
+### Services: screen, touch, sound, and the tablet's mic
 
-Bagian **LAYANAN** di menu TabMon menampilkan setiap layanan beserta syaratnya sebagai chip: hijau ✓ berarti siap, oranye berarti perlu tindakan (klik chip untuk membuka pengaturan yang tepat atau memasang driver).
+The **LAYANAN** (services) section in the TabMon menu shows each service with its requirements as chips: a green ✓ means ready, orange means action is needed (click the chip to open the right setting or install the driver).
 
-| Layanan | Switch | Syarat |
+| Service | Switch | Requirements |
 |---|---|---|
-| **Layar kedua** | switch utama di atas | Screen Recording (+ Local Network bila diblokir) |
-| **Kontrol sentuh & keyboard** | ya (ubah saat host mati) | Accessibility |
-| **Suara Mac ke tablet** | ya, live | Screen Recording. Tablet tetap memakai tombol **Audio** miliknya; switch ini hanya mengizinkan atau melarang. |
-| **Mic tablet ke Mac** | ya, live | Driver **TabMon Mic** (dipasang sekali; macOS meminta password admin) + izin mikrofon di tablet |
-| **Kamera tablet ke Mac** | ya, live | Izin kamera di tablet. Tampil di jendela **Kamera Tablet**, dan sebagai webcam **TabMon Camera**: di semua aplikasi bila TabMon ditandatangani tim Apple Developer berbayar, atau lewat plug-in DAL (satu langkah di Recovery) hanya di aplikasi yang menerima plug-in, seperti Zen dan CapCut (bukan Discord desktop) |
-| **Clipboard tablet ke Mac** | ya, live (default nyala) | Tidak ada izin tambahan. Teks yang disalin di tablet bisa ditempel di Mac dengan ⌘V. Butuh aplikasi TabMon baru di tablet dan di Mac |
+| **Layar kedua** (second screen) | the main switch at the top | Screen Recording (+ Local Network if blocked) |
+| **Kontrol sentuh & keyboard** (touch & keyboard control) | yes (change it while the host is off) | Accessibility |
+| **Suara Mac ke tablet** (Mac sound to the tablet) | yes, live | Screen Recording. The tablet keeps its own **Audio** button; this switch only allows or forbids it. |
+| **Mic tablet ke Mac** (tablet mic to the Mac) | yes, live | The **TabMon Mic** driver (installed once; macOS asks for an admin password) + microphone permission on the tablet |
+| **Kamera tablet ke Mac** (tablet camera to the Mac) | yes, live | Camera permission on the tablet. Shown in the **Kamera Tablet** (tablet camera) window, and as the **TabMon Camera** webcam: in every app if TabMon is signed by a paid Apple Developer team, or through the DAL plug-in (one step in Recovery) only in apps that accept plug-ins, such as Zen and CapCut (not Discord desktop) |
+| **Clipboard tablet ke Mac** (tablet clipboard to the Mac) | yes, live (on by default) | No extra permission. Text copied on the tablet can be pasted on the Mac with ⌘V. Needs the new TabMon app on both the tablet and the Mac |
 
 **Mic tablet ke Mac:**
-- Nyalakan switch **Mic tablet ke Mac**. Bila driver belum ada, TabMon memasangnya ke `/Library/Audio/Plug-Ins/HAL/TabMonMic.driver` dan memulai ulang Core Audio (suara Mac hilang sesaat).
-- Di Zoom, Meet, Discord, QuickTime, dan aplikasi lain, pilih mikrofon **TabMon Mic**. Driver ini juga punya perangkat "TabMon Mic Feed" yang disembunyikan, tempat TabMon memutar suara tablet. Perangkat itu tidak muncul di daftar output.
-- Saat tablet tersambung, Mac meminta mic tablet. Pertama kali, Android menanyakan izin mikrofon. Suara dikirim 16 kHz mono IMA-ADPCM (~70 kbps) lewat kanal kontrol, sehingga jalan sama baiknya lewat LAN, USB, VPN, dan Cloudflare (WSS).
-- Chip **Mic tablet aktif** menandakan suara sedang masuk. **Izinkan mikrofon di tablet** berarti izin di tablet ditolak: aktifkan di Settings → Apps → TabMon → Permissions, lalu sambung ulang.
-- Tablet memakai sumber suara panggilan (dengan echo canceller bila perangkat punya). Bila suara Mac juga diputar di speaker tablet, gema tetap mungkin terdengar; pakai earphone atau matikan **Suara Mac ke tablet** saat menelepon.
-- CLI: `tabmon-host --mic` (driver harus sudah terpasang). Menghapus driver: `sudo rm -rf /Library/Audio/Plug-Ins/HAL/TabMonMic.driver && sudo killall coreaudiod`.
+- Turn on the **Mic tablet ke Mac** switch. If the driver is not there yet, TabMon installs it to `/Library/Audio/Plug-Ins/HAL/TabMonMic.driver` and restarts Core Audio (the Mac's sound drops out for a moment).
+- In Zoom, Meet, Discord, QuickTime, and other apps, choose the **TabMon Mic** microphone. The driver also has a hidden device, "TabMon Mic Feed", where TabMon plays the tablet's sound. That device does not appear in the output list.
+- When the tablet connects, the Mac asks for the tablet's mic. The first time, Android asks for microphone permission. Sound is sent as 16 kHz mono IMA-ADPCM (~70 kbps) over the control channel, so it works equally well over LAN, USB, VPN, and Cloudflare (WSS).
+- The **Mic tablet aktif** (tablet mic active) chip means sound is coming in. **Izinkan mikrofon di tablet** (allow the microphone on the tablet) means the permission was denied on the tablet: enable it in Settings → Apps → TabMon → Permissions, then reconnect.
+- The tablet uses the voice-call audio source (with an echo canceller if the device has one). If the Mac's sound is also played on the tablet's speaker, echo may still be heard; use earphones or turn off **Suara Mac ke tablet** during calls.
+- CLI: `tabmon-host --mic` (the driver must already be installed). Removing the driver: `sudo rm -rf /Library/Audio/Plug-Ins/HAL/TabMonMic.driver && sudo killall coreaudiod`.
 
 **Kamera tablet ke Mac:**
-- Nyalakan switch **Kamera tablet ke Mac**. Pertama kali, Android menanyakan izin kamera. Switch itu satu-satunya tombol nyala/mati kamera.
-- Chip **Kamera depan · ganti** berpindah ke kamera belakang dan kembali. Kamera depan ditampilkan seperti cermin.
-- Jendela **Kamera Tablet** menampilkan gambar live:
-  - Bila TabMon Camera bisa dipakai aplikasi lain (plug-in DAL diizinkan atau Camera Extension terpasang), jendela itu hanya pratinjau seperti pada webcam. Ia tidak muncul sendiri; buka lewat chip **Kamera tablet aktif · lihat** di popover. Menutupnya tidak mematikan kamera.
-  - Tanpa TabMon Camera, jendela itu satu-satunya tempat kamera tampil. Ia muncul sendiri saat kamera aktif, dan menutupnya mematikan switch.
-  - Bila tablet terputus, jendela disembunyikan.
-- Tablet mengirim H.264 1280×720 hingga 30 fps (~2,5 Mbps) lewat kanal kontrol, jadi jalan lewat LAN, USB, VPN, dan Cloudflare (WSS). Bila jaringan tersendat, tablet membuang frame dan mulai lagi dari keyframe.
-- **TabMon Camera** adalah kamera sistem milik TabMon (Camera Extension di `mac-host/CameraExtension/`). Kamera ini muncul di Discord, Zoom, Meet, FaceTime, dan semua aplikasi Mac lain. Selama tablet belum mengirim gambar, kamera ini menampilkan layar petunjuk.
-- Pemasangan TabMon Camera:
-  1. Apple ID di Xcode harus anggota **Apple Developer Program** berbayar. Masuk di Xcode → Settings → Accounts.
-  2. Jalankan `mac-host/build-app.sh`. Script memakai tim berbayar pertama yang dikenal Xcode (atau `TABMON_TEAM=<team id>`), lalu Xcode membuat profil penandatanganannya. Langkah `[3c/4]` harus menulis `disertakan`.
-  3. Salin `mac-host/build/TabMon.app` ke `/Applications` dan buka dari sana. macOS hanya memasang ekstensi dari folder itu.
-  4. Nyalakan **Kamera tablet ke Mac**. Saat chip menulis **Izinkan TabMon Camera di System Settings**, klik chip itu, lalu aktifkan TabMon Camera di General → Login Items & Extensions → Camera Extensions.
-  5. Di Discord (Settings → Voice & Video → Camera) atau aplikasi lain, pilih **TabMon Camera**.
-- Hanya TabMon (signing ID `com.tabmon.host`) yang boleh mengirim gambar ke TabMon Camera; aplikasi lain ditolak.
-- **Tanpa akun berbayar: plug-in DAL.** `build-app.sh` juga membangun `TabMonCamera.plugin` (`mac-host/Drivers/TabMonCamera/`), plug-in kamera gaya lama yang tidak perlu ditandatangani tim berbayar. Saat switch kamera dinyalakan, TabMon memasangnya ke `/Library/CoreMediaIO/Plug-Ins/DAL` lewat prompt admin.
-  - macOS memuat plug-in pihak ketiga hanya setelah satu override diubah dari Recovery (sekali saja, SIP tetap aktif). Chip **TabMon Camera: izinkan sekali di Recovery (klik)** di popover menampilkan langkah ini dan bisa menyalin perintahnya:
-    1. Matikan Mac. Tahan tombol power sampai muncul "Loading startup options", pilih Options → Continue.
-    2. Bila diminta, pilih akun admin dan masukkan password-nya.
-    3. Buka Utilities → Terminal, jalankan `system-override legacy-camera-plugins-without-sw-camera-indication=on`, lalu `reboot`.
-    4. Cek dari macOS: `system-override legacy-camera-plugins-without-sw-camera-indication` harus menulis `= on`.
-  - Setelah itu buka ulang aplikasinya, lalu pilih **TabMon Camera**.
-  - Plug-in hanya dimuat oleh aplikasi yang menerima kode tim lain (`disable-library-validation`). Dicek di Mac ini pada 2026-12-28 (tanda tangan aplikasi, dan proses uji bertanda tangan tim lain yang tidak melihat TabMon Camera):
-    - Bisa: browser berbasis Firefox (Zen), CapCut, Microsoft Outlook dan PowerPoint (sandbox tanpa library validation; proses uji serupa melihat TabMon Camera).
-      - Zen: plug-in termuat di proses utamanya, tempat Firefox membaca kamera. Proses konten (`plugin-container`) tidak menyentuh kamera. Dicek dengan salinan Zen yang dijalankan tanpa jendela (`--headless`) dan halaman yang memanggil `enumerateDevices()`.
-      - Discord versi web (discord.com/app) di Zen belum diuji, karena butuh akun Discord.
-    - **Discord desktop tidak bisa.** Daftar kamera panggilannya dibuat di proses renderer (yang memuat `discord_voice.node`), dan proses itu memakai library validation. Plug-in memang termuat di proses VideoCaptureService Discord, tetapi menu kamera panggilan tidak memakai proses itu.
-    - Tidak bisa: Chrome (semua helper-nya memakai library validation), Safari, aplikasi Zoom, Microsoft Teams, WhatsApp, Telegram, FaceTime, Photo Booth, QuickTime.
-    - Untuk aplikasi itu, bagikan jendela **Kamera Tablet** sebagai berbagi layar, atau pakai Camera Extension di atas (satu-satunya cara untuk semua aplikasi).
-  - Konsekuensi override: indikator kamera di menu bar tidak menyala saat TabMon Camera dipakai.
-  - TabMon menulis frame 1280×720 BGRA ke `/tmp/com.tabmon.camera.<uid>` (mode 0600), dan plug-in di dalam aplikasi pemakainya membacanya pada 30 fps. Tanpa frame baru, kamera menampilkan layar gelap.
-  - Memeriksa plug-in termuat: `log show --last 10m --predicate 'subsystem == "com.tabmon.camera.dal"'` menulis `TabMon Camera loaded in …`, lalu `started in …` saat aplikasi menyalakan kamera.
-  - Menghapus: `sudo rm -rf /Library/CoreMediaIO/Plug-Ins/DAL/TabMonCamera.plugin`.
-- **Izinkan kamera di tablet** berarti izinnya ditolak: aktifkan di Settings → Apps → TabMon → Permissions, lalu sambung ulang. **Kamera tablet tidak bisa dibuka** biasanya berarti aplikasi lain di tablet sedang memakai kamera.
-- Tablet dengan aplikasi TabMon lama tidak mengumumkan kamera, sehingga Mac tidak memintanya.
+- Turn on the **Kamera tablet ke Mac** switch. The first time, Android asks for camera permission. That switch is the only on/off control for the camera.
+- The **Kamera depan · ganti** (front camera · switch) chip switches to the rear camera and back. The front camera is shown mirrored.
+- The **Kamera Tablet** window shows the live picture:
+  - When TabMon Camera can be used by other apps (the DAL plug-in is allowed or the Camera Extension is installed), the window is only a preview, as with a webcam. It does not appear by itself; open it with the **Kamera tablet aktif · lihat** (tablet camera active · view) chip in the popover. Closing it does not turn the camera off.
+  - Without TabMon Camera, the window is the only place the camera is shown. It appears by itself when the camera is on, and closing it turns the switch off.
+  - When the tablet disconnects, the window is hidden.
+- The tablet sends H.264 1280×720 at up to 30 fps (~2.5 Mbps) over the control channel, so it works over LAN, USB, VPN, and Cloudflare (WSS). If the network stutters, the tablet drops frames and starts again from a keyframe.
+- **TabMon Camera** is TabMon's own system camera (a Camera Extension in `mac-host/CameraExtension/`). It appears in Discord, Zoom, Meet, FaceTime, and every other Mac app. While the tablet is not sending a picture yet, it shows an instructions screen.
+- Installing TabMon Camera:
+  1. The Apple ID in Xcode must be a member of the paid **Apple Developer Program**. Sign in at Xcode → Settings → Accounts.
+  2. Run `mac-host/build-app.sh`. The script uses the first paid team Xcode knows (or `TABMON_TEAM=<team id>`), and Xcode creates its signing profile. Step `[3c/4]` must print `disertakan` (included).
+  3. Copy `mac-host/build/TabMon.app` to `/Applications` and open it from there. macOS only installs extensions from that folder.
+  4. Turn on **Kamera tablet ke Mac**. When the chip says **Izinkan TabMon Camera di System Settings** (allow TabMon Camera in System Settings), click the chip, then enable TabMon Camera in General → Login Items & Extensions → Camera Extensions.
+  5. In Discord (Settings → Voice & Video → Camera) or another app, choose **TabMon Camera**.
+- Only TabMon (signing ID `com.tabmon.host`) may send pictures to TabMon Camera; other apps are refused.
+- **Without a paid account: the DAL plug-in.** `build-app.sh` also builds `TabMonCamera.plugin` (`mac-host/Drivers/TabMonCamera/`), an old-style camera plug-in that does not need to be signed by a paid team. When the camera switch is turned on, TabMon installs it to `/Library/CoreMediaIO/Plug-Ins/DAL` through an admin prompt.
+  - macOS only loads third-party plug-ins after one override is changed from Recovery (only once; SIP stays on). The **TabMon Camera: izinkan sekali di Recovery (klik)** (allow once in Recovery, click) chip in the popover shows these steps and can copy the commands:
+    1. Shut down the Mac. Hold the power button until "Loading startup options" appears, then choose Options → Continue.
+    2. If asked, choose an admin account and enter its password.
+    3. Open Utilities → Terminal, run `system-override legacy-camera-plugins-without-sw-camera-indication=on`, then `reboot`.
+    4. Check from macOS: `system-override legacy-camera-plugins-without-sw-camera-indication` must print `= on`.
+  - After that, reopen the app, then choose **TabMon Camera**.
+  - The plug-in is only loaded by apps that accept code from other teams (`disable-library-validation`). Checked on this Mac on 2026-12-28 (from the apps' code signatures, and with a test process signed by another team, which did not see TabMon Camera):
+    - Works: Firefox-based browsers (Zen), CapCut, Microsoft Outlook and PowerPoint (sandboxed without library validation; a similar test process saw TabMon Camera).
+      - Zen: the plug-in loads in its main process, where Firefox reads the camera. The content processes (`plugin-container`) do not touch the camera. Checked with a copy of Zen run without a window (`--headless`) and a page that calls `enumerateDevices()`.
+      - The web version of Discord (discord.com/app) in Zen has not been tested yet, because it needs a Discord account.
+    - **Discord desktop does not work.** Its call camera list is built in the renderer process (which loads `discord_voice.node`), and that process uses library validation. The plug-in does load in Discord's VideoCaptureService process, but the call camera menu does not use that process.
+    - Does not work: Chrome (all its helpers use library validation), Safari, the Zoom app, Microsoft Teams, WhatsApp, Telegram, FaceTime, Photo Booth, QuickTime.
+    - For those apps, share the **Kamera Tablet** window as a screen share, or use the Camera Extension above (the only way that covers every app).
+  - Consequence of the override: the camera indicator in the menu bar does not light up while TabMon Camera is in use.
+  - TabMon writes 1280×720 BGRA frames to `/tmp/com.tabmon.camera.<uid>` (mode 0600), and the plug-in inside the app using it reads them at 30 fps. Without new frames, the camera shows a dark screen.
+  - Checking that the plug-in loaded: `log show --last 10m --predicate 'subsystem == "com.tabmon.camera.dal"'` prints `TabMon Camera loaded in …`, then `started in …` when an app turns the camera on.
+  - Removing it: `sudo rm -rf /Library/CoreMediaIO/Plug-Ins/DAL/TabMonCamera.plugin`.
+- **Izinkan kamera di tablet** (allow the camera on the tablet) means the permission was denied: enable it in Settings → Apps → TabMon → Permissions, then reconnect. **Kamera tablet tidak bisa dibuka** (the tablet camera cannot be opened) usually means another app on the tablet is using the camera.
+- A tablet with an older TabMon app does not announce a camera, so the Mac does not request it.
 
 **Clipboard tablet ke Mac:**
-- Teks yang disalin di tablet masuk ke clipboard Mac, lalu tempel di Mac dengan ⌘V (dari keyboard Mac, baris tombol Mac di tablet, atau keyboard Bluetooth). Hanya arah tablet → Mac, dan hanya teks (bukan gambar atau file), maksimal 64 KB.
-- Switch **Clipboard tablet ke Mac** di menu TabMon menyala secara default. Mematikannya langsung menghentikan kiriman dari tablet. CLI: `tabmon-host --no-clipboard`.
-- Kapan teks dikirim:
-  - **Otomatis.** Di Android 10 ke atas, aplikasi hanya boleh membaca clipboard saat sedang di depan. Jadi teks yang disalin di aplikasi lain (misalnya Chrome di tablet) dikirim begitu TabMon dibuka lagi. Salinan di dalam TabMon sendiri, misalnya **Salin layar** di terminal, langsung terkirim. Di Android 7–9, setiap salinan langsung terkirim, juga saat TabMon di belakang.
-  - **Salin ke Mac.** Pilih teks di aplikasi (Chrome dan sebagian besar aplikasi lain), lalu pilih **Salin ke Mac** di menu teks (bila tidak terlihat, ada di ⋮), atau bagikan teks lewat **Bagikan → Salin ke Mac**. Cara ini tidak membuka TabMon dan selalu mengirim, juga teks yang sama dengan sebelumnya. Bila tidak terkirim, toast menjelaskan sebabnya (belum tersambung, switch di Mac mati, TabMon di Mac versi lama, atau teks terlalu panjang).
-- Toast **Disalin ke Mac** muncul di tablet setiap kali teks masuk ke clipboard Mac. Android 12 ke atas juga bisa menampilkan pemberitahuan singkat dari sistem bahwa TabMon membaca clipboard, setiap kali TabMon mengambil teks yang baru disalin. Itu normal.
-- Saat menyambung, isi clipboard yang sudah ada di tablet tidak dikirim, jadi clipboard Mac tidak tertimpa salinan lama. Teks yang sama juga tidak dikirim dua kali secara otomatis.
-- Chip di menu TabMon menulis **Terakhir HH:mm · N karakter** setelah teks masuk. **Perbarui aplikasi TabMon di tablet** berarti aplikasi di tablet belum mendukung clipboard. Log host hanya mencatat jumlah karakter, tidak pernah isinya.
+- Text copied on the tablet goes into the Mac's clipboard; paste it on the Mac with ⌘V (from the Mac's keyboard, the Mac key row on the tablet, or a Bluetooth keyboard). Only tablet → Mac, and only text (not images or files), up to 64 KB.
+- The **Clipboard tablet ke Mac** switch in the TabMon menu is on by default. Turning it off stops sends from the tablet immediately. CLI: `tabmon-host --no-clipboard`.
+- When text is sent:
+  - **Automatically.** On Android 10 and later, an app may only read the clipboard while it is in the foreground. So text copied in another app (for example Chrome on the tablet) is sent as soon as TabMon is opened again. Copies made inside TabMon itself, for example **Salin layar** (copy screen) in the terminal, are sent immediately. On Android 7–9, every copy is sent immediately, also while TabMon is in the background.
+  - **Salin ke Mac** (copy to Mac). Select text in an app (Chrome and most other apps), then choose **Salin ke Mac** in the text menu (if it is not visible, it is under ⋮), or share the text through **Share → Salin ke Mac**. This does not open TabMon and always sends, even text identical to the previous one. If it is not sent, a toast explains why (not connected, the switch on the Mac is off, an older TabMon on the Mac, or the text is too long).
+- The **Disalin ke Mac** (copied to Mac) toast appears on the tablet every time text reaches the Mac's clipboard. Android 12 and later may also show a short system notice that TabMon read the clipboard, each time TabMon picks up newly copied text. That is normal.
+- On connecting, whatever is already in the tablet's clipboard is not sent, so the Mac's clipboard is not overwritten with an old copy. The same text is not sent twice automatically either.
+- The chip in the TabMon menu says **Terakhir HH:mm · N karakter** (last at HH:mm · N characters) after text arrives. **Perbarui aplikasi TabMon di tablet** (update the TabMon app on the tablet) means the app on the tablet does not support the clipboard yet. The host log only records the number of characters, never the content.
 
-## Kontrol sentuh
+## Touch control
 
-| Gerakan di tablet | Mode Trackpad (default) | Mode Sentuh |
+| Gesture on the tablet | Trackpad mode (default) | Touch mode (*Sentuh*) |
 |---|---|---|
-| Geser 1 jari | Gerakkan kursor secara **relatif** dari mana saja (kursor tidak lompat ke titik sentuh; bisa lintas ke layar MacBook juga) | Drag tombol kiri langsung di titik sentuh |
-| Ketuk 1 jari | Klik kiri di posisi kursor saat ini | Klik kiri di titik sentuh |
-| Ketuk dua kali | Klik ganda di posisi kursor saat ini | Klik ganda di titik sentuh |
-| Ketuk lalu segera geser (tap-drag) | Drag tombol kiri dari posisi kursor saat ini | — (gunakan geser 1 jari langsung) |
-| Tahan diam (~0,5 dtk) / ketuk 2 jari | Klik kanan di posisi kursor saat ini | Klik kanan di titik sentuh / tengah jari |
-| Geser 2 jari | Scroll di posisi kursor saat ini (tanpa memindahkan kursor) | Scroll di bawah kedua jari |
-| Cubit 2 jari | **Zoom lokal** layar tablet (`1,0×–4,0×`) & geser area (*pan*) tanpa mengganggu Mac; bisa dimatikan di panel sambung / HUD | Sama |
-| Geser 3 jari atas / bawah | **Mission Control** / **App Exposé**, terbuka mengikuti jari | Sama |
-| Geser 3 jari kiri / kanan | Pindah Space kanan / kiri, Space bergeser bersama jari | Sama |
-| Ketuk 3 jari | Tampilkan/sembunyikan HUD & tombol ganti **Mode: Trackpad / Sentuh** | Sama |
+| 1-finger slide | Moves the cursor **relatively**, from anywhere (the cursor does not jump to the touch point; it can also cross over to the MacBook screen) | Left-button drag right at the touch point |
+| 1-finger tap | Left click at the current cursor position | Left click at the touch point |
+| Double tap | Double click at the current cursor position | Double click at the touch point |
+| Tap then slide right away (tap-drag) | Left-button drag from the current cursor position | — (slide 1 finger directly instead) |
+| Hold still (~0.5 s) / 2-finger tap | Right click at the current cursor position | Right click at the touch point / between the fingers |
+| 2-finger slide | Scroll at the current cursor position (without moving the cursor) | Scroll under the two fingers |
+| 2-finger pinch | **Local zoom** of the tablet screen (`1,0×–4,0×`) & moving around the zoomed area (*pan*) without disturbing the Mac; can be turned off in the connect panel / HUD | Same |
+| 3-finger swipe up / down | **Mission Control** / **App Exposé**, opening along with the fingers | Same |
+| 3-finger swipe left / right | Move to the Space on the right / left; the Space slides along with the fingers | Same |
+| 3-finger tap | Show/hide the HUD & the **Mode: Trackpad / Sentuh** toggle button | Same |
 
-- Kursor Mac melompat ke titik yang disentuh. Klik baru dikirim saat jari diangkat, dan drag baru dimulai setelah jari bergeser beberapa piksel. Karena itu, jari kedua yang menyusul tidak pernah meninggalkan klik nyasar.
-- Posisi sentuhan dipetakan ke layar "TabMon SM-T285".
-  - Dalam mode mirror (Share entire screen), seluruh tablet mewakili seluruh layar Mac, jadi sentuhan mendarat di titik yang terlihat.
-- Sampel sentuhan dikirim begitu datang dari panel sentuh, tanpa menunggu frame layar berikutnya.
-- **Swipe 3 jari mengikuti jari (macOS 27):** seperti di trackpad Mac, Space dan Mission Control bergerak bersama jari, bukan melompat sekali. Arahnya terkunci di awal (mendatar atau tegak). Saat jari diangkat, swipe **jadi** kalau sudah digeser ≥ 30% lebar/tinggi layar atau di-*flick* ke arah itu, dan **kembali** kalau dilepas di tengah atau ditarik balik. Swipe berlaku untuk layar TabMon, karena kursor dibawa ke sana di awal swipe. Host di macOS lama, atau host versi lama, tetap memakai cara sebelumnya: `Ctrl+↑/↓/←/→` sekali per swipe. Event *dock swipe* yang dipakai tidak didokumentasikan Apple, jadi bisa berubah di versi macOS berikutnya.
-- Belum didukung: klik tengah.
-- **Zoom lokal (`1,0×–4,0×`):** aktif/mati lewat checkbox **Aktifkan zoom cubit (di layar tablet)** di panel sambung atau baris ke-2 HUD 3 jari (**`Zoom: Aktif / Mati`**, **`−`**, **`1,0×`** untuk reset, **`+`**). Mematikan zoom otomatis mengembalikan layar ke `1,0×`. (Catatan: gestur cubit berjalan saat kontrol sentuh aktif; tombol `−` / `1,0×` / `+` di HUD tetap bisa dipakai.)
-- **Keyboard virtual (khusus layar tablet):** aktifkan/matikan lewat tombol **Keyboard: Aktif / Mati** di HUD (ketuk 3 jari) atau centang di panel sambung. Saat aktif, **mengklik kolom input teks di Mac** (melalui deteksi *Accessibility* tanpa membaca isi teks) **otomatis memunculkan** *compose bar* + keyboard di tablet — tersedia juga tombol **`⌨`** di pojok kanan bawah untuk membukanya manual. Ketik di kotak pratinjau di atas keyboard → ketuk **Kirim** untuk mengetik teks ke kolom aktif di Mac (tersedia juga tombol `⌫` dan `↵`). Teks langsung dikosongkan setelah dikirim atau saat ditutup.
-- **Tombol Mac di atas keyboard virtual:** baris `⌃ ⌥ ⇧ ⌘ · esc tab · ← ↑ ↓ → · ⌘C ⌘V ⌘Z ⌘A · Ketik langsung` muncul di atas kotak ketik (butuh host yang menerima tombol keyboard fisik; di host lama baris ini disembunyikan).
-  - **⌃ ⌥ ⇧ ⌘ menempel:** ketuk sekali (biru) untuk satu tombol berikutnya, ketuk lagi (biru tua, bergaris bawah) untuk mengunci, dan ketuk ketiga kalinya untuk melepas. Contoh: ⌘ lalu huruf `c` di keyboard tablet = ⌘C di Mac, ⌘ ⇧ lalu `z` = ⌘⇧Z, ⌥ lalu ← = lompat satu kata. Huruf dikirim sebagai tombol layout ABC (US) Mac.
-  - **esc, tab, panah,** dan tombol pintas **⌘C ⌘V ⌘Z ⌘A** dikirim sebagai tombol sungguhan, jadi ikut digabung dengan pengubah yang sedang aktif (⇧ lalu → memilih teks). ⌫ dan ↵ di kotak ketik juga begitu.
-  - **Ketik langsung** (hijau saat aktif, diingat): setiap huruf langsung masuk ke Mac tanpa **Kirim**, dan ⌫ di keyboard tablet menghapus di Mac. Cocok untuk Terminal, kolom pencarian, dan aplikasi tanpa kolom teks. Saran ketik dan koreksi otomatis keyboard tablet dimatikan selama mode ini.
-- **Melihat layar di balik keyboard:** selama keyboard terbuka, **geser dua jari** ke atas untuk menaikkan gambar Mac sampai bagian yang tertutup keyboard terlihat, dan ke bawah untuk menurunkannya lagi. Setelah gambar mentok, sisa geseran menggulir Mac seperti biasa. Di mode Sentuh, titik yang terakhir diketuk (misalnya kolom teks di bagian bawah layar) otomatis dinaikkan ke atas keyboard saat keyboard muncul. Ketukan tetap mendarat tepat di bagian gambar yang disentuh, dan gambar kembali ke posisi semula saat keyboard ditutup.
-- Mematikan kontrol sentuh: hapus centang **Sentuh layar mengontrol Mac** di tablet, atau jalankan host dengan `--no-input`.
+- The Mac's cursor jumps to the touched point. A click is only sent when the finger lifts, and a drag only starts once the finger has moved a few pixels. That way, a second finger arriving a moment later never leaves a stray click.
+- Touch positions are mapped to the "TabMon SM-T285" display.
+  - In mirror mode (Share entire screen), the whole tablet stands for the whole Mac screen, so touches land on the point you see.
+- Touch samples are sent as soon as they come from the touch panel, without waiting for the next screen frame.
+- **3-finger swipes follow the fingers (macOS 27):** as on a Mac trackpad, Spaces and Mission Control move along with the fingers instead of jumping once. The direction is locked at the start (horizontal or vertical). When the fingers lift, the swipe **completes** if it has moved ≥ 30% of the screen width/height or was *flicked* in that direction, and **springs back** if it is released halfway or pulled back. Swipes apply to the TabMon screen, because the cursor is moved there at the start of the swipe. A host on an older macOS, or an older host version, keeps the previous behaviour: `Ctrl+↑/↓/←/→` once per swipe. The *dock swipe* events used are not documented by Apple, so they may change in a later macOS version.
+- Not supported yet: middle click.
+- **Local zoom (`1,0×–4,0×`):** turn it on/off with the **Aktifkan zoom cubit (di layar tablet)** (enable pinch zoom, on the tablet screen) checkbox in the connect panel, or on the 2nd row of the 3-finger HUD (**`Zoom: Aktif / Mati`**, **`−`**, **`1,0×`** to reset, **`+`**). Turning zoom off returns the screen to `1,0×` automatically. (Note: the pinch gesture works while touch control is on; the `−` / `1,0×` / `+` buttons in the HUD can still be used.)
+- **Virtual keyboard (on the tablet screen):** turn it on/off with the **Keyboard: Aktif / Mati** button in the HUD (3-finger tap) or the checkbox in the connect panel. While it is on, **clicking a text field on the Mac** (detected through *Accessibility* without reading the text) **automatically brings up** the *compose bar* + keyboard on the tablet — there is also a **`⌨`** button in the bottom-right corner to open it by hand. Type in the preview box above the keyboard → tap **Kirim** (send) to type the text into the active field on the Mac (there are also `⌫` and `↵` buttons). The text is cleared right after it is sent or when the bar is closed.
+- **Mac keys above the virtual keyboard:** the row `⌃ ⌥ ⇧ ⌘ · esc tab · ← ↑ ↓ → · ⌘C ⌘V ⌘Z ⌘A · Ketik langsung` appears above the typing box (it needs a host that accepts physical keyboard keys; on older hosts the row is hidden).
+  - **Sticky ⌃ ⌥ ⇧ ⌘:** tap once (blue) for the next key only, tap again (dark blue, underlined) to lock, and tap a third time to release. Examples: ⌘ then the letter `c` on the tablet keyboard = ⌘C on the Mac, ⌘ ⇧ then `z` = ⌘⇧Z, ⌥ then ← = jump one word. Letters are sent as keys of the Mac's ABC (US) layout.
+  - **esc, tab, the arrows,** and the **⌘C ⌘V ⌘Z ⌘A** shortcut keys are sent as real keys, so they combine with whatever modifiers are active (⇧ then → selects text). ⌫ and ↵ in the typing box do too.
+  - **Ketik langsung** (type directly; green when on, remembered): every letter goes straight to the Mac without **Kirim**, and ⌫ on the tablet keyboard deletes on the Mac. Good for Terminal, search fields, and apps without a text field. The tablet keyboard's suggestions and autocorrect are turned off in this mode.
+- **Seeing the screen behind the keyboard:** while the keyboard is open, **slide two fingers** up to raise the Mac picture until the part covered by the keyboard is visible, and down to lower it again. Once the picture reaches its limit, the rest of the slide scrolls the Mac as usual. In Touch mode, the last tapped point (for example a text field at the bottom of the screen) is raised above the keyboard automatically when the keyboard appears. Taps still land exactly on the part of the picture you touch, and the picture goes back to its place when the keyboard closes.
+- Turning touch control off: untick **Sentuh layar mengontrol Mac** on the tablet, or run the host with `--no-input`.
 
-### Kunci Mac (keyboard dan trackpad Mac dikunci, tablet tetap mengontrol)
+### Mac lock (the Mac's keyboard and trackpad are locked, the tablet keeps control)
 
-Selama tablet mengontrol Mac, keyboard, trackpad, mouse dan tombol media Mac bisa dikunci,
-supaya sentuhan tak sengaja di MacBook tidak mengganggu.
+While the tablet controls the Mac, the Mac's keyboard, trackpad, mouse and media keys can be locked,
+so that accidental touches on the MacBook do not get in the way.
 
-- **Mengunci dari tablet:** ketuk 3 jari, lalu **Kunci Mac**. Lencana oranye **🔒 Mac terkunci** muncul di kanan atas layar.
-  Ketuk lencana itu (atau **Buka Kunci Mac** di HUD) untuk membuka.
-- **Membuka dari Mac:** tekan **Ctrl+C** di keyboard Mac, atau **klik trackpad 5x cepat** (dalam 2 detik).
-  Ctrl+C yang dikirim dari tablet tetap jadi copy biasa dan tidak membuka kunci.
-- **Membuka dari menu bar:** baris **Kunci** di popover TabMon punya tombol **Buka** (bisa diklik dari tablet). Ikon menu bar berubah jadi gembok oranye selama terkunci.
-- Tombol kunci hanya muncul bila sentuhan tablet benar-benar mengontrol Mac (izin Accessibility aktif). Kalau tidak, tidak ada yang bisa mengontrol Mac saat terkunci.
+- **Locking from the tablet:** 3-finger tap, then **Kunci Mac** (lock Mac). An orange **🔒 Mac terkunci** (Mac locked) badge appears at the top right of the screen.
+  Tap that badge (or **Buka Kunci Mac** (unlock Mac) in the HUD) to unlock.
+- **Unlocking from the Mac:** press **Ctrl+C** on the Mac's keyboard, or **click the trackpad 5 times quickly** (within 2 seconds).
+  A Ctrl+C sent from the tablet stays an ordinary copy and does not unlock.
+- **Unlocking from the menu bar:** the **Kunci** (lock) row in the TabMon popover has a **Buka** (unlock) button (it can be clicked from the tablet). The menu bar icon turns into an orange padlock while locked.
+- The lock button only appears when the tablet's touches really control the Mac (Accessibility permission granted). Otherwise nothing could control the Mac while it is locked.
 
-Kunci terbuka otomatis bila:
+The lock opens by itself when:
 
-| Kejadian | Kapan |
+| Event | When |
 |---|---|
-| Tablet putus (Wi-Fi mati, tablet sleep, aplikasi ditutup) | Langsung, atau ±4 detik setelah heartbeat berhenti (diuji 2026-12-24) |
-| Tablet lain tersambung, host dimatikan, atau sentuhan tidak lagi mengontrol Mac | Langsung |
-| TabMon crash, di-quit, atau Mac restart | Langsung. Status kunci hanya ada di memori dan tidak pernah disimpan |
-| macOS mematikan event tap dan gagal dinyalakan lagi, atau izin Accessibility dicabut | ≤ 1 detik (watchdog) |
+| The tablet disconnects (Wi-Fi off, tablet asleep, app closed) | Immediately, or ±4 seconds after the heartbeat stops (tested 2026-12-24) |
+| Another tablet connects, the host is turned off, or touches no longer control the Mac | Immediately |
+| TabMon crashes, is quit, or the Mac restarts | Immediately. The lock state only exists in memory and is never saved |
+| macOS disables the event tap and it cannot be re-enabled, or the Accessibility permission is revoked | ≤ 1 second (watchdog) |
 
-Batasan:
+Limitations:
 
-- **Secure Input** (kolom password, *Secure Keyboard Entry* di Terminal): selama aktif, keyboard Mac **tidak** terkunci dan Ctrl+C tidak terbaca. Trackpad tetap terkunci. Tablet dan menu bar menampilkan peringatan; buka dengan 5 klik cepat atau dari tablet.
-- Tombol power/Touch ID, menutup lid, dan layar login macOS tidak bisa diblokir. Fitur ini mencegah sentuhan tak sengaja, bukan pengganti lock screen.
-- Uji dulu di Mac Anda tanpa tablet: `swift run -c release tabmon-host --lock-test` (dari Terminal yang sudah punya izin Accessibility). Mac terkunci maksimal 30 detik, kursor bergeser sendiri tiap detik sebagai pengganti tablet, dan Ctrl+C atau 5 klik membuka kunci. Di akhir, ringkasan jumlah event yang diblokir dicetak (isi ketikan tidak pernah dibaca).
+- **Secure Input** (password fields, *Secure Keyboard Entry* in Terminal): while it is active, the Mac's keyboard is **not** locked and Ctrl+C cannot be read. The trackpad stays locked. The tablet and the menu bar show a warning; unlock with 5 quick clicks or from the tablet.
+- The power/Touch ID button, closing the lid, and the macOS login screen cannot be blocked. This feature prevents accidental touches; it does not replace the lock screen.
+- Try it on your Mac first, without the tablet: `swift run -c release tabmon-host --lock-test` (from a Terminal that already has the Accessibility permission). The Mac is locked for at most 30 seconds, the cursor moves by itself every second in place of the tablet, and Ctrl+C or 5 clicks unlock it. At the end, a summary of the number of blocked events is printed (what was typed is never read).
 
-### Mouse & keyboard Bluetooth (dipasangkan ke tablet)
+### Bluetooth mouse & keyboard (paired to the tablet)
 
-Mouse dan keyboard Bluetooth bisa dipasangkan langsung ke tablet. Selama streaming, perangkat itu
-mengontrol Mac di layar TabMon, sama seperti sentuhan.
+A Bluetooth mouse and keyboard can be paired directly to the tablet. While streaming, they
+control the Mac on the TabMon screen, just like touch.
 
-- **Memasangkan:** di panel sambung, ketuk **Mouse & keyboard Bluetooth…**. Layar ini menampilkan perangkat yang sudah terpasang beserta statusnya (**Tersambung / Tidak tersambung**), dengan tombol **Hubungkan**, **Putuskan** dan **Lupakan**. Untuk perangkat baru: nyalakan mode pairing di mouse/keyboard, ketuk **Cari perangkat**, lalu **Pasangkan**. Bila keyboard meminta kode, ketik kode yang muncul lalu tekan Enter. Setelah terpasang, TabMon langsung menyambungkan profil HID-nya.
-- Android 7 hanya memberi hasil pencarian Bluetooth ke aplikasi yang punya izin **Lokasi**. TabMon memintanya saat pertama kali mencari, tetapi tidak membaca lokasi. Android 12+ meminta izin **Perangkat sekitar**.
-- Secara default daftar hanya menampilkan keyboard, mouse, dan perangkat tanpa jenis yang punya nama (kebanyakan mouse Bluetooth LE). Centang **Tampilkan semua jenis perangkat Bluetooth** untuk melihat semuanya.
-- Pairing hanya bisa dari panel sambung, tidak saat streaming: dialog pairing Android menjeda aplikasi, dan aplikasi yang dijeda menghentikan stream.
+- **Pairing:** in the connect panel, tap **Mouse & keyboard Bluetooth…**. This screen lists the devices that are already paired, with their status (**Tersambung / Tidak tersambung**, connected / not connected) and **Hubungkan** (connect), **Putuskan** (disconnect) and **Lupakan** (forget) buttons. For a new device: put the mouse/keyboard in pairing mode, tap **Cari perangkat** (search for devices), then **Pasangkan** (pair). If the keyboard asks for a code, type the code shown and press Enter. Once paired, TabMon connects its HID profile right away.
+- Android 7 only gives Bluetooth scan results to apps that have the **Location** permission. TabMon asks for it the first time it scans, but does not read the location. Android 12+ asks for the **Nearby devices** permission.
+- By default the list only shows keyboards, mice, and devices without a type that have a name (most Bluetooth LE mice). Tick **Tampilkan semua jenis perangkat Bluetooth** (show all kinds of Bluetooth devices) to see everything.
+- Pairing only works from the connect panel, not while streaming: Android's pairing dialog pauses the app, and a paused app stops the stream.
 
-| Perangkat | Yang terjadi di Mac |
+| Device | What happens on the Mac |
 |---|---|
-| Gerakkan mouse | Kursor Mac mengikuti posisi mouse di gambar (absolut, terbatas pada layar TabMon). Panah Android disembunyikan karena kursor Mac sudah tampak di gambar |
-| Klik kiri / kanan, tahan lalu geser | Klik kiri / kanan, drag |
-| Roda mouse | Scroll ±40 pt per takik, di posisi kursor. Roda menjauh = isi bergeser turun, seperti mouse dengan *natural scrolling* mati |
-| Tombol keyboard | Diteruskan satu per satu sebagai tombol Mac: huruf, angka, tanda baca, Return, Tab, Esc, Delete, panah, Home/End/PgUp/PgDn, F1–F12, keypad, dan pengubah (⇧ ⌃ ⌥ ⌘) termasuk kombinasinya. Huruf yang dihasilkan mengikuti layout keyboard di Mac |
+| Moving the mouse | The Mac's cursor follows the mouse position on the picture (absolute, limited to the TabMon screen). The Android pointer is hidden because the Mac's cursor is already visible in the picture |
+| Left / right click, hold and drag | Left / right click, drag |
+| Mouse wheel | Scrolls ±40 pt per notch, at the cursor position. Wheel away from you = the content moves down, like a mouse with *natural scrolling* off |
+| Keyboard keys | Forwarded one by one as Mac keys: letters, digits, punctuation, Return, Tab, Esc, Delete, arrows, Home/End/PgUp/PgDn, F1–F12, keypad, and modifiers (⇧ ⌃ ⌥ ⌘) including their combinations. The characters produced follow the keyboard layout on the Mac |
 
-- **Ctrl ↔ ⌘ ditukar (default aktif):** Android 7 merebut **⌘/Windows + huruf** untuk pintasan aplikasinya sendiri sebelum aplikasi apa pun menerimanya (diuji 2026-12-25: Meta+C membuka Kontak). Karena itu TabMon menukar keduanya: **Ctrl+C di keyboard = ⌘C di Mac**, Ctrl+Shift+← = ⌘⇧←, dan tombol ⌘/Windows menjadi Control. Matikan centang **Tukar Ctrl ↔ ⌘** di layar Bluetooth untuk perilaku apa adanya.
-- Tombol volume dan media keyboard tetap untuk tablet. Saat *compose bar* keyboard virtual terbuka, ketikan keyboard fisik masuk ke kotak itu, bukan langsung ke Mac.
-- Klik di HUD, tombol `⌨`, atau lencana kunci tetap bekerja di tablet. Klik kanan mouse tidak pernah dianggap tombol Back, jadi tidak memutus stream.
-- Butuh host baru untuk keyboard (pesan `INPUT_HARDWARE_KEY`). Host lama tidak mengiklankan fitur ini, jadi tablet tidak mengirim tombol ke sana dan tidak memutus koneksi. Mouse tetap jalan di host lama karena memakai pesan pointer dan scroll yang sudah ada.
-- **Bug ROM SM-T285 (LineageOS 14.1 unofficial `gtexslte`, build 2021-06-11):** `/dev/uhid` dimiliki grup `net_bt_stack`, padahal layanan Bluetooth tidak termasuk grup itu. Akibatnya *semua* mouse/keyboard Bluetooth langsung diputus (`bta_hh_co_open: failed to open uhid, err:Permission denied` di logcat), juga dari Pengaturan Android. Setelah beberapa percobaan gagal, Android juga kehabisan slot HID (`exceeded the maximum supported HID device number 8`) sampai Bluetooth dimatikan dan dinyalakan lagi. TabMon kini mengenali penolakan instan ini dan menjelaskannya. Perbaikan di tablet (sekali, butuh **Opsi pengembang → Akses root → Hanya ADB**): `adb root`, lalu `chown system:bluetooth /dev/uhid`, plus skrip `/system/etc/init/tabmon-uhid.rc` yang mengulangnya setiap boot (dipasang 2026-12-25).
-- Kalau **Hubungkan** tidak tersedia di Android tertentu (API tersembunyi berubah), TabMon menawarkan membuka **Pengaturan Bluetooth Android**.
+- **Ctrl ↔ ⌘ swapped (on by default):** Android 7 grabs **⌘/Windows + letter** for its own app shortcuts before any app receives it (tested 2026-12-25: Meta+C opened Contacts). That is why TabMon swaps the two: **Ctrl+C on the keyboard = ⌘C on the Mac**, Ctrl+Shift+← = ⌘⇧←, and the ⌘/Windows key becomes Control. Untick **Tukar Ctrl ↔ ⌘** (swap Ctrl ↔ ⌘) on the Bluetooth screen to send the keys as they are.
+- The keyboard's volume and media keys stay with the tablet. While the virtual keyboard's *compose bar* is open, typing on the physical keyboard goes into that box, not straight to the Mac.
+- Clicks on the HUD, the `⌨` button, or the lock badge still work on the tablet. A right mouse click is never treated as the Back button, so it does not end the stream.
+- The keyboard needs a new host (the `INPUT_HARDWARE_KEY` message). Older hosts do not advertise this feature, so the tablet does not send them keys and does not break the connection. The mouse still works on older hosts because it uses the existing pointer and scroll messages.
+- **SM-T285 ROM bug (unofficial LineageOS 14.1 `gtexslte`, build 2021-06-11):** `/dev/uhid` is owned by the `net_bt_stack` group, but the Bluetooth service is not in that group. As a result *every* Bluetooth mouse/keyboard is disconnected immediately (`bta_hh_co_open: failed to open uhid, err:Permission denied` in logcat), also from Android's Settings. After several failed attempts, Android also runs out of HID slots (`exceeded the maximum supported HID device number 8`) until Bluetooth is turned off and on again. TabMon now recognises this instant rejection and explains it. The fix on the tablet (once, needs **Developer options → Root access → ADB only**): `adb root`, then `chown system:bluetooth /dev/uhid`, plus a `/system/etc/init/tabmon-uhid.rc` script that repeats it on every boot (installed 2026-12-25).
+- If **Hubungkan** is not available on a particular Android version (the hidden API changed), TabMon offers to open Android's Bluetooth settings (**Pengaturan Bluetooth Android**).
 
-### Kontrol penuh Mac (mouse & keyboard Bluetooth mengontrol seluruh Mac)
+### Full Mac control (the Bluetooth mouse & keyboard control the whole Mac)
 
-Dengan daemon kecil `tabmon-inputd` di tablet, mouse dan keyboard Bluetooth yang dipasangkan ke tablet
-mengontrol **seluruh Mac** selama streaming, bukan hanya layar TabMon. Kursornya hanya satu, yaitu kursor
-macOS: mouse Bluetooth dan trackpad MacBook menggerakkan kursor yang sama, dan kursor bebas pindah antara
-layar tablet dan layar MacBook.
+With the small `tabmon-inputd` daemon on the tablet, a Bluetooth mouse and keyboard paired to the tablet
+control **the whole Mac** while streaming, not just the TabMon screen. There is only one cursor, the macOS
+cursor: the Bluetooth mouse and the MacBook trackpad move the same cursor, and the cursor moves freely between
+the tablet screen and the MacBook screen.
 
-- **Pasang sekali** (butuh **Opsi pengembang → Akses root → Hanya ADB** saat memasang; sesudahnya root boleh dimatikan lagi, init menjalankan daemon setiap boot):
+- **Install once** (needs **Developer options → Root access → ADB only** while installing; afterwards root may be turned off again, as init starts the daemon on every boot):
   ```bash
-  bash android-app/tools/install-inputd.sh             # build (NDK), pasang, jalankan
-  bash android-app/tools/install-inputd.sh --uninstall # hentikan dan hapus
+  bash android-app/tools/install-inputd.sh             # build (NDK), install, start
+  bash android-app/tools/install-inputd.sh --uninstall # stop and remove
   ```
-  Skrip ini juga memasang ulang perbaikan `/dev/uhid` di atas.
-- **Cara kerja:** daemon membaca mouse/keyboard Bluetooth dan USB dari `/dev/input`. Hanya selama TabMon streaming dan berada di depan, daemon *mengambil alih* perangkat itu (`EVIOCGRAB`): panah Android hilang dan Android tidak menerima tombolnya. Gerakan relatif dikirim ke host (`INPUT_MOUSE_REL`), dan host menggerakkan kursor macOS dari posisinya saat itu dengan akselerasi ala macOS, dibatasi pada semua layar. Begitu streaming berhenti, aplikasi ke background, atau Kontrol penuh dimatikan, perangkat langsung kembali menjadi mouse/keyboard tablet dan tombol yang masih ditahan dilepas.
-- Daemon berjalan sebagai `system:input`, bukan root, dan hanya menerima koneksi dari uid aplikasi TabMon (socket abstrak `@tabmon-input`).
-- **Pengaturan** di layar **Mouse & keyboard Bluetooth…** → bagian **Kontrol penuh Mac**: status daemon dan perangkat yang terdeteksi, centang **Mouse & keyboard Bluetooth mengontrol seluruh Mac** (default aktif), dan **Tukar Ctrl ↔ ⌘ di mode ini** (default mati). Android tidak lagi melihat tombolnya, jadi ⌘C dkk. langsung sampai ke Mac tanpa ditukar; nyalakan tukar hanya untuk keyboard PC yang tombol Ctrl-nya ingin dipakai sebagai ⌘. HUD menampilkan `BT: Mac penuh (n)` saat aktif.
-- Klik kiri/kanan/tengah, tombol Back/Forward mouse, roda vertikal dan horizontal (mengikuti setelan *natural scrolling* Mac), dan semua tombol keyboard termasuk kombinasi pengubah diteruskan. Caps Lock menjadi status pengubah.
-- Butuh host baru (fitur `mouseRelative`). Di host lama atau tanpa daemon, TabMon otomatis kembali ke mode di atas (mouse terbatas pada layar TabMon).
-- **Batasan:** selama diambil alih, tombol volume dan media keyboard Bluetooth tidak sampai ke tablet, dan keyboard fisik tidak bisa mengetik ke *compose bar* keyboard virtual. Tombol volume di badan tablet tetap jalan. Lewat Wi-Fi, gerakan kursor mengikuti latensi jaringan (biasanya beberapa ms di LAN).
+  The script also reinstalls the `/dev/uhid` fix above.
+- **How it works:** the daemon reads Bluetooth and USB mice/keyboards from `/dev/input`. Only while TabMon is streaming and in the foreground does the daemon *take over* those devices (`EVIOCGRAB`): the Android pointer disappears and Android does not receive their keys. Relative motion is sent to the host (`INPUT_MOUSE_REL`), and the host moves the macOS cursor from its current position with macOS-style acceleration, kept within all the displays. As soon as streaming stops, the app goes to the background, or Full control is turned off, the devices go straight back to being the tablet's mouse/keyboard and any keys still held down are released.
+- The daemon runs as `system:input`, not root, and only accepts connections from the TabMon app's uid (abstract socket `@tabmon-input`).
+- **Settings** on the **Mouse & keyboard Bluetooth…** screen → the **Kontrol penuh Mac** (full Mac control) section: the daemon status and the detected devices, the **Mouse & keyboard Bluetooth mengontrol seluruh Mac** (the Bluetooth mouse & keyboard control the whole Mac; on by default) checkbox, and **Tukar Ctrl ↔ ⌘ di mode ini** (swap Ctrl ↔ ⌘ in this mode; off by default). Android no longer sees the keys, so ⌘C and the like reach the Mac directly without swapping; turn the swap on only for a PC keyboard whose Ctrl key you want to use as ⌘. The HUD shows `BT: Mac penuh (n)` (full Mac) while it is active.
+- Left/right/middle click, the mouse's Back/Forward buttons, vertical and horizontal wheels (following the Mac's *natural scrolling* setting), and all keyboard keys including modifier combinations are forwarded. Caps Lock becomes a modifier state.
+- Needs a new host (the `mouseRelative` feature). On an older host or without the daemon, TabMon falls back to the mode above automatically (the mouse is limited to the TabMon screen).
+- **Limitations:** while the devices are taken over, the Bluetooth keyboard's volume and media keys do not reach the tablet, and the physical keyboard cannot type into the virtual keyboard's *compose bar*. The volume buttons on the tablet itself still work. Over Wi-Fi, cursor motion follows the network latency (usually a few ms on a LAN).
 
-### File & Terminal (file Home Mac dan terminal Mac dari tablet)
+### File & Terminal (the Mac's Home files and a Mac terminal from the tablet)
 
-Selama streaming, **ketuk tiga jari** untuk membuka menu, lalu pilih **File & Terminal**. Layar Mac diganti
-halaman berisi file manager folder Home Mac dan terminal yang tersambung ke shell Mac. Selama halaman ini
-terbuka, video dijeda supaya hemat baterai dan bandwidth, tetapi koneksinya tetap hidup. **← Layar Mac**
-(atau tombol Back) mengembalikan layar Mac.
+While streaming, **tap with three fingers** to open the menu, then choose **File & Terminal**. The Mac screen is replaced by
+a page with a file manager for the Mac's Home folder and a terminal connected to a Mac shell. While this page
+is open, video is paused to save battery and bandwidth, but the connection stays alive. **← Layar Mac** (back to the Mac screen)
+or the Back button brings the Mac screen back.
 
-- **Izin di Mac:** fitur ini **mati secara default**. Nyalakan **Izinkan file & terminal dari tablet** di menu
-  TabMon (CLI: `tabmon-host --remote-access`). Hanya tablet yang **tersimpan di Mac** (sudah pairing) yang dilayani,
-  lewat semua jalur (LAN, Remote, WSS). Mematikan switch langsung menutup transfer dan shell yang berjalan.
-- **File:** jelajah Home (folder dulu, lalu nama; centang **Tersembunyi** untuk dotfile), **unduh** ke tablet
-  (pilih lokasi simpan), **unggah** satu atau beberapa file dari tablet (nama yang sudah ada tidak ditimpa, jadi
-  `nama 2.ext`), **folder baru**, **ganti nama**, **hapus** (masuk ke **Trash** Mac, bisa dikembalikan), dan **buka di
-  Mac** (membuka file dengan aplikasi default Mac). Tahan sebuah item untuk menu lengkapnya.
-  - Semuanya dibatasi pada folder Home. Path `..`, path absolut, dan symlink yang menunjuk ke luar Home ditolak,
-    dan symlink seperti itu tidak ditampilkan.
-  - Transfer berjalan per 48 KiB dengan jendela 8 potongan dan bisa dibatalkan. Unggahan ditulis ke file
-    sementara lalu dipindahkan saat selesai, jadi unggahan yang putus tidak meninggalkan file setengah jadi.
-- **Terminal:** shell login `zsh` penuh di *pty* (emulator Termux), jadi `vim`, `htop`, `less`, `ssh`, dan warna
-  berjalan. Ada baris tombol ESC, TAB, CTRL, ALT, panah, HOME/END, PGUP/PGDN, ^C, simbol, **Tempel**, **Salin layar**,
-  ukuran huruf A−/A+, ⌨ (keyboard), dan **Shell baru**. Keyboard Bluetooth mengetik langsung ke terminal.
-  - **Jendela dan split** seperti iTerm2. Tab di atas terminal adalah jendela: **+** membuka jendela baru, ketuk tab
-    untuk pindah, tahan tab untuk menutup jendela beserta shell-nya. **Split kanan** dan **Split bawah** membagi panel
-    aktif, dan garis pembatasnya bisa digeser. **Tutup panel** menutup panel aktif beserta shell-nya; `exit` juga
-    menutup panelnya. Panel aktif bergaris hijau, dan mengetuk panel lain memindahkan keyboard ke sana. Judul tab
-    mengikuti folder kerja shell, dan `·2` berarti jendela itu berisi 2 panel.
-  - Tiap panel adalah shell sendiri di Mac, paling banyak **16** per tablet. Mac yang masih memakai TabMon lama hanya
-    melayani satu panel: panel lain ditutup saat tersambung, dan tombol split meminta TabMon di Mac diperbarui.
-  - Pintasan keyboard Bluetooth: **⌘** atau **Ctrl+Alt** ditambah D (split kanan), ⇧D (split bawah), T (jendela baru),
-    W (tutup panel), `[` `]` (panel sebelumnya/berikutnya), ⇧`[` ⇧`]` (jendela sebelumnya/berikutnya), 1–9
-    (jendela ke-n). Android baru menahan ⌘+huruf untuk dirinya sendiri, jadi di sana pakai Ctrl+Alt.
-  - Di Android 11 ke atas, halaman berhenti di atas keyboard layar, jadi semua panel dan baris tombol tetap terlihat.
-    Di Android yang lebih lama, keyboard layar masih menutupi bagian bawah terminal.
-  - **Warna seperti iTerm2:** latar, teks, kursor, dan 16 warna ANSI diambil dari profil default iTerm2 di Mac. Kalau
-    profil itu memakai warna terpisah untuk mode terang dan gelap, yang dipakai adalah warna untuk mode macOS saat
-    tablet tersambung. Warna dibaca ulang setiap kali tablet tersambung. Tanpa iTerm2, terminal memakai warna bawaannya.
-  - Shell **tetap hidup 10 menit** saat koneksi putus. Begitu tersambung lagi, setiap panel kembali ke shell-nya dan
-    layarnya diputar ulang. Shell yang tidak lagi dipegang tablet (misalnya setelah TabMon ditutup dari Recents)
-    diakhiri saat tablet tersambung lagi. Shell ditutup bila switch dimatikan, tablet lain tersambung, atau host
-    berhenti.
-  - Shell berjalan sebagai user Mac dengan environment bersih (`HOME`, `USER`, `PATH`, `TERM=xterm-256color`, …).
-    Tidak ada variabel lain dari host, termasuk token, yang ikut terbawa.
+- **Permission on the Mac:** this feature is **off by default**. Turn on **Izinkan file & terminal dari tablet** (allow files & terminal
+  from the tablet) in the TabMon menu (CLI: `tabmon-host --remote-access`). Only tablets **saved on the Mac** (already paired) are served,
+  over every path (LAN, Remote, WSS). Turning the switch off closes running transfers and shells immediately.
+- **Files:** browse Home (folders first, then by name; tick **Tersembunyi** (hidden) for dotfiles), download to the tablet
+  (**Unduh ke tablet**, then choose where to save), upload one or more files from the tablet (**Unggah**; existing names are not
+  overwritten, so you get `name 2.ext`), new folder (**Folder baru**), rename (**Ganti nama**), delete (**Hapus**: it goes to the
+  Mac's **Trash** and can be restored), and open on the Mac (**Buka di Mac**, which opens the file with the Mac's default app).
+  Hold an item for its full menu.
+  - Everything is confined to the Home folder. `..` paths, absolute paths, and symlinks pointing outside Home are refused,
+    and such symlinks are not shown.
+  - Transfers run in 48 KiB chunks with a window of 8 chunks and can be cancelled. Uploads are written to a temporary file
+    and moved into place when finished, so an interrupted upload never leaves a half-written file.
+- **Terminal:** a full `zsh` login shell in a *pty* (Termux emulator), so `vim`, `htop`, `less`, `ssh`, and colours
+  work. There is a key row with ESC, TAB, CTRL, ALT, arrows, HOME/END, PGUP/PGDN, ^C, symbols, **Tempel** (paste), **Salin layar**
+  (copy screen), font size A−/A+, ⌨ (keyboard), and **Shell baru** (new shell). A Bluetooth keyboard types straight into the terminal.
+  - **Windows and splits** as in iTerm2. The tabs above the terminal are windows: **+** opens a new window, tap a tab
+    to switch, hold a tab to close the window and its shells. **Split kanan** (split right) and **Split bawah** (split down)
+    divide the active pane, and the divider can be dragged. **Tutup panel** (close pane) closes the active pane and its shell;
+    `exit` also closes its pane. The active pane has a green outline, and tapping another pane moves the keyboard there. Tab
+    titles follow the shell's working folder, and `·2` means that window holds 2 panes.
+  - Each pane is its own shell on the Mac, at most **16** per tablet. A Mac still running an older TabMon only
+    serves one pane: the other panes are closed on connecting, and the split buttons ask for TabMon on the Mac to be updated.
+  - Bluetooth keyboard shortcuts: **⌘** or **Ctrl+Alt** plus D (split right), ⇧D (split down), T (new window),
+    W (close pane), `[` `]` (previous/next pane), ⇧`[` ⇧`]` (previous/next window), 1–9
+    (the n-th window). Newer Android versions keep ⌘+letter for themselves, so use Ctrl+Alt there.
+  - On Android 11 and later, the page stops above the on-screen keyboard, so all panes and the key row stay visible.
+    On older Android versions, the on-screen keyboard still covers the bottom of the terminal.
+  - **iTerm2 colours:** the background, text, cursor, and 16 ANSI colours are taken from the default iTerm2 profile on the Mac. If
+    that profile uses separate colours for light and dark mode, the colours for the macOS mode at the moment the
+    tablet connects are used. The colours are read again every time the tablet connects. Without iTerm2, the terminal uses its built-in colours.
+  - Shells **stay alive for 10 minutes** when the connection drops. As soon as the tablet reconnects, each pane goes back to its shell and
+    its screen is replayed. Shells the tablet no longer holds (for example after TabMon was closed from Recents)
+    are ended when the tablet reconnects. Shells are closed when the switch is turned off, another tablet connects, or the host
+    stops.
+  - Shells run as the Mac user with a clean environment (`HOME`, `USER`, `PATH`, `TERM=xterm-256color`, …).
+    No other variables from the host, tokens included, are carried over.
 
-## Diagnostik
+## Diagnostics
 
-- **`tabmon-host --test-pattern`**: mengirim pola bergerak sintetis.
-  - Tidak ada layar virtual, tidak ada rekam layar, dan tidak ada pertanyaan Extend dari macOS.
-  - Cocok untuk menguji Wi-Fi, decoder, dan latensi tablet tanpa izin Screen Recording.
-  - Izin Local Network tetap perlu untuk UDP.
-- **`bash android-app/smoke.sh <ip-mac> [port] [pin] [detik] [udp|tcp] [out.h264]`**: klien uji dari komputer yang memakai kode jaringan aplikasi.
-  - Melaporkan waktu autentikasi, fps, bitrate, frame pertama, celah UDP, dan RTT.
-  - Tablet yang sedang tersambung membuat klien kedua ditolak BUSY selama 4 detik terakhir masih aktif.
-- **`adb logcat -s TabMon`**: baris HUD setiap 5 detik, cocok untuk uji panjang.
-- **`bash android-app/tools/decoder-probe.sh`**: mengukur berapa frame yang ditahan decoder tablet.
-  - Memakai stream sintetis dari `tabmon-host --selftest-encode`.
-  - Hasil di SM-T285: frame N baru keluar setelah frame N+1 masuk, apa pun isi SPS-nya (level, `max_dec_frame_buffering`, POC type 2 sudah dicoba).
-- **Uji sentuh tanpa menyentuh macOS:** jalankan `tabmon-host --test-pattern`, lalu sambungkan tablet.
-  - Dalam mode ini sentuhan hanya dicatat di log host (`Sentuhan (uji, tidak dikirim ke macOS): …`), jadi tidak perlu izin Accessibility.
-  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,TAHAN|wheel:X,Y,N|rclick:X,Y|combo]` memainkan gerakan satu sampai tiga jari sebagai event layar sentuh sungguhan. `adb shell input` hanya punya satu jari. `wheel`, `rclick` dan `combo` meniru mouse dan keyboard Bluetooth (roda mouse, klik kanan, Ctrl+C dan Ctrl+Shift+← dengan pengubah ditahan); dengan host `--test-pattern` hasilnya terbaca sebagai baris `keyboard fisik …` di log host, tanpa isi ketikan.
-  - `bash android-app/tools/fake-bt-input.sh` (butuh adb root) membuat mouse + keyboard Bluetooth palsu lewat `uinput` dan memainkan skrip tetap: gerak, klik kiri/kanan/tengah, Back, roda, Meta+C, Ctrl+Shift+←. Dengan host `--test-pattern` dan Kontrol penuh aktif, log host menampilkan baris `mouse fisik …`, `roda mouse fisik …` dan `keyboard fisik …`, tanpa menggerakkan Mac.
-- **Kabel USB (tanpa Wi-Fi / latensi paling stabil):**
-  1. Nyalakan **USB debugging** di SM-T285 dan colokkan kabel USB ke Mac (pastikan `adb` terpasang di Android SDK / Homebrew).
-  2. Di `TabMon.app`, nyalakan switch **Kabel USB (adb reverse)** (sebelum menekan switch utama) — atau via CLI: `tabmon-host --usb` (tambahkan `--usb-serial <serial>` bila lebih dari 1 perangkat adb terhubung).
-  3. Status **USB** berubah menjadi `Siap · SM-T285 (127.0.0.1:47910)` dan segmen QR **`USB`** otomatis tersedia.
-  4. Di tablet, ketuk tombol **Kabel USB** lalu masukkan PIN (atau ketuk **Scan QR** dan arahkan ke tab `USB`). Transport otomatis dikunci ke **TCP** langsung lewat `adb reverse` (`~1 ms`), sedangkan mode `LAN`, `VPN`, dan `WSS` tetap berfungsi seperti biasa.
-- **Unit test:**
-  - `cd mac-host && swift test` (142 test, termasuk 4 test protokol kamera, 4 test mode kabel USB, 13 test filter kunci Mac, 3 test swipe mengikuti jari, dan 4 test pengenal Space bergeser);
-  - `bash android-app/test.sh` (117 test): 29 test protokol/reassembler, 1 test protokol kamera, 9 test loopback klien (termasuk sesi WebSocket), 52 test pengenal gerakan sentuh (termasuk 10 test zoom cubit & anti-bentrok scroll dan 5 test swipe mengikuti jari), 3 test decoder IMA-ADPCM, 5 test host tersimpan, 7 test WebSocket RFC 6455, 2 test QR payload (`lan`, `remote`, `wss`, `usb`), 6 test pairing perangkat, dan 3 test geser layar di balik keyboard.
+- **`tabmon-host --test-pattern`**: sends a synthetic moving pattern.
+  - No virtual display, no screen recording, and no Extend question from macOS.
+  - Good for testing the Wi-Fi, the decoder, and the tablet's latency without the Screen Recording permission.
+  - The Local Network permission is still needed for UDP.
+- **`bash android-app/smoke.sh <mac-ip> [port] [pin] [seconds] [udp|tcp] [out.h264]`**: a test client, run from a computer, that uses the app's networking code.
+  - Reports the authentication time, fps, bitrate, first frame, UDP gaps, and RTT.
+  - While a tablet is connected and has been active within the last 4 seconds, a second client is refused with BUSY.
+- **`adb logcat -s TabMon`**: a HUD line every 5 seconds, good for long tests.
+- **`bash android-app/tools/decoder-probe.sh`**: measures how many frames the tablet's decoder holds back.
+  - Uses a synthetic stream from `tabmon-host --selftest-encode`.
+  - Result on the SM-T285: frame N only comes out after frame N+1 goes in, whatever the SPS contains (level, `max_dec_frame_buffering`, and POC type 2 were tried).
+- **Touch testing without touching macOS:** run `tabmon-host --test-pattern`, then connect the tablet.
+  - In this mode touches are only written to the host log (`Sentuhan (uji, tidak dikirim ke macOS): …`, i.e. touch (test, not sent to macOS)), so the Accessibility permission is not needed.
+  - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,HOLD|wheel:X,Y,N|rclick:X,Y|combo]` plays one- to three-finger gestures as real touchscreen events. `adb shell input` only has one finger. `wheel`, `rclick` and `combo` imitate a Bluetooth mouse and keyboard (mouse wheel, right click, Ctrl+C and Ctrl+Shift+← with the modifiers held); with a `--test-pattern` host the result shows up as `keyboard fisik …` (physical keyboard) lines in the host log, without what was typed.
+  - `bash android-app/tools/fake-bt-input.sh` (needs adb root) creates a fake Bluetooth mouse + keyboard through `uinput` and plays a fixed script: movement, left/right/middle click, Back, wheel, Meta+C, Ctrl+Shift+←. With a `--test-pattern` host and Full control on, the host log shows `mouse fisik …`, `roda mouse fisik …` and `keyboard fisik …` lines, without moving the Mac.
+- **USB cable (no Wi-Fi / the most stable latency):**
+  1. Turn on **USB debugging** on the SM-T285 and plug the USB cable into the Mac (make sure `adb` is installed, from the Android SDK / Homebrew).
+  2. In `TabMon.app`, turn on the **Kabel USB (adb reverse)** (USB cable) switch (before pressing the main switch) — or via the CLI: `tabmon-host --usb` (add `--usb-serial <serial>` if more than 1 adb device is connected).
+  3. The **USB** status changes to `Siap · SM-T285 (127.0.0.1:47910)` (ready) and the **`USB`** QR segment becomes available automatically.
+  4. On the tablet, tap the **Kabel USB** button and enter the PIN (or tap **Scan QR** and point it at the `USB` tab). The transport is locked to **TCP** automatically, directly over `adb reverse` (`~1 ms`), while the `LAN`, `VPN`, and `WSS` modes keep working as usual.
+- **Unit tests:**
+  - `cd mac-host && swift test` (142 tests, including 4 camera protocol tests, 4 USB cable mode tests, 13 Mac lock filter tests, 3 finger-following swipe tests, and 4 sliding-Space detector tests);
+  - `bash android-app/test.sh` (117 tests): 29 protocol/reassembler tests, 1 camera protocol test, 9 client loopback tests (including the WebSocket session), 52 touch gesture recogniser tests (including 10 pinch zoom & scroll anti-conflict tests and 5 finger-following swipe tests), 3 IMA-ADPCM decoder tests, 5 saved host tests, 7 RFC 6455 WebSocket tests, 2 QR payload tests (`lan`, `remote`, `wss`, `usb`), 6 device pairing tests, and 3 tests for sliding the screen behind the keyboard.
 
-## Tuning Wi-Fi
+## Wi-Fi tuning
 
-SM-T285 hanya mendukung Wi-Fi **2.4 GHz** (802.11 b/g/n). Wi-Fi menyumbang jitter terbesar setelah decoder.
+The SM-T285 only supports **2.4 GHz** Wi-Fi (802.11 b/g/n). After the decoder, the Wi-Fi contributes the most jitter.
 
-1. **Matikan AWDL di Mac selama memakai TabMon:** `sudo ifconfig awdl0 down`.
-   - AWDL melayani AirDrop, Handoff, Universal Control dan Sidecar. Selama aktif, ia berpindah kanal secara berkala dan memicu jeda Wi-Fi puluhan sampai ratusan milidetik.
-   - Host menampilkan tip ini bila AWDL aktif.
-   - AWDL menyala lagi otomatis saat fitur-fitur itu dipakai atau setelah restart; untuk menyalakannya manual: `sudo ifconfig awdl0 up`.
-2. Bila router dual-band, sambungkan **Mac ke 5 GHz** dan tablet ke 2.4 GHz di router yang sama, supaya Mac tidak ikut memakai airtime 2.4 GHz.
-3. Di router:
-   - pilih kanal 2.4 GHz yang sepi (1, 6, atau 11) dengan lebar 20 MHz;
-   - aktifkan **WMM**, karena host menandai video dengan DSCP EF;
-   - matikan *AP isolation*.
-4. Dekatkan tablet ke router, dan matikan Bluetooth tablet bila tidak dipakai (berbagi radio 2.4 GHz).
-5. **Tetap di 60 fps.** Decoder menahan satu frame, jadi di 60 fps tahanan itu 16,7 ms, sedangkan di 30 fps 33 ms. Turunkan bitrate bila `hilang` sering naik.
-6. Bila decoder kewalahan (`input penuh` naik, `tampil` < 60), coba resolusi lebih kecil, misalnya `--width 1024 --height 640`. Gambar akan diperbesar ke layar tablet dan sedikit lebih lembut. Opsi ini belum diuji di perangkat.
+1. **Turn off AWDL on the Mac while using TabMon:** `sudo ifconfig awdl0 down`.
+   - AWDL serves AirDrop, Handoff, Universal Control and Sidecar. While it is active, it hops channels periodically and causes Wi-Fi stalls of tens to hundreds of milliseconds.
+   - The host shows this tip when AWDL is active.
+   - AWDL turns back on by itself when those features are used or after a restart; to turn it on by hand: `sudo ifconfig awdl0 up`.
+2. If the router is dual-band, connect the **Mac to 5 GHz** and the tablet to 2.4 GHz on the same router, so that the Mac does not use 2.4 GHz airtime too.
+3. On the router:
+   - choose a quiet 2.4 GHz channel (1, 6, or 11) with a 20 MHz width;
+   - enable **WMM**, because the host marks video with DSCP EF;
+   - turn off *AP isolation*.
+4. Keep the tablet close to the router, and turn off the tablet's Bluetooth when it is not in use (it shares the 2.4 GHz radio).
+5. **Stay at 60 fps.** The decoder holds one frame, so at 60 fps that hold is 16.7 ms, while at 30 fps it is 33 ms. Lower the bitrate if `hilang` (lost) keeps rising.
+6. If the decoder is overwhelmed (`input penuh` rises, `tampil` < 60), try a smaller resolution, for example `--width 1024 --height 640`. The picture is scaled up to the tablet screen and looks slightly softer. This option has not been tested on a device yet.
 
-## Memakai dari Jaringan Berbeda (Remote / Antar Negara)
+## Using it from a different network (remote / across countries)
 
-TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enkripsi** agar ringan di SM-T285. Karena itu:
-- **Lintas subnet / VLAN lokal:** tidak perlu VPN. Isi IP Mac secara manual (atau pilih dari **Host tersimpan**). Jika router memblokir UDP lintas subnet, tablet otomatis pindah ke TCP.
-- **Lewat internet / antar negara (tanpa VPS):** gunakan **ZeroTier Personal** (gratis s/d 10 perangkat pribadi, 1 jaringan, *NAT traversal* otomatis + E2EE bawaan):
-  1. Buat akun gratis di `my.zerotier.com` dan buat 1 jaringan (catat **Network ID** 16 digit).
-  2. Di Mac: pasang ZeroTier, join Network ID, lalu setujui (*Authorize*) di dashboard. Alamat IP ZeroTier otomatis muncul di baris **VPN** pada `TabMon.app` dan banner CLI `tabmon-host`.
-  3. Di **SM-T285 (Android 7.1.2 / API 25):** pasang **ZeroTier One v1.12.x** (rilis terbaru v1.14+/v1.16+ sudah mewajibkan Android 8.0 / API 26+). Join Network ID yang sama, lalu *Authorize* di dashboard.
-     - *Catatan keamanan:* `v1.12.x` adalah rilis lama yang tidak lagi mendapat update keamanan terbaru.
-  4. Jalankan host dengan `--remote` (dan opsional `TABMON_SECRET="passphrase-panjang-12+-karakter"` atau tombol **PIN / Kunci…** di `TabMon.app`).
-  5. Di tablet, centang **Mode Remote (VPN / lintas jaringan)**, masukkan IP ZeroTier Mac, simpan ke **Host tersimpan**, masukkan secret, lalu hubungkan.
-- **Alternatif lebih baru (jika punya IP publik/IPv6 rumah atau VPS kecil):** gunakan **WireGuard resmi**, karena masih mendukung penuh **Android 7.0 (API 24+)** dan terus mendapat update keamanan. *(Tailscale & NetBird resmi saat ini wajib Android 8.0 / API 26+.)*
-- **Cloudflare Tunnel (`WSS :443`, untuk Wi-Fi publik ketat yang memblokir VPN/UDP seperti `STARBUCKS WIFI`):**
-  1. Pasang `cloudflared` di Mac: `brew install cloudflared`. *(Tablet SM-T285 tidak perlu aplikasi VPN apa pun.)*
-  2. **Quick Tunnel** (tanpa akun/domain Cloudflare; URL berubah setiap start):
-     - Di `TabMon.app`: matikan switch utama → nyalakan **Cloudflare Tunnel (WSS :443)** → nyalakan lagi switch utama. Salin **URL `wss://…trycloudflare.com`** dan passphrase 16 karakter yang tampil di popover.
-     - Atau via CLI: `.build/release/tabmon-host --tunnel` (tambahkan `TABMON_SECRET="passphrase-12+-karakter"` bila ingin passphrase tetap).
-  2b. **Alamat tetap tanpa domain (relay workers.dev, disarankan untuk Quick Tunnel):** URL Quick Tunnel berubah setiap TabMon di Mac dimulai ulang. Relay ini memberi tablet satu alamat yang tidak berubah.
-     - Sekali saja, di akun Cloudflare gratis: `npm i -g wrangler && wrangler login`, lalu `bash cloudflare-relay/deploy.sh`. Skrip ini memasang Worker kecil `tabmon-relay-<acak>` dan menulis `~/Library/Application Support/TabMon/tunnel-relay.json` (izin 0600, berisi alamat relay dan token pendaftaran yang tidak pernah dicetak).
-     - Setiap kali Quick Tunnel siap, `TabMon.app` / `tabmon-host --tunnel` mendaftarkan hostname trycloudflare.com yang baru ke relay. Popover, QR, dan log lalu menampilkan **`wss://tabmon-relay-….workers.dev`**, bukan URL trycloudflare.
-     - Di tablet, scan QR **WSS** (atau isi alamat relay) **sekali**. Setelah itu Mac boleh keluar, restart, atau berganti jaringan: tablet yang sudah tersimpan tersambung lagi lewat alamat yang sama, tanpa scan ulang. Passphrase juga tidak perlu diisi lagi karena tablet sudah tersimpan sebagai perangkat.
-     - Relay hanya meneruskan WebSocket. Pairing TabMon (passphrase ≥ 12 karakter atau kunci perangkat) tetap menjaga sesi. Satu relay melayani satu Mac. Kalau relay tidak bisa dihubungi, host mencoba 4 kali lalu menampilkan URL trycloudflare biasa sebagai cadangan.
-     - Cek: `curl https://<alamat-relay>/_tabmon/health`. Ganti token: `deploy.sh --new-token`. Hapus: `deploy.sh --remove`.
-  3. **Named Tunnel** (domain sendiri di Cloudflare; URL tetap untuk *Host tersimpan*):
-     - Via token: `export CLOUDFLARED_TUNNEL_TOKEN="..."` lalu jalankan `tabmon-host --tunnel-token-env` (atau buka `TabMon.app` dengan env tersebut). Token diteruskan lewat env `TUNNEL_TOKEN` ke child process, tidak pernah lewat argumen CLI atau `UserDefaults`.
-     - Via config lokal (`~/.cloudflared/config.yml`): `tabmon-host --tunnel-name <nama-tunnel>`.
-     - Via `cloudflared` manual terpisah: `tabmon-host --tunnel-url wss://tabmon.domainanda.com`.
-  4. Di **SM-T285**, isi URL `wss://...` langsung di kolom alamat (aplikasi otomatis mengunci transport ke **TCP + TLS**, `Mode Remote`, default `30 fps / 1 Mbps`, audio mati, dan meminta **Passphrase Tunnel ≥ 12 karakter**).
-  5. **Catatan keamanan & *fair use*:** listener WebSocket hanya mengikat `127.0.0.1:47911` (tanpa Bonjour), PIN 6 digit ditolak, `ws://` non-loopback ditolak, dan *keepalive* `PING` dikirim tiap 2 detik (aman di bawah timeout 100 detik Cloudflare). Jaga bitrate ringan (`0,5–1 Mbps`) sesuai kebijakan *fair use* Cloudflare dan patuhi kebijakan Wi-Fi yang digunakan.
-- **Ekspektasi latensi antar negara:** umumnya **120–300 ms** (RTT internet + ~45 ms decode SM-T285); cocok untuk terminal, dokumen, dashboard, dan kontrol ringan pada **15–30 fps / 0,5–1 Mbps**.
+TabMon itself sends video, audio, touches, and keystrokes **without encryption**, to stay light on the SM-T285. Therefore:
+- **Across subnets / local VLANs:** no VPN needed. Enter the Mac's IP by hand (or pick it from **Host tersimpan**). If the router blocks UDP between subnets, the tablet switches to TCP by itself.
+- **Over the internet / across countries (no VPS):** use **ZeroTier Personal** (free for up to 10 personal devices, 1 network, automatic *NAT traversal* + built-in E2EE):
+  1. Create a free account at `my.zerotier.com` and create 1 network (note the 16-digit **Network ID**).
+  2. On the Mac: install ZeroTier, join the Network ID, then approve it (*Authorize*) in the dashboard. The ZeroTier IP address appears automatically on the **VPN** row in `TabMon.app` and in the `tabmon-host` CLI banner.
+  3. On the **SM-T285 (Android 7.1.2 / API 25):** install **ZeroTier One v1.12.x** (the latest releases, v1.14+/v1.16+, require Android 8.0 / API 26+). Join the same Network ID, then *Authorize* it in the dashboard.
+     - *Security note:* `v1.12.x` is an old release that no longer gets the latest security updates.
+  4. Run the host with `--remote` (and optionally `TABMON_SECRET="long-passphrase-12+-characters"` or the **PIN / Kunci…** (PIN / key) button in `TabMon.app`).
+  5. On the tablet, tick **Mode Remote (VPN / lintas jaringan)**, enter the Mac's ZeroTier IP, save it to **Host tersimpan**, enter the secret, then connect.
+- **A newer alternative (if you have a public IP/IPv6 at home or a small VPS):** use the **official WireGuard** app, because it still fully supports **Android 7.0 (API 24+)** and keeps getting security updates. *(The official Tailscale & NetBird apps currently require Android 8.0 / API 26+.)*
+- **Cloudflare Tunnel (`WSS :443`, for strict public Wi-Fi that blocks VPN/UDP, such as `STARBUCKS WIFI`):**
+  1. Install `cloudflared` on the Mac: `brew install cloudflared`. *(The SM-T285 tablet does not need any VPN app.)*
+  2. **Quick Tunnel** (no Cloudflare account/domain; the URL changes on every start):
+     - In `TabMon.app`: turn off the main switch → turn on **Cloudflare Tunnel (WSS :443)** → turn the main switch on again. Copy the **`wss://…trycloudflare.com` URL** and the 16-character passphrase shown in the popover.
+     - Or via the CLI: `.build/release/tabmon-host --tunnel` (add `TABMON_SECRET="passphrase-12+-characters"` if you want a fixed passphrase).
+  2b. **A fixed address without a domain (workers.dev relay, recommended for Quick Tunnel):** the Quick Tunnel URL changes every time TabMon on the Mac restarts. This relay gives the tablet one address that does not change.
+     - Once, on a free Cloudflare account: `npm i -g wrangler && wrangler login`, then `bash cloudflare-relay/deploy.sh`. The script deploys a small Worker `tabmon-relay-<random>` and writes `~/Library/Application Support/TabMon/tunnel-relay.json` (mode 0600, holding the relay address and a registration token that is never printed).
+     - Every time the Quick Tunnel is ready, `TabMon.app` / `tabmon-host --tunnel` registers the new trycloudflare.com hostname with the relay. The popover, QR, and log then show **`wss://tabmon-relay-….workers.dev`** instead of the trycloudflare URL.
+     - On the tablet, scan the **WSS** QR (or enter the relay address) **once**. After that the Mac may quit, restart, or change networks: the saved tablet reconnects through the same address, without scanning again. The passphrase does not need to be entered again either, because the tablet is already saved as a device.
+     - The relay only forwards WebSocket. TabMon's pairing (a passphrase of ≥ 12 characters or the device key) still protects the session. One relay serves one Mac. If the relay cannot be reached, the host tries 4 times and then shows the plain trycloudflare URL as a fallback.
+     - Check: `curl https://<relay-address>/_tabmon/health`. Change the token: `deploy.sh --new-token`. Remove: `deploy.sh --remove`.
+  3. **Named Tunnel** (your own domain on Cloudflare; a fixed URL for *Host tersimpan*):
+     - Via a token: `export CLOUDFLARED_TUNNEL_TOKEN="..."` then run `tabmon-host --tunnel-token-env` (or open `TabMon.app` with that env). The token is passed to the child process through the `TUNNEL_TOKEN` env, never through CLI arguments or `UserDefaults`.
+     - Via a local config (`~/.cloudflared/config.yml`): `tabmon-host --tunnel-name <tunnel-name>`.
+     - Via a separate `cloudflared` you run yourself: `tabmon-host --tunnel-url wss://tabmon.yourdomain.com`.
+  4. On the **SM-T285**, enter the `wss://...` URL directly in the address field (the app automatically locks the transport to **TCP + TLS**, `Mode Remote`, defaults to `30 fps / 1 Mbps` with audio off, and asks for a **Passphrase Tunnel** (tunnel passphrase) of ≥ 12 characters).
+  5. **Security & *fair use* notes:** the WebSocket listener only binds `127.0.0.1:47911` (no Bonjour), 6-digit PINs are refused, non-loopback `ws://` is refused, and a `PING` *keepalive* is sent every 2 seconds (safely under Cloudflare's 100-second timeout). Keep the bitrate light (`0.5–1 Mbps`) in line with Cloudflare's *fair use* policy, and follow the policy of the Wi-Fi you are using.
+- **Latency to expect across countries:** usually **120–300 ms** (internet RTT + ~45 ms of SM-T285 decoding); suitable for terminals, documents, dashboards, and light control at **15–30 fps / 0.5–1 Mbps**.
 
-## Checklist verifikasi di SM-T285
+## Verification checklist on the SM-T285
 
 - [ ] **Glass-to-glass:**
-  - Untuk pengukuran, pilih sementara **Share entire screen** (mirror) untuk layar TabMon, supaya stopwatch milidetik (misalnya di browser) tampil di MacBook dan tablet sekaligus.
-  - Foto keduanya bersamaan dengan kamera HP, ≥10 kali. Selisih angkanya adalah latensi; ambil mediannya.
-  - Setelah selesai, kembalikan ke Extend.
-- [ ] **Ketik di layar yang diam** (misalnya di TextEdit di layar tablet): setiap huruf langsung muncul, tidak menunggu gerakan berikutnya.
-- [ ] **Swipe di laptop:** pindah Space di layar MacBook, termasuk ke Space yang lama tidak dibuka. Layar tablet diam dan tidak muncul blok hitam, baik saat bergeser maupun sesudahnya.
-- [ ] **Uji 30 menit:** geser jendela dan scroll teks. Pantau `adb logcat -s TabMon` (`tampil`, `hilang`, `input penuh`) dan suhu tablet.
+  - For the measurement, temporarily choose **Share entire screen** (mirror) for the TabMon display, so that a millisecond stopwatch (for example in a browser) shows on the MacBook and the tablet at once.
+  - Photograph both at the same time with a phone camera, ≥10 times. The difference between the numbers is the latency; take the median.
+  - When done, switch back to Extend.
+- [ ] **Typing on a still screen** (for example in TextEdit on the tablet screen): every letter appears right away, without waiting for the next movement.
+- [ ] **Swiping on the laptop:** switch Spaces on the MacBook screen, including to a Space that has not been opened for a while. The tablet screen stays still and no black blocks appear, either while sliding or afterwards.
+- [ ] **30-minute test:** drag windows and scroll text. Watch `adb logcat -s TabMon` (`tampil`, `hilang`, `input penuh`) and the tablet's temperature.
 - [ ] **Fallback:**
-  - pilih TCP di aplikasi, gambar tetap jalan;
-  - tanpa izin Local Network, tablet pindah ke TCP dalam ~3 detik;
-  - pilih 30 fps, HUD menunjukkan 30.
+  - choose TCP in the app, the picture keeps running;
+  - without the Local Network permission, the tablet switches to TCP within ~3 seconds;
+  - choose 30 fps, the HUD shows 30.
 - [ ] **Reconnect:**
-  - matikan dan nyalakan Wi-Fi tablet, sambungan pulih sendiri (backoff 1/2/4 detik);
-  - restart `tabmon-host` dengan `--pin` yang sama, tablet menyambung lagi.
-- [ ] **Latar belakang:**
-  - Home atau pindah aplikasi, lalu buka TabMon lagi → layar Mac langsung tampil, tanpa "memverifikasi PIN" dan tanpa sambung ulang (port sesi di Mac tetap sama);
-  - matikan layar tablet sebentar lalu nyalakan → sama;
-  - tutup TabMon dari Recents → sesi putus dalam ~1 detik dan notifikasi hilang;
-  - **Putuskan** di notifikasi → sesi putus dan notifikasi hilang; membuka TabMon menampilkan layar sambung.
-- [ ] **Mouse & keyboard Bluetooth:** pasangkan lewat **Mouse & keyboard Bluetooth…**, status menjadi **Tersambung**. Saat streaming: mouse menggerakkan kursor Mac, klik kiri/kanan dan roda bekerja; di TextEdit, ketikan muncul, Ctrl+C / Ctrl+V menyalin dan menempel, Shift+panah memilih teks, Esc menutup dialog.
-- [ ] **Kontrol penuh Mac** (setelah `install-inputd.sh`, `TabMon.app` baru): layar Bluetooth menunjukkan daemon berjalan dan mouse/keyboard terdeteksi; saat streaming HUD `BT: Mac penuh`, panah Android hilang, kursor Mac bisa pindah ke layar MacBook, trackpad Mac menggerakkan kursor yang sama (tetap satu kursor), arah roda sama dengan trackpad, ⌘C dari keyboard menyalin di Mac tanpa membuka Kontak; tekan Home → mouse kembali jadi mouse tablet.
-- [ ] **Audio** (host baru):
-  - default awal mati; centang **Putar audio Mac di tablet** lalu putar video/musik di Mac → suara terdengar di tablet tanpa mengganggu video;
-  - ketuk 3 jari → tombol **Audio: Aktif / Mati** mematikan dan menyalakan audio live tanpa reconnect;
-  - speaker Mac tetap bisa menyala (kecilkan/mute manual di Mac bila tidak ingin suara dobel);
-  - uji di mode TCP cadangan dan mode UDP (`TabMon.app`);
-  - tekan Home lalu buka TabMon lagi → audio berhenti saat pause dan kembali jalan saat dibuka lagi.
-- [ ] **Lintas jaringan / Remote (ZeroTier atau hotspot HP):**
-  - lepas SM-T285 dari Wi-Fi rumah dan sambungkan ke hotspot 4G/5G HP (keduanya join jaringan ZeroTier yang sama);
-  - `TabMon.app` / CLI `--remote` menampilkan alamat VPN terpisah dari LAN;
-  - tablet tersambung lewat **Host tersimpan** memakai passphrase ≥ 12 karakter di `15/30 fps` & `0,5–1 Mbps`, dan reconnect pulih saat jaringan tablet dimatikan-nyalakan;
-  - memasukkan IP publik polos (mis. `1.1.1.1`) memunculkan banner peringatan kuning di tablet;
-  - mode LAN lama (mDNS + PIN 6 digit) tetap normal tanpa regresi.
+  - turn the tablet's Wi-Fi off and on, the connection recovers by itself (backoff 1/2/4 seconds);
+  - restart `tabmon-host` with the same `--pin`, the tablet connects again.
+- [ ] **Background:**
+  - Home or switch apps, then open TabMon again → the Mac screen shows right away, without "memverifikasi PIN" (verifying PIN) and without reconnecting (the session port on the Mac stays the same);
+  - turn the tablet screen off briefly, then on → same;
+  - close TabMon from Recents → the session ends within ~1 second and the notification disappears;
+  - **Putuskan** in the notification → the session ends and the notification disappears; opening TabMon shows the connect screen.
+- [ ] **Bluetooth mouse & keyboard:** pair through **Mouse & keyboard Bluetooth…**, the status becomes **Tersambung**. While streaming: the mouse moves the Mac's cursor, left/right click and the wheel work; in TextEdit, typing appears, Ctrl+C / Ctrl+V copy and paste, Shift+arrow selects text, Esc closes dialogs.
+- [ ] **Full Mac control** (after `install-inputd.sh`, with a new `TabMon.app`): the Bluetooth screen shows the daemon running and the mouse/keyboard detected; while streaming the HUD shows `BT: Mac penuh`, the Android pointer disappears, the Mac's cursor can move to the MacBook screen, the Mac's trackpad moves the same cursor (still one cursor), the wheel direction matches the trackpad, ⌘C from the keyboard copies on the Mac without opening Contacts; press Home → the mouse goes back to being the tablet's mouse.
+- [ ] **Audio** (new host):
+  - off by default at first; tick **Putar audio Mac di tablet** then play a video/music on the Mac → the sound is heard on the tablet without disturbing the video;
+  - 3-finger tap → the **Audio: Aktif / Mati** button turns audio off and on live without reconnecting;
+  - the Mac's speakers may still play (turn them down/mute them on the Mac by hand if you don't want doubled sound);
+  - test in the TCP fallback mode and in UDP mode (`TabMon.app`);
+  - press Home then open TabMon again → audio stops while paused and plays again when reopened.
+- [ ] **Across networks / Remote (ZeroTier or a phone hotspot):**
+  - take the SM-T285 off the home Wi-Fi and connect it to a phone's 4G/5G hotspot (both joined to the same ZeroTier network);
+  - `TabMon.app` / the CLI with `--remote` shows the VPN address separately from the LAN one;
+  - the tablet connects through **Host tersimpan** with a passphrase of ≥ 12 characters at `15/30 fps` & `0.5–1 Mbps`, and reconnecting recovers when the tablet's network is turned off and on;
+  - entering a bare public IP (e.g. `1.1.1.1`) brings up a yellow warning banner on the tablet;
+  - the old LAN mode (mDNS + 6-digit PIN) still works normally, with no regressions.
 - [ ] **Cloudflare Tunnel (`WSS :443`):**
-  - nyalakan Quick Tunnel di Mac (hotspot), sambungkan SM-T285 di Wi-Fi ketat (`STARBUCKS WIFI`, ZeroTier mati) ke `wss://*.trycloudflare.com` dengan passphrase ≥ 12 karakter;
-  - verifikasi HUD menampilkan `WSS`, video jalan di `15/30 fps` & `0,5–1 Mbps`, sentuhan berfungsi, audio opsional jalan, dan reconnect pulih saat Wi-Fi dimatikan-nyalakan;
-  - verifikasi `ws://example.com` dan PIN 6 digit ditolak saat memakai tunnel, dan mode LAN (`47910` + UDP) tetap normal.
-- [ ] **Keyboard tablet menutupi layar:**
-  - mode Sentuh: ketuk kolom teks di bagian bawah layar Mac, buka keyboard → kolom itu naik ke atas keyboard dan ketikan masuk ke sana;
-  - geser dua jari ke bawah/atas di atas keyboard → gambar turun/naik, lalu setelah mentok Mac ikut tergulir;
-  - ketuk sesuatu saat gambar sedang naik → klik mendarat di titik yang disentuh; tutup keyboard → gambar kembali penuh.
-- [ ] **Kunci Mac:**
-  - `tabmon-host --lock-test`: keyboard, trackpad, klik, scroll dan tombol volume Mac diam; kursor tetap bergeser sendiri; Ctrl+C membuka kunci;
-  - ulangi, buka dengan 5 klik cepat di trackpad;
-  - dari tablet: **Kunci Mac** → lencana 🔒 muncul, sentuhan tablet tetap mengontrol Mac, trackpad Mac diam;
-  - Ctrl+C di Mac → toast "dibuka dari Mac (Ctrl+C)" di tablet; Ctrl+C dari keyboard virtual tablet tidak membuka kunci;
-  - kunci lagi lalu matikan Wi-Fi tablet → dalam ±5 detik trackpad Mac hidup lagi;
-  - klik kolom password di Mac saat terkunci → peringatan Secure Input di tablet dan menu bar.
+  - turn on Quick Tunnel on the Mac (hotspot), connect the SM-T285 on strict Wi-Fi (`STARBUCKS WIFI`, ZeroTier off) to `wss://*.trycloudflare.com` with a passphrase of ≥ 12 characters;
+  - verify that the HUD shows `WSS`, video runs at `15/30 fps` & `0.5–1 Mbps`, touch works, optional audio works, and reconnecting recovers when the Wi-Fi is turned off and on;
+  - verify that `ws://example.com` and a 6-digit PIN are refused when using the tunnel, and that LAN mode (`47910` + UDP) still works normally.
+- [ ] **The tablet keyboard covers the screen:**
+  - Touch mode: tap a text field at the bottom of the Mac screen, open the keyboard → the field rises above the keyboard and typing goes into it;
+  - slide two fingers down/up above the keyboard → the picture moves down/up, and once it reaches its limit the Mac scrolls too;
+  - tap something while the picture is raised → the click lands on the touched point; close the keyboard → the picture is full again.
+- [ ] **Mac lock (Kunci Mac):**
+  - `tabmon-host --lock-test`: the Mac's keyboard, trackpad, clicks, scrolling and volume keys do nothing; the cursor still moves by itself; Ctrl+C unlocks;
+  - repeat, and unlock with 5 quick clicks on the trackpad;
+  - from the tablet: **Kunci Mac** → the 🔒 badge appears, the tablet's touches still control the Mac, the Mac's trackpad does nothing;
+  - Ctrl+C on the Mac → the toast "dibuka dari Mac (Ctrl+C)" (unlocked from the Mac) on the tablet; Ctrl+C from the tablet's virtual keyboard does not unlock;
+  - lock again then turn off the tablet's Wi-Fi → within ±5 seconds the Mac's trackpad works again;
+  - click a password field on the Mac while locked → a Secure Input warning on the tablet and in the menu bar.
 - [ ] **File & Terminal:**
-  - switch mati → menu tiga jari tidak menampilkan **File & Terminal**; nyalakan → tombol muncul;
-  - buka halaman → video Mac berhenti, isi Home tampil; **← Layar Mac** → gambar kembali;
-  - folder baru, ganti nama, hapus (cek item ada di Trash Mac), unggah foto dari tablet, unduh file ke tablet, buka file di Mac;
-  - terminal: `ls`, `vim` (ESC/:wq dari baris tombol), `htop`, putar tablet (ukuran terminal ikut berubah);
-  - **Split kanan**, **Split bawah**, dan **+** → tiap panel punya shell sendiri (`tty` berbeda) dan `tput cols`
-    sesuai lebarnya; geser pembatas; `exit` di satu panel → panel itu hilang; tahan tab → jendela tertutup;
-  - keyboard layar terbuka (Android 11+) → panel paling bawah dan baris tombol tetap di atas keyboard;
-  - keyboard Bluetooth: Ctrl+Alt+D, Ctrl+Alt+T, Ctrl+Alt+W, Ctrl+Alt+] dan Ctrl+Alt+1 bekerja;
-  - warna terminal sama dengan iTerm2 di Mac (latar, teks, warna prompt), juga di panel split baru dan sesudah `reset`;
-  - matikan Wi-Fi tablet sebentar → setelah tersambung lagi, semua jendela dan panel kembali dengan isi layarnya.
+  - switch off → the three-finger menu does not show **File & Terminal**; turn it on → the button appears;
+  - open the page → the Mac video stops, the contents of Home show; **← Layar Mac** → the picture comes back;
+  - new folder, rename, delete (check that the item is in the Mac's Trash), upload a photo from the tablet, download a file to the tablet, open a file on the Mac;
+  - terminal: `ls`, `vim` (ESC/:wq from the key row), `htop`, rotate the tablet (the terminal size follows);
+  - **Split kanan**, **Split bawah**, and **+** → each pane has its own shell (a different `tty`) and `tput cols`
+    matches its width; drag the divider; `exit` in one pane → that pane disappears; hold a tab → the window closes;
+  - on-screen keyboard open (Android 11+) → the bottom pane and the key row stay above the keyboard;
+  - Bluetooth keyboard: Ctrl+Alt+D, Ctrl+Alt+T, Ctrl+Alt+W, Ctrl+Alt+] and Ctrl+Alt+1 work;
+  - the terminal colours match iTerm2 on the Mac (background, text, prompt colours), also in new split panes and after `reset`;
+  - turn off the tablet's Wi-Fi briefly → after reconnecting, all windows and panes come back with their screen contents.
 - [ ] **Clipboard tablet ke Mac:**
-  - saat menyambung, clipboard Mac tidak berubah;
-  - salin teks di browser tablet → toast **Disalin ke Mac** langsung muncul di SM-T285 (Android 7), atau begitu TabMon dibuka lagi di Android 10+; ⌘V di TextEdit Mac menempelkan teks itu, chip menulis **Terakhir HH:mm · N karakter**;
-  - pilih teks → **Salin ke Mac** di menu teks, dan **Bagikan → Salin ke Mac** → keduanya masuk tanpa membuka TabMon;
-  - teks dengan emoji dan huruf non-Latin tetap utuh; teks > 64 KB ditolak dengan toast;
-  - matikan switch di Mac → **Salin ke Mac** menjawab "Nyalakan \"Clipboard tablet ke Mac\"…" dan clipboard Mac tidak berubah.
-- [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
-- [ ] **Sentuh** (setelah izin Accessibility):
-  - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;
-  - geser jendela lewat judulnya; pilih teks dengan sentuh-geser;
-  - tahan dan ketuk dua jari: menu klik kanan muncul;
-  - scroll dua jari di Safari: halaman bergerak searah jari, dan usapan cepat meluncur;
-  - geser tiga jari atas/bawah/kiri/kanan: Mission Control, App Exposé, dan pindah Space kanan/kiri, semuanya bergerak mengikuti jari;
-  - geser tiga jari setengah lalu lepas diam: Space kembali; *flick* pendek: Space pindah;
-  - cabut izin Accessibility: HUD menunjukkan `menunggu izin`, dan layar tetap tampil.
+  - on connecting, the Mac's clipboard does not change;
+  - copy text in the tablet's browser → the **Disalin ke Mac** toast appears right away on the SM-T285 (Android 7), or as soon as TabMon is opened again on Android 10+; ⌘V in TextEdit on the Mac pastes that text, and the chip says **Terakhir HH:mm · N karakter**;
+  - select text → **Salin ke Mac** in the text menu, and **Share → Salin ke Mac** → both arrive without opening TabMon;
+  - text with emoji and non-Latin letters stays intact; text > 64 KB is refused with a toast;
+  - turn off the switch on the Mac → **Salin ke Mac** answers "Nyalakan \"Clipboard tablet ke Mac\"…" (turn on …) and the Mac's clipboard does not change.
+- [ ] **Ctrl+C on the host:** the virtual display disappears and windows go back to the MacBook.
+- [ ] **Touch** (after the Accessibility permission):
+  - tap icons/buttons; double-tap a file in Finder to open it;
+  - drag a window by its title bar; select text by touching and dragging;
+  - hold, and two-finger tap: the right-click menu appears;
+  - two-finger scroll in Safari: the page moves in the direction of the fingers, and a quick swipe glides on;
+  - three-finger swipe up/down/left/right: Mission Control, App Exposé, and moving to the Space on the right/left, all moving along with the fingers;
+  - three-finger swipe halfway, then release without moving: the Space springs back; a short *flick*: the Space switches;
+  - revoke the Accessibility permission: the HUD shows `menunggu izin` (waiting for permission), and the screen keeps showing.
 
-## Keamanan
+## Security
 
-- PIN 6 digit dibuat acak setiap start. Pairing memakai HMAC-SHA256 dengan nonce 32 byte per koneksi, jadi PIN tidak pernah dikirim lewat jaringan.
-- Percobaan PIN dibatasi: 5 kali gagal per IP dalam 60 detik membuat IP itu diblokir 30 detik.
-- Datagram video dicocokkan dengan `sessionId` 64-bit dan IP tablet. Paket lain dibuang.
-- **Video tidak dienkripsi** (supaya CPU tablet tidak terbebani). Pakai hanya di Wi-Fi pribadi yang tepercaya.
-- **Kontrol sentuh berarti tablet bisa mengklik dan scroll di Mac**, seperti mouse.
-  - Host hanya menerimanya setelah autentikasi PIN, hanya dari tablet yang memintanya saat tersambung, dan hanya bila aplikasi terminal punya izin Accessibility.
-  - Perintah sentuh juga tidak dienkripsi.
-  - Orang yang menyadap handshake di Wi-Fi yang sama bisa menebak PIN 6 digit secara offline, lalu menyamar sebagai tablet.
-  - Di Wi-Fi bersama atau publik, jalankan host dengan `--no-input`, atau jangan dipakai sama sekali.
-- **QR pairing memuat PIN/passphrase aktif** (`tabmon://connect?mode=<lan|remote|wss>&host=...&port=...&secret=...`). Jangan bagikan atau screenshot QR tersebut; gambar QR otomatis dihapus dari memori saat host dihentikan. Di Android, `ScanQrActivity` menolak PIN 6 digit untuk `wss` serta `ws://` non-loopback, dan tidak pernah mencatat atau menyimpan isi QR ke log maupun disk.
-- **Kunci Mac** mematikan input lokal Mac, tetapi tidak memberi tablet hak baru: tablet yang lolos autentikasi memang sudah bisa mengontrol Mac. Ctrl+C dan 5 klik di Mac selalu membuka kunci dan tidak bisa dimatikan dari tablet, jadi orang di depan Mac selalu bisa mengambil alih. Event tap melihat ketikan lokal selama terkunci, tetapi hanya mencocokkan Ctrl+C dan hanya menghitung jumlah event; isinya tidak pernah dicatat.
-- Hanya satu tablet aktif. Tablet lain ditolak BUSY selama tablet aktif masih berkomunikasi dalam 4 detik terakhir; tablet dengan IP yang sama boleh langsung mengambil alih.
-- Log tidak memuat PIN maupun isi layar. Aplikasi tidak menyimpan PIN.
-- **File & Terminal memberi tablet akses penuh ke folder Home dan shell sebagai user Mac.** Karena itu fitur ini mati secara default, hanya untuk tablet yang tersimpan (pairing), dan bisa dimatikan kapan saja dari menu TabMon. Data file dan terminal lewat kanal kontrol yang sama: terenkripsi di WSS, tetapi **tidak terenkripsi di LAN/Remote**. Nyalakan hanya di jaringan tepercaya.
-- **Clipboard tablet ke Mac** hanya menulis ke clipboard Mac; tablet tidak bisa membaca clipboard Mac. Teks lewat kanal kontrol: terenkripsi di WSS, tetapi **tidak terenkripsi di LAN/Remote**. Matikan switch-nya bila menyalin password atau data rahasia di tablet saat tersambung lewat jaringan yang tidak tepercaya.
+- The 6-digit PIN is random on every start. Pairing uses HMAC-SHA256 with a 32-byte nonce per connection, so the PIN is never sent over the network.
+- PIN attempts are limited: 5 failures from one IP within 60 seconds block that IP for 30 seconds.
+- Video datagrams are matched against a 64-bit `sessionId` and the tablet's IP. Other packets are dropped.
+- **Video is not encrypted** (so that the tablet's CPU is not burdened). Use it only on private, trusted Wi-Fi.
+- **Touch control means the tablet can click and scroll on the Mac**, like a mouse.
+  - The host only accepts it after PIN authentication, only from a tablet that asked for it when connecting, and only if the terminal app has the Accessibility permission.
+  - Touch commands are not encrypted either.
+  - Someone who captures the handshake on the same Wi-Fi can guess the 6-digit PIN offline, then impersonate the tablet.
+  - On shared or public Wi-Fi, run the host with `--no-input`, or don't use it at all.
+- **The pairing QR contains the active PIN/passphrase** (`tabmon://connect?mode=<lan|remote|wss>&host=...&port=...&secret=...`). Don't share or screenshot that QR; the QR image is removed from memory automatically when the host stops. On Android, `ScanQrActivity` refuses 6-digit PINs for `wss` as well as non-loopback `ws://`, and never logs or stores the QR's contents, in logs or on disk.
+- The Mac lock (**Kunci Mac**) turns off the Mac's local input, but gives the tablet no new rights: an authenticated tablet can already control the Mac. Ctrl+C and 5 clicks on the Mac always unlock and cannot be disabled from the tablet, so the person at the Mac can always take over. The event tap sees local keystrokes while locked, but only matches Ctrl+C and only counts events; their content is never recorded.
+- Only one tablet is active at a time. Other tablets are refused with BUSY while the active tablet has communicated within the last 4 seconds; a tablet with the same IP may take over right away.
+- Logs contain neither the PIN nor screen contents. The app does not store the PIN.
+- **File & Terminal gives the tablet full access to the Home folder and a shell as the Mac user.** That is why this feature is off by default, only for saved (paired) tablets, and can be turned off at any time from the TabMon menu. File and terminal data go over the same control channel: encrypted over WSS, but **not encrypted over LAN/Remote**. Turn it on only on trusted networks.
+- **Clipboard tablet ke Mac** only writes to the Mac's clipboard; the tablet cannot read the Mac's clipboard. The text goes over the control channel: encrypted over WSS, but **not encrypted over LAN/Remote**. Turn its switch off when you copy passwords or secret data on the tablet while connected over an untrusted network.
 
-## Batasan yang diketahui
+## Known limitations
 
-- **TabMon Camera** butuh akun Apple Developer Program berbayar. macOS 14 ke atas hanya menerima kamera virtual berupa *Camera Extension* (System Extension), dan Xcode menolak kapabilitas itu untuk *Personal Team* ("Personal development teams … do not support the System Extension capability"). Dengan Personal Team, `build-app.sh` melewati ekstensi itu.
-  - Penggantinya, plug-in DAL, butuh satu langkah di Recovery dan hanya termuat di aplikasi yang menerima plug-in, seperti Zen dan CapCut. Discord desktop, Chrome, Safari, Zoom, Teams, WhatsApp, Telegram, dan FaceTime menolaknya (lihat **Kamera tablet ke Mac**).
-  - MatePad (Android 12) tidak punya mode webcam USB (UVC); fungsi USB-nya hanya HiSuite, MTP, dan mass storage.
-- `CGVirtualDisplay` adalah API privat macOS dan bisa berubah di update besar macOS. Semuanya terisolasi di `VirtualDisplayManager.swift`, sehingga mudah disesuaikan tanpa menyentuh capture, encoder, atau jaringan.
-- Izin Screen Recording, Local Network, dan Accessibility harus diberikan manusia, sekali saja.
-- Tanpa mirror otomatis, pilihan Extend atau Share entire screen harus diberikan manusia setiap kali host dijalankan, karena macOS tidak mengingatnya untuk layar virtual.
-- Saat Share entire screen dipilih, layar Mac sempat turun ke ukuran tablet sekitar 2 detik sebelum host membalik mirror-nya.
-- Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
-- Kontrol sentuh belum mendukung pinch-zoom dan klik tengah. Tanpa `tabmon-inputd`, mouse Bluetooth juga belum meneruskan klik tengah dan tombol samping, dan kursornya terbatas pada layar TabMon (Android 7 belum punya *pointer capture*); dengan **Kontrol penuh Mac** keduanya teratasi.
-- Pengenal Space bergeser bergantung pada cara macOS 27 menata jendela desktop selama animasi. Kalau versi macOS berikutnya mengubahnya, blok hitam bisa muncul lagi saat Space di laptop bergeser. Frame tetap dikirim seperti biasa, jadi tidak ada risiko layar tablet membeku.
+- **TabMon Camera** needs a paid Apple Developer Program account. macOS 14 and later only accept virtual cameras in the form of a *Camera Extension* (System Extension), and Xcode refuses that capability for a *Personal Team* ("Personal development teams … do not support the System Extension capability"). With a Personal Team, `build-app.sh` skips that extension.
+  - Its replacement, the DAL plug-in, needs one step in Recovery and only loads in apps that accept plug-ins, such as Zen and CapCut. Discord desktop, Chrome, Safari, Zoom, Teams, WhatsApp, Telegram, and FaceTime refuse it (see **Kamera tablet ke Mac**).
+  - The MatePad (Android 12) has no USB webcam mode (UVC); its USB functions are only HiSuite, MTP, and mass storage.
+- `CGVirtualDisplay` is a private macOS API and may change in a major macOS update. All of it is isolated in `VirtualDisplayManager.swift`, so it is easy to adapt without touching capture, the encoder, or networking.
+- The Screen Recording, Local Network, and Accessibility permissions must be granted by a person, once.
+- Without automatic mirroring, the Extend or Share entire screen choice must be made by a person every time the host starts, because macOS does not remember it for virtual displays.
+- When Share entire screen is chosen, the Mac's screen drops to the tablet's size for about 2 seconds before the host reverses the mirror.
+- The SM-T285's decoder adds ~45 ms during continuous motion at 60 fps. When you touch, the picture on the tablet lags that far behind your finger.
+- Touch control does not support pinch-zoom and middle click yet. Without `tabmon-inputd`, the Bluetooth mouse does not forward middle click and the side buttons either, and its cursor is limited to the TabMon screen (Android 7 has no *pointer capture* yet); with Full Mac control (**Kontrol penuh Mac**) both are solved.
+- The sliding-Space detector depends on how macOS 27 arranges desktop windows during the animation. If a later macOS version changes that, black blocks may appear again while a Space slides on the laptop. Frames are still sent as usual, so there is no risk of the tablet screen freezing.
 
-## Rilis dan CI
+## Releases and CI
 
-- **CI** (`.github/workflows/ci.yml`) berjalan di setiap push ke `main` dan setiap pull request:
-  `swift test` + `TabMon.app` di macOS, test JVM + APK + `tabmon-inputd` di Linux. Hasil build bisa
-  diunduh dari halaman run selama 7 hari.
-- **Rilis** (`.github/workflows/release.yml`) berjalan saat tag `v*` di-push. Versi diambil dari tag:
-  `CFBundleShortVersionString` dan `versionName` = `X.Y.Z`, nomor build dan `versionCode` = jumlah commit.
+- **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request:
+  `swift test` + `TabMon.app` on macOS, JVM tests + APK + `tabmon-inputd` on Linux. The build outputs can be
+  downloaded from the run page for 7 days.
+- **Release** (`.github/workflows/release.yml`) runs when a `v*` tag is pushed. The version is taken from the tag:
+  `CFBundleShortVersionString` and `versionName` = `X.Y.Z`, the build number and `versionCode` = the number of commits.
 
 ```bash
 git tag -a v0.2.0 -m "TabMon 0.2.0"
-git push origin v0.2.0      # Actions membangun dan menerbitkan release-nya
+git push origin v0.2.0      # Actions builds and publishes the release
 ```
 
-APK rilis ditandatangani dengan kunci dari secret repo `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, dan `ANDROID_KEY_ALIAS`. Simpan cadangan keystore-nya: tanpa kunci yang
-sama, versi baru tidak bisa dipasang di atas versi lama. `TabMon Camera` (system extension) tidak
-ikut di build rilis, karena butuh tim Apple Developer Program berbayar.
+Release APKs are signed with the key from the repository secrets `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS`. Keep a backup of the keystore: without the same
+key, a new version cannot be installed over an old one. `TabMon Camera` (the system extension) is not
+included in release builds, because it needs a paid Apple Developer Program team.
 
-## Struktur repo
+## Repository layout
 
 ```text
-mac-host/      Swift package: TabMonCore (protokol, Annex-B, rewrite SPS), TabMonHostLib (runtime host bersama),
-               TabMonApp (menu bar app tanpa Terminal), TabMonHost (CLI),
-               TabMonVirtualDisplay (shim Obj-C CGVirtualDisplay), Drivers/TabMonMic (driver audio "TabMon Mic"),
+mac-host/      Swift package: TabMonCore (protocol, Annex-B, SPS rewrite), TabMonHostLib (shared host runtime),
+               TabMonApp (menu bar app without Terminal), TabMonHost (CLI),
+               TabMonVirtualDisplay (Obj-C CGVirtualDisplay shim), Drivers/TabMonMic ("TabMon Mic" audio driver),
                build-app.sh, tools/, Tests/
-android-app/   AndroidManifest.xml, res/, libs/ (zxing-core-3.5.4.jar), src/main (aplikasi), src/test (unit test, smoke client),
-               tools/ (probe decoder, probe sentuh, generator ikon), build.sh, test.sh, smoke.sh
-docs/          Spesifikasi desain dan rencana implementasi
+android-app/   AndroidManifest.xml, res/, libs/ (zxing-core-3.5.4.jar), src/main (app), src/test (unit tests, smoke client),
+               tools/ (decoder probe, touch probe, icon generator), build.sh, test.sh, smoke.sh
+docs/          Design specs and implementation plans
 ```
