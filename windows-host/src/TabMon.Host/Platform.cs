@@ -361,6 +361,9 @@ public interface IHostPlatform
     /// <summary>Keeps the displays awake while the tablet shows the screen.</summary>
     void SetDisplayKeepAwake(bool keepAwake);
 
-    /// <summary>Marks the UDP video flow for Wi-Fi QoS where the OS needs more than IP_TOS (qWAVE).</summary>
-    void ConfigureVideoSocket(Socket socket, IPEndPoint destination);
+    /// <summary>
+    /// Marks the UDP video flow for Wi-Fi QoS where the OS needs more than IP_TOS (qWAVE). Returns what
+    /// undoes it, disposed before the socket closes, or null.
+    /// </summary>
+    IDisposable? ConfigureVideoSocket(Socket socket, IPEndPoint destination);
 }

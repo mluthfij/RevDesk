@@ -33,9 +33,7 @@ public sealed class DevHostPlatform : IHostPlatform
     {
     }
 
-    public void ConfigureVideoSocket(Socket socket, IPEndPoint destination)
-    {
-    }
+    public IDisposable? ConfigureVideoSocket(Socket socket, IPEndPoint destination) => null;
 }
 
 /// <summary>Describes touches in the log instead of sending them (--test-pattern, and dev machines).</summary>

@@ -22,18 +22,21 @@ public sealed class UdpVideoSender : IDisposable
     private const int SioUdpConnReset = -1_744_830_452; // _WSAIOW(IOC_VENDOR, 12)
 
     private readonly Lock _gate = new();
-    private readonly Action<Socket, IPEndPoint>? _configure;
+    private readonly Func<Socket, IPEndPoint, IDisposable?>? _configure;
     private Socket? _socket;
+    private IDisposable? _socketMarking;
     private Stats _stats;
     private SocketError _lastFailure;
 
-    public UdpVideoSender(Action<Socket, IPEndPoint>? configure = null) => _configure = configure;
+    /// <param name="configure">Extra marking for each new socket (qWAVE); what it returns is disposed before the socket closes.</param>
+    public UdpVideoSender(Func<Socket, IPEndPoint, IDisposable?>? configure = null) => _configure = configure;
 
     public void Open(IPAddress address, ushort port)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         var destination = new IPEndPoint(address, port);
         var socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+        IDisposable? marking = null;
         try
         {
             try
@@ -59,31 +62,37 @@ public sealed class UdpVideoSender : IDisposable
             }
             socket.Connect(destination);
             socket.Blocking = false;
-            _configure?.Invoke(socket, destination);
+            marking = _configure?.Invoke(socket, destination);
         }
         catch
         {
+            marking?.Dispose();
             socket.Dispose();
             throw;
         }
         lock (_gate)
         {
-            _socket?.Dispose();
+            CloseSocket();
             _socket = socket;
+            _socketMarking = marking;
             _lastFailure = SocketError.Success;
         }
     }
 
     public void Close()
     {
-        lock (_gate)
-        {
-            _socket?.Dispose();
-            _socket = null;
-        }
+        lock (_gate) CloseSocket();
     }
 
     public void Dispose() => Close();
+
+    private void CloseSocket()
+    {
+        _socketMarking?.Dispose();
+        _socketMarking = null;
+        _socket?.Dispose();
+        _socket = null;
+    }
 
     /// <summary>Returns false when the frame could not be sent completely; the decoder will need a keyframe.</summary>
     public bool Send(byte[] frame, ulong sessionId, uint frameSeq, ulong ptsUs, bool isKeyframe)

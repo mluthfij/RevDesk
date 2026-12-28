@@ -118,9 +118,7 @@ internal sealed class TestPlatform : IHostPlatform
 
     public void SetDisplayKeepAwake(bool keepAwake) => KeepAwake = keepAwake;
 
-    public void ConfigureVideoSocket(Socket socket, IPEndPoint destination)
-    {
-    }
+    public IDisposable? ConfigureVideoSocket(Socket socket, IPEndPoint destination) => null;
 }
 
 /// <summary>A host on an ephemeral port with the test platform, torn down after the test.</summary>
