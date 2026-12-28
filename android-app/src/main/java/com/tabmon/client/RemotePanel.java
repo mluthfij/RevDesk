@@ -48,8 +48,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -478,6 +480,9 @@ final class RemotePanel {
         String computer = json.optString("computer", "");
         title.setText(user.isEmpty() ? "File & Terminal" : "File & Terminal · " + user + "@" + computer);
         refreshAllowed();
+        // The Mac's terminal colours (iTerm2's) first, so the replays below draw in them.
+        JSONObject theme = json.optJSONObject("theme");
+        workspace.setTheme(themeColors(theme), theme != null ? theme.toString() : "");
         // Back after a drop: every shell re-attaches and replays its recent output.
         workspace.onStatus(ok, json.optInt("terminals", 0));
         if (!ok) {
@@ -485,6 +490,18 @@ final class RemotePanel {
             return;
         }
         if (showing && (!wasAllowed || adapter.getCount() == 0)) load(currentPath);
+    }
+
+    /** The status's "theme" as Termux colour properties, only those the terminal takes. */
+    private static Properties themeColors(JSONObject theme) {
+        Properties colors = new Properties();
+        if (theme == null) return colors;
+        for (Iterator<String> names = theme.keys(); names.hasNext(); ) {
+            String name = names.next();
+            String value = theme.optString(name, null);
+            if (RemoteProtocol.isThemeColor(name, value)) colors.setProperty(name, value);
+        }
+        return colors;
     }
 
     private void onFileResponse(RemoteProtocol.FileResponse response) {

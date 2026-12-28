@@ -4,7 +4,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.text.Editable;
@@ -21,10 +20,12 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 
 import com.termux.terminal.KeyHandler;
+import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalOutput;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
+import com.termux.terminal.TextStyle;
 import com.termux.view.TerminalRenderer;
 
 import java.nio.charset.StandardCharsets;
@@ -156,6 +157,12 @@ public final class RemoteTerminalView extends View {
         invalidate();
     }
 
+    /** The colour scheme changed (TerminalColors.COLOR_SCHEME): the screen takes it on. */
+    public void onColorsChanged() {
+        if (emulator != null) emulator.mColors.reset();
+        invalidate();
+    }
+
     /** Output from the shell. */
     public void append(byte[] data, int length) {
         if (emulator == null) return;
@@ -232,7 +239,9 @@ public final class RemoteTerminalView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        canvas.drawColor(Color.BLACK);
+        // The scheme's background, also past the last row and column, where the renderer draws nothing.
+        canvas.drawColor(emulator != null ? emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]
+                : TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND]);
         if (emulator != null) renderer.render(emulator, canvas, topRow, -1, -1, -1, -1);
     }
 

@@ -53,6 +53,12 @@ public final class RemoteProtocolTest {
                 new byte[] {0, 0, 7, 0, 2, 0, 0, 0, 3, 1, 2}), "keep lists the shells");
         check(Arrays.equals(RemoteProtocol.encodeTerminalKeep(new int[0]), new byte[] {0, 0, 7, 0, 0, 0, 0}),
                 "keep nothing");
+        check(RemoteProtocol.isThemeColor("background", "#15191F") && RemoteProtocol.isThemeColor("color0", "#14191e")
+                && RemoteProtocol.isThemeColor("color255", "#FFFFFF"), "theme colours the terminal takes");
+        check(!RemoteProtocol.isThemeColor("color256", "#FFFFFF") && !RemoteProtocol.isThemeColor("color01", "#FFFFFF")
+                && !RemoteProtocol.isThemeColor("selection", "#B3D7FF"), "unknown or out-of-range names are left out");
+        check(!RemoteProtocol.isThemeColor("cursor", "white") && !RemoteProtocol.isThemeColor("cursor", "#FFF")
+                && !RemoteProtocol.isThemeColor("cursor", null), "only #RRGGBB");
         // Every new message type gets through the frame reader (it once stopped at MSG_CAMERA_STATUS).
         for (int type = Protocol.MSG_REMOTE_STATUS; type <= Protocol.MSG_SET_VIDEO_PAUSED; type++) {
             byte[] frame = Protocol.encodeControlFrame(type, new byte[] {1, '{', '}'});

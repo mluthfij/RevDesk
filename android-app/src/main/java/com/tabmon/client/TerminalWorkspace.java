@@ -12,11 +12,15 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 
+import com.termux.terminal.TerminalColors;
+import com.termux.terminal.TextStyle;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 
 /**
  * The Terminal page's windows and split panes, as in iTerm2: every pane is a RemoteTerminalView on
@@ -81,6 +85,8 @@ final class TerminalWorkspace {
     private int scrolledCount = -1;
     /** The strip brings the window in sight into view once its new tabs are laid out. */
     private boolean scrollPending;
+    /** The Mac's colours in use, as it sent them ("" for the built-in ones). */
+    private String themeKey = "";
 
     private final class Pane {
         final int id;
@@ -150,6 +156,19 @@ final class TerminalWorkspace {
 
     float textSizeSp() {
         return textSizeSp;
+    }
+
+    /**
+     * The Mac's terminal colours (iTerm2's) for every pane, as Termux colour properties ("foreground",
+     * "background", "cursor", "color0" …); empty for the built-in ones. The same theme again (each
+     * reconnect brings it) changes nothing, so colours a program set itself stay.
+     */
+    void setTheme(Properties colors, String key) {
+        if (key.equals(themeKey)) return;
+        themeKey = key;
+        TerminalColors.COLOR_SCHEME.updateWith(colors);
+        for (Pane p : panes.values()) p.terminal.onColorsChanged();
+        refreshBorders();
     }
 
     /** "Shell baru": the active pane's shell ends and a fresh one starts in its place. */
@@ -592,8 +611,10 @@ final class TerminalWorkspace {
     private void refreshBorders() {
         boolean several = layout.panes(layout.activeWindow()).size() > 1;
         int activeId = layout.activePane();
+        // One pane: no border, its edge in the terminal's own background.
+        int background = TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND];
         for (Pane p : panes.values()) {
-            p.frame.setBackgroundColor(!several ? BG : p.id == activeId ? ACCENT : INACTIVE);
+            p.frame.setBackgroundColor(!several ? background : p.id == activeId ? ACCENT : INACTIVE);
         }
     }
 

@@ -32,6 +32,18 @@ public final class RemoteProtocol {
     /** Most ids one TERM_KEEP may list (the Mac's limit). */
     public static final int TERM_KEEP_MAX = 256;
 
+    /**
+     * One colour of the status's "theme" (the Mac's terminal colours) that the tablet's terminal takes:
+     * {@code foreground}, {@code background}, {@code cursor} or {@code color0} … {@code color255}, as
+     * {@code #RRGGBB}. Anything else (a name from a newer Mac) is left out, not the whole theme.
+     */
+    public static boolean isThemeColor(String name, String value) {
+        if (value == null || !value.matches("#[0-9A-Fa-f]{6}")) return false;
+        if (name.equals("foreground") || name.equals("background") || name.equals("cursor")) return true;
+        if (!name.matches("color(0|[1-9][0-9]{0,2})")) return false;
+        return Integer.parseInt(name.substring(5)) < 256;
+    }
+
     public static boolean windowHasRoom(long sent, long acked) {
         return sent - Math.min(acked, sent) < (long) MAX_IN_FLIGHT * CHUNK_DATA;
     }
