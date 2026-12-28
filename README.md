@@ -1,5 +1,8 @@
 # TabMon: SM-T285 sebagai layar kedua MacBook lewat Wi-Fi
 
+[![CI](https://github.com/mluthfij/SecondMonitorSM-T285/actions/workflows/ci.yml/badge.svg)](https://github.com/mluthfij/SecondMonitorSM-T285/actions/workflows/ci.yml)
+[![Rilis](https://img.shields.io/github/v/release/mluthfij/SecondMonitorSM-T285)](https://github.com/mluthfij/SecondMonitorSM-T285/releases/latest)
+
 TabMon menjadikan Samsung Galaxy Tab A 7.0 (SM-T285, LineageOS 14.1 / Android 7.1.2) sebagai
 **layar kedua (extended display)** untuk MacBook Pro M1 Pro, sepenuhnya lewat Wi-Fi. Kabel USB
 hanya dipakai sekali untuk memasang APK.
@@ -13,6 +16,26 @@ Proyek ini terdiri dari dua bagian:
 
 Layar sentuh tablet juga bisa **mengontrol Mac**: ketuk untuk klik, geser untuk drag, tahan untuk
 klik kanan, dan dua jari untuk scroll. Lihat [Kontrol sentuh](#kontrol-sentuh).
+
+## Unduh
+
+Ambil versi terbaru di halaman [Releases](https://github.com/mluthfij/SecondMonitorSM-T285/releases/latest):
+
+| File | Untuk |
+|---|---|
+| `TabMon-macOS-<versi>.zip` | Mac Apple Silicon, macOS 14 ke atas: aplikasi menu bar `TabMon.app` |
+| `TabMon-Android-<versi>.apk` | Tablet (dibuat untuk SM-T285, Android 6.0 ke atas) |
+| `tabmon-inputd` | Opsional, tablet ber-root: lihat [Mouse & keyboard Bluetooth](#mouse--keyboard-bluetooth-dipasangkan-ke-tablet) |
+| `SHA256SUMS.txt` | Checksum unduhan |
+
+- **Mac:** ekstrak zip dan pindahkan `TabMon.app` ke Applications. Aplikasinya belum dinotarisasi Apple,
+  jadi saat pertama dibuka macOS menolaknya. Buka System Settings → Privacy & Security, lalu klik
+  **Open Anyway**. Izin macOS (lihat [Izin macOS](#izin-macos-sekali-saja)) perlu diberikan lagi setiap
+  kali memasang versi baru, karena build rilis belum ditandatangani dengan Developer ID.
+- **Tablet:** `adb install -r TabMon-Android-<versi>.apk`, atau buka file APK-nya di tablet. APK rilis
+  ditandatangani dengan kunci rilis TabMon. Kalau tablet masih memakai APK hasil build sendiri, hapus
+  aplikasi itu dulu, karena tanda tangannya berbeda.
+- Untuk membangun sendiri dari kode, ikuti langkah 1 dan 2 di bawah.
 
 ## Cara kerja
 
@@ -511,6 +534,24 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 - Decoder SM-T285 menyumbang ~45 ms saat gerakan terus-menerus di 60 fps. Saat menyentuh, gambar di tablet tertinggal sejauh itu di belakang jari.
 - Kontrol sentuh belum mendukung pinch-zoom dan klik tengah. Tanpa `tabmon-inputd`, mouse Bluetooth juga belum meneruskan klik tengah dan tombol samping, dan kursornya terbatas pada layar TabMon (Android 7 belum punya *pointer capture*); dengan **Kontrol penuh Mac** keduanya teratasi.
 - Pengenal Space bergeser bergantung pada cara macOS 27 menata jendela desktop selama animasi. Kalau versi macOS berikutnya mengubahnya, blok hitam bisa muncul lagi saat Space di laptop bergeser. Frame tetap dikirim seperti biasa, jadi tidak ada risiko layar tablet membeku.
+
+## Rilis dan CI
+
+- **CI** (`.github/workflows/ci.yml`) berjalan di setiap push ke `main` dan setiap pull request:
+  `swift test` + `TabMon.app` di macOS, test JVM + APK + `tabmon-inputd` di Linux. Hasil build bisa
+  diunduh dari halaman run selama 7 hari.
+- **Rilis** (`.github/workflows/release.yml`) berjalan saat tag `v*` di-push. Versi diambil dari tag:
+  `CFBundleShortVersionString` dan `versionName` = `X.Y.Z`, nomor build dan `versionCode` = jumlah commit.
+
+```bash
+git tag -a v0.2.0 -m "TabMon 0.2.0"
+git push origin v0.2.0      # Actions membangun dan menerbitkan release-nya
+```
+
+APK rilis ditandatangani dengan kunci dari secret repo `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, dan `ANDROID_KEY_ALIAS`. Simpan cadangan keystore-nya: tanpa kunci yang
+sama, versi baru tidak bisa dipasang di atas versi lama. `TabMon Camera` (system extension) tidak
+ikut di build rilis, karena butuh tim Apple Developer Program berbayar.
 
 ## Struktur repo
 
