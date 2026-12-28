@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Trust the system's roots plus ISRG Root X2. The TabMon relay on workers.dev (cloudflare-relay/)
+  serves a Let's Encrypt ECDSA chain that ends at ISRG Root X2, which Android only ships from 14 on:
+  without it the SM-T285 (Android 7.1) refuses the relay's certificate. Nothing else changes: the
+  WebSocket still verifies the hostname, and the app's LAN/UDP sockets are not HTTP and unaffected.
+-->
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x2" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
