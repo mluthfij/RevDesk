@@ -2575,6 +2575,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onStateChanged(final int state, final String detail) {
         android.util.Log.i("TabMon", "koneksi: state " + state + " · " + detail);
+        // Here on the connection's thread, not in the posted part: the panel must hear of the drop
+        // before it hears of the next connection (onAuthenticated, also on this thread).
+        if (state == ControlClient.STATE_RECONNECTING) remotePanel.onDisconnected();
         ui.post(new Runnable() {
             @Override
             public void run() {
@@ -2596,7 +2599,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         }
                         break;
                     case ControlClient.STATE_RECONNECTING:
-                        remotePanel.onDisconnected();
                         showOverlay("Koneksi terputus: " + detail);
                         if (pairedSession != null && pairedTarget == null) {
                             // The Mac app may come back on a new address (restart, new DHCP lease).

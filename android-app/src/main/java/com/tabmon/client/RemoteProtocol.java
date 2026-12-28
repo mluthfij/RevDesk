@@ -25,6 +25,12 @@ public final class RemoteProtocol {
     public static final int TERM_OPENED = 4;
     public static final int TERM_EXITED = 5;
     public static final int TERM_REFUSED = 6;
+    /** Tablet: these are all the shells it holds; the Mac ends the others. */
+    public static final int TERM_KEEP = 7;
+    /** TERM_OPEN flag: the tablet holds several shells (windows, split panes); a new one leaves the others running. */
+    public static final int TERM_FLAG_KEEP_OTHERS = 1;
+    /** Most ids one TERM_KEEP may list (the Mac's limit). */
+    public static final int TERM_KEEP_MAX = 256;
 
     public static boolean windowHasRoom(long sent, long acked) {
         return sent - Math.min(acked, sent) < (long) MAX_IN_FLIGHT * CHUNK_DATA;
@@ -123,6 +129,27 @@ public final class RemoteProtocol {
             (byte) (terminalId >> 8), (byte) terminalId, (byte) op,
             (byte) (a >> 8), (byte) a, (byte) (b >> 8), (byte) b,
         };
+    }
+
+    /** TERM_OPEN; flags travel in a trailing byte, which older Macs do not read. */
+    public static byte[] encodeTerminalOpen(int terminalId, int columns, int rows, int flags) {
+        byte[] p = encodeTerminalControl(terminalId, TERM_OPEN, columns, rows);
+        if (flags == 0) return p;
+        byte[] withFlags = java.util.Arrays.copyOf(p, p.length + 1);
+        withFlags[p.length] = (byte) flags;
+        return withFlags;
+    }
+
+    /** TERM_KEEP: [0 u16][op][count u16][0 u16] then each shell id the tablet holds. */
+    public static byte[] encodeTerminalKeep(int[] ids) {
+        int count = Math.min(ids.length, TERM_KEEP_MAX);
+        byte[] p = encodeTerminalControl(0, TERM_KEEP, count, 0);
+        byte[] out = java.util.Arrays.copyOf(p, p.length + count * 2);
+        for (int i = 0; i < count; i++) {
+            out[p.length + i * 2] = (byte) (ids[i] >> 8);
+            out[p.length + i * 2 + 1] = (byte) ids[i];
+        }
+        return out;
     }
 
     /** {terminalId, op, a, b}. */

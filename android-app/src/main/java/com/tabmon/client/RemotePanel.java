@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
@@ -21,6 +22,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.MimeTypeMap;
 import android.widget.BaseAdapter;
 import android.widget.Button;
@@ -53,8 +55,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The "File & Terminal" page shown over the video: the Mac's home folder (browse, download to the
- * tablet, upload, new folder, rename, move to Trash, open on the Mac) and a terminal attached to a
- * login shell on the Mac. Built in code; lives in MainActivity so the connection stays up.
+ * tablet, upload, new folder, rename, move to Trash, open on the Mac) and terminals on login shells
+ * on the Mac, in windows and split panes (TerminalWorkspace). Built in code; lives in MainActivity
+ * so the connection stays up.
  *
  * Remote messages arrive on the connection's reader thread ({@link #onRemoteMessage}); downloads
  * are written there, everything that touches views is posted to the UI thread.
@@ -99,7 +102,7 @@ final class RemotePanel {
     private final LinearLayout transferBar;
     private final TextView transferText;
     private final ProgressBar transferProgress;
-    private final RemoteTerminalView terminal;
+    private final TerminalWorkspace workspace;
     private final List<Button> latchButtons = new ArrayList<>();
 
     private boolean showing;
@@ -108,11 +111,6 @@ final class RemotePanel {
     private String reason = "";
     private String currentPath = "";
     private boolean terminalTabActive;
-
-    // Terminal state (UI thread).
-    private int terminalId;
-    private boolean terminalOpening;
-    private boolean terminalExited;
 
     /** File requests waiting for an answer, by request id (callbacks run on the UI thread). */
     private final Map<Integer, Callback> pending = new ConcurrentHashMap<>();
@@ -187,6 +185,17 @@ final class RemotePanel {
         LinearLayout column = new LinearLayout(c);
         column.setOrientation(LinearLayout.VERTICAL);
         view.addView(column, new FrameLayout.LayoutParams(-1, -1));
+        // The page ends where the soft keyboard begins, so every terminal pane and the key row stay
+        // in sight: a pane split below would otherwise sit wholly under the keyboard. The window
+        // keeps ADJUST_NOTHING (the Mac's picture behind never moves); Android 11 and newer report
+        // the keyboard's height in the window insets. Older Android: the keyboard still covers.
+        if (Build.VERSION.SDK_INT >= 30) {
+            view.setOnApplyWindowInsetsListener((v, insets) -> {
+                int covered = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                if (v.getPaddingBottom() != covered) v.setPadding(0, 0, 0, covered);
+                return insets;
+            });
+        }
 
         // Top bar: back to the screen, title, tabs.
         LinearLayout top = new LinearLayout(c);
@@ -286,24 +295,38 @@ final class RemotePanel {
         LinearLayout term = new LinearLayout(c);
         term.setOrientation(LinearLayout.VERTICAL);
         terminalPage = term;
-        terminal = new RemoteTerminalView(c);
-        terminal.setHost(new RemoteTerminalView.Host() {
+        workspace = new TerminalWorkspace(c, new TerminalWorkspace.Host() {
             @Override
-            public void sendBytes(byte[] data, int offset, int count) {
-                sendTerminalBytes(data, offset, count);
+            public void sendRemote(int type, byte[] payload) {
+                host.sendRemote(type, payload);
             }
 
             @Override
-            public void onTerminalSize(int columns, int rows) {
-                if (terminalId != 0) {
-                    host.sendRemote(Protocol.MSG_TERMINAL_CONTROL,
-                            RemoteProtocol.encodeTerminalControl(terminalId, RemoteProtocol.TERM_RESIZE, columns, rows));
-                }
-                maybeOpenTerminal();
+            public boolean mayTalk() {
+                return allowed && connected;
+            }
+
+            @Override
+            public boolean mayStartShells() {
+                return terminalTabActive && allowed && connected;
+            }
+
+            @Override
+            public boolean terminalShowing() {
+                return showing && terminalTabActive;
+            }
+
+            @Override
+            public void onActivePaneChanged() {
+                refreshLatches();
+            }
+
+            @Override
+            public void toast(String message) {
+                RemotePanel.this.toast(message);
             }
         });
-        terminal.setLatchListener(this::refreshLatches);
-        term.addView(terminal, new LinearLayout.LayoutParams(-1, 0, 1f));
+        term.addView(workspace.view, new LinearLayout.LayoutParams(-1, 0, 1f));
         term.addView(buildExtraKeys(c), new LinearLayout.LayoutParams(-1, -2));
         pages.addView(term, new FrameLayout.LayoutParams(-1, -1));
 
@@ -322,7 +345,7 @@ final class RemotePanel {
         view.bringToFront();
         refreshAllowed();
         if (allowed && adapter.getCount() == 0) load(currentPath);
-        if (terminalTabActive) terminal.requestFocus();
+        if (terminalTabActive) workspace.active().requestFocus();
     }
 
     void hide() {
@@ -331,26 +354,26 @@ final class RemotePanel {
         hideKeyboard();
     }
 
-    /** The connection (re)authenticated: the host sends MSG_REMOTE_STATUS next. */
+    /**
+     * The connection (re)authenticated: the host sends MSG_REMOTE_STATUS next. Called on the reader
+     * thread, so the workspace hears of the new connection before that status.
+     */
     void onConnected() {
         connected = true;
+        ui.post(workspace::onConnected);
     }
 
-    /** The connection dropped or the stream ended: transfers stop; the shell keeps running on the Mac. */
+    /** The connection dropped or the stream ended: transfers stop; the shells keep running on the Mac. */
     void onDisconnected() {
         connected = false;
-        ui.post(() -> {
-            failAllTransfers("Koneksi terputus.");
-            terminalOpening = false;
-        });
+        ui.post(() -> failAllTransfers("Koneksi terputus."));
     }
 
-    /** The user ended the session: forget the shell too (the Mac closes it after a while). */
+    /** The user ended the session: forget the shells too (the Mac closes them after a while). */
     void onSessionEnded() {
         onDisconnected();
         ui.post(() -> {
-            terminalId = 0;
-            terminalExited = false;
+            workspace.reset();
             statusKnown = false;
             allowed = false;
             adapter.set(new ArrayList<>());
@@ -368,8 +391,7 @@ final class RemotePanel {
         terminalTab.setTextColor(terminalTabWanted ? ACCENT : DIM);
         refreshAllowed();
         if (terminalTabWanted) {
-            maybeOpenTerminal();
-            terminal.showKeyboard();
+            workspace.onShown();
         } else {
             hideKeyboard();
         }
@@ -431,14 +453,12 @@ final class RemotePanel {
                     int id = RemoteProtocol.decodeTerminalId(payload, length);
                     final byte[] data = new byte[length - 2];
                     System.arraycopy(payload, 2, data, 0, data.length);
-                    ui.post(() -> {
-                        if (id == terminalId) terminal.append(data, data.length);
-                    });
+                    ui.post(() -> workspace.onData(id, data));
                     break;
                 }
                 case Protocol.MSG_TERMINAL_CONTROL: {
                     int[] control = RemoteProtocol.decodeTerminalControl(payload, length);
-                    ui.post(() -> onTerminalControl(control[0], control[1], control[2]));
+                    ui.post(() -> workspace.onControl(control[0], control[1], control[2]));
                     break;
                 }
                 default:
@@ -458,18 +478,13 @@ final class RemotePanel {
         String computer = json.optString("computer", "");
         title.setText(user.isEmpty() ? "File & Terminal" : "File & Terminal · " + user + "@" + computer);
         refreshAllowed();
+        // Back after a drop: every shell re-attaches and replays its recent output.
+        workspace.onStatus(ok, json.optInt("terminals", 0));
         if (!ok) {
             failAllTransfers(reason.isEmpty() ? "Akses dimatikan di Mac." : reason);
             return;
         }
         if (showing && (!wasAllowed || adapter.getCount() == 0)) load(currentPath);
-        if (terminalId != 0) {
-            // Back after a drop: re-attach to the same shell, which replays its recent output.
-            terminalOpening = false;
-            openTerminal(terminalId);
-        } else {
-            maybeOpenTerminal();
-        }
     }
 
     private void onFileResponse(RemoteProtocol.FileResponse response) {
@@ -1014,123 +1029,48 @@ final class RemotePanel {
 
     // ---- terminal ----
 
-    private void maybeOpenTerminal() {
-        if (terminalTabActive && allowed && connected && terminalId == 0 && !terminalOpening && !terminalExited
-                && terminal.columns() > 0) {
-            openTerminal(0);
-        }
-    }
-
-    private void openTerminal(int id) {
-        if (terminal.columns() == 0) return;
-        terminalOpening = true;
-        host.sendRemote(Protocol.MSG_TERMINAL_CONTROL, RemoteProtocol.encodeTerminalControl(
-                id, RemoteProtocol.TERM_OPEN, terminal.columns(), terminal.rows()));
-    }
-
-    private void onTerminalControl(int id, int op, int a) {
-        switch (op) {
-            case RemoteProtocol.TERM_OPENED: {
-                if (!terminalOpening && id != terminalId) {
-                    // A shell this page did not ask for (a late answer): close it rather than leave it running.
-                    host.sendRemote(Protocol.MSG_TERMINAL_CONTROL,
-                            RemoteProtocol.encodeTerminalControl(id, RemoteProtocol.TERM_CLOSE, 0, 0));
-                    return;
-                }
-                terminalOpening = false;
-                terminalExited = false;
-                boolean clear = id != terminalId || a == 1; // a fresh shell, or a replay follows
-                // The id first: reset() reports the size at once, and with no shell yet that would ask
-                // for a second one (two shells per tap, one of them never shown).
-                terminalId = id;
-                if (clear) terminal.reset();
-                if (terminalTabActive && showing) terminal.showKeyboard();
-                break;
-            }
-            case RemoteProtocol.TERM_EXITED:
-                if (id != terminalId) return;
-                terminalId = 0;
-                terminalExited = true;
-                terminal.appendLocal("\r\n\u001b[2m[shell selesai, kode " + a + "] Ketuk \"Shell baru\" untuk memulai lagi.\u001b[0m\r\n");
-                break;
-            case RemoteProtocol.TERM_REFUSED:
-                terminalOpening = false;
-                if (terminalId != 0 && id == terminalId) {
-                    terminalId = 0; // the old shell is gone: start a fresh one
-                    maybeOpenTerminal();
-                } else {
-                    terminal.appendLocal("\r\n[Mac menolak membuka terminal]\r\n");
-                    terminalExited = true;
-                }
-                break;
-            default:
-                break;
-        }
-    }
-
-    private void sendTerminalBytes(byte[] data, int offset, int count) {
-        if (terminalId == 0) return;
-        int at = offset, end = offset + count;
-        while (at < end) {
-            int n = Math.min(RemoteProtocol.TERMINAL_DATA_MAX, end - at);
-            host.sendRemote(Protocol.MSG_TERMINAL_DATA, RemoteProtocol.encodeTerminalData(terminalId, data, at, n));
-            at += n;
-        }
-    }
-
-    private void newShell() {
-        if (terminalId != 0) {
-            host.sendRemote(Protocol.MSG_TERMINAL_CONTROL,
-                    RemoteProtocol.encodeTerminalControl(terminalId, RemoteProtocol.TERM_CLOSE, 0, 0));
-        }
-        terminalId = 0;
-        terminalExited = false;
-        terminalOpening = false;
-        terminal.reset(); // reports the size, which asks for the new shell
-        maybeOpenTerminal(); // in case the view has no size yet to report
-    }
-
     private View buildExtraKeys(Context c) {
         HorizontalScrollView scroll = new HorizontalScrollView(c);
         scroll.setBackgroundColor(BAR);
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         scroll.addView(row);
-        addKey(row, "ESC", () -> terminal.send("\u001b"));
-        addKey(row, "TAB", () -> terminal.send("\t"));
-        Button ctrl = addKey(row, "CTRL", terminal::toggleCtrl);
-        Button alt = addKey(row, "ALT", terminal::toggleAlt);
+        // Every key acts on the active pane at the moment it is tapped.
+        addKey(row, "ESC", () -> workspace.active().send("\u001b"));
+        addKey(row, "TAB", () -> workspace.active().send("\t"));
+        Button ctrl = addKey(row, "CTRL", () -> workspace.active().toggleCtrl());
+        Button alt = addKey(row, "ALT", () -> workspace.active().toggleAlt());
         latchButtons.add(ctrl);
         latchButtons.add(alt);
-        addKey(row, "←", () -> terminal.sendKey(KeyEvent.KEYCODE_DPAD_LEFT));
-        addKey(row, "↓", () -> terminal.sendKey(KeyEvent.KEYCODE_DPAD_DOWN));
-        addKey(row, "↑", () -> terminal.sendKey(KeyEvent.KEYCODE_DPAD_UP));
-        addKey(row, "→", () -> terminal.sendKey(KeyEvent.KEYCODE_DPAD_RIGHT));
-        addKey(row, "HOME", () -> terminal.sendKey(KeyEvent.KEYCODE_MOVE_HOME));
-        addKey(row, "END", () -> terminal.sendKey(KeyEvent.KEYCODE_MOVE_END));
-        addKey(row, "PGUP", () -> terminal.sendKey(KeyEvent.KEYCODE_PAGE_UP));
-        addKey(row, "PGDN", () -> terminal.sendKey(KeyEvent.KEYCODE_PAGE_DOWN));
-        addKey(row, "^C", () -> terminal.send("\u0003"));
+        addKey(row, "←", () -> workspace.active().sendKey(KeyEvent.KEYCODE_DPAD_LEFT));
+        addKey(row, "↓", () -> workspace.active().sendKey(KeyEvent.KEYCODE_DPAD_DOWN));
+        addKey(row, "↑", () -> workspace.active().sendKey(KeyEvent.KEYCODE_DPAD_UP));
+        addKey(row, "→", () -> workspace.active().sendKey(KeyEvent.KEYCODE_DPAD_RIGHT));
+        addKey(row, "HOME", () -> workspace.active().sendKey(KeyEvent.KEYCODE_MOVE_HOME));
+        addKey(row, "END", () -> workspace.active().sendKey(KeyEvent.KEYCODE_MOVE_END));
+        addKey(row, "PGUP", () -> workspace.active().sendKey(KeyEvent.KEYCODE_PAGE_UP));
+        addKey(row, "PGDN", () -> workspace.active().sendKey(KeyEvent.KEYCODE_PAGE_DOWN));
+        addKey(row, "^C", () -> workspace.active().send("\u0003"));
         for (String s : new String[] {"|", "~", "/", "-", "_", "$", "*", "&", ">"}) {
-            addKey(row, s, () -> terminal.send(s));
+            addKey(row, s, () -> workspace.active().send(s));
         }
         addKey(row, "Tempel", () -> {
             ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData clip = clipboard != null ? clipboard.getPrimaryClip() : null;
             if (clip != null && clip.getItemCount() > 0) {
                 CharSequence text = clip.getItemAt(0).coerceToText(activity);
-                if (text != null) terminal.paste(text.toString());
+                if (text != null) workspace.active().paste(text.toString());
             }
         });
         addKey(row, "Salin layar", () -> {
             ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("Terminal Mac", terminal.screenText()));
+            if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("Terminal Mac", workspace.active().screenText()));
             toast("Isi layar terminal disalin");
         });
-        addKey(row, "A−", () -> terminal.setTextSizeSp(Math.max(8, terminal.textSizeSp() - 1)));
-        addKey(row, "A+", () -> terminal.setTextSizeSp(Math.min(28, terminal.textSizeSp() + 1)));
-        addKey(row, "⌨", terminal::showKeyboard);
-        addKey(row, "Shell baru", this::newShell);
+        addKey(row, "A−", () -> workspace.setTextSizeSp(Math.max(8, workspace.textSizeSp() - 1)));
+        addKey(row, "A+", () -> workspace.setTextSizeSp(Math.min(28, workspace.textSizeSp() + 1)));
+        addKey(row, "⌨", () -> workspace.active().showKeyboard());
+        addKey(row, "Shell baru", workspace::restartActive);
         return scroll;
     }
 
@@ -1143,8 +1083,10 @@ final class RemotePanel {
     }
 
     private void refreshLatches() {
-        latchButtons.get(0).setTextColor(terminal.isCtrlLatched() ? ACCENT : TEXT);
-        latchButtons.get(1).setTextColor(terminal.isAltLatched() ? ACCENT : TEXT);
+        if (workspace == null || latchButtons.size() < 2) return; // still being built
+        RemoteTerminalView active = workspace.active();
+        latchButtons.get(0).setTextColor(active.isCtrlLatched() ? ACCENT : TEXT);
+        latchButtons.get(1).setTextColor(active.isAltLatched() ? ACCENT : TEXT);
     }
 
     // ---- activity results ----

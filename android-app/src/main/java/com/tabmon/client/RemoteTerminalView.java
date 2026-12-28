@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
 import android.util.Log;
@@ -42,6 +43,19 @@ public final class RemoteTerminalView extends View {
         void onTerminalSize(int columns, int rows);
     }
 
+    /** The shell set the window title (OSC 0/1/2), e.g. "user@host:folder" or the running command. */
+    public interface TitleListener {
+        void onTitle(String title);
+    }
+
+    /**
+     * ⌘ + key (as in iTerm2) or Ctrl+Alt + key from a hardware keyboard, for the page's windows and
+     * panes. Returns true if used; any other chord goes on to the shell.
+     */
+    public interface Shortcuts {
+        boolean onShortcut(int keyCode, boolean shift);
+    }
+
     private static final String TAG = "TabMonTerm";
     private static final int TRANSCRIPT_ROWS = 3000;
 
@@ -55,12 +69,17 @@ public final class RemoteTerminalView extends View {
     private boolean ctrlLatched;
     private boolean altLatched;
     private Runnable latchListener;
+    private TitleListener titleListener;
+    private Shortcuts shortcuts;
     private final GestureDetector gestures;
 
     public RemoteTerminalView(Context context) {
         super(context);
         setFocusable(true);
         setFocusableInTouchMode(true);
+        // Focus moved from a hardware keyboard (⌘[ and the like) would grey the whole pane with
+        // Android's default focus highlight; the pane's border already shows which one has focus.
+        if (Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
         textSizePx = Math.round(spToPx(14));
         renderer = new TerminalRenderer(textSizePx, Typeface.MONOSPACE);
         gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
@@ -86,6 +105,14 @@ public final class RemoteTerminalView extends View {
 
     public void setHost(Host host) {
         this.host = host;
+    }
+
+    public void setTitleListener(TitleListener listener) {
+        titleListener = listener;
+    }
+
+    public void setShortcuts(Shortcuts shortcuts) {
+        this.shortcuts = shortcuts;
     }
 
     /** Called when a Ctrl / Alt latch changes, so the extra-key row can show it. */
@@ -289,7 +316,12 @@ public final class RemoteTerminalView extends View {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK || emulator == null) return super.onKeyDown(keyCode, event);
+        if (keyCode == KeyEvent.KEYCODE_BACK) return super.onKeyDown(keyCode, event);
+        // Ctrl+Alt stands in for ⌘: newer Android keeps ⌘D, ⌘T, ⌘[ … for itself (Android 16 hands
+        // the app only the key's release). Termux uses the same chord for its sessions.
+        boolean chord = event.isMetaPressed() || (event.isCtrlPressed() && event.isAltPressed());
+        if (chord && shortcuts != null && shortcuts.onShortcut(keyCode, event.isShiftPressed())) return true;
+        if (emulator == null) return super.onKeyDown(keyCode, event);
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             return super.onKeyDown(keyCode, event);
         }
@@ -392,7 +424,9 @@ public final class RemoteTerminalView extends View {
         }
 
         @Override
-        public void titleChanged(String oldTitle, String newTitle) {}
+        public void titleChanged(String oldTitle, String newTitle) {
+            if (titleListener != null) titleListener.onTitle(newTitle != null ? newTitle : "");
+        }
 
         @Override
         public void onCopyTextToClipboard(String text) {

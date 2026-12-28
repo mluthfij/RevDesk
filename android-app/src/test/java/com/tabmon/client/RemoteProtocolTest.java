@@ -44,6 +44,15 @@ public final class RemoteProtocolTest {
         check(Arrays.equals(control, new byte[] {0, 1, 1, 0, 120, 0, 40}), "terminal open bytes");
         int[] c = RemoteProtocol.decodeTerminalControl(control, control.length);
         check(c[0] == 1 && c[1] == RemoteProtocol.TERM_OPEN && c[2] == 120 && c[3] == 40, "control round trip");
+        // The same bytes the host's RemoteProtocolTests expect.
+        check(Arrays.equals(RemoteProtocol.encodeTerminalOpen(0, 100, 30, 0), new byte[] {0, 0, 1, 0, 100, 0, 30}),
+                "open without flags is the old 7 bytes");
+        check(Arrays.equals(RemoteProtocol.encodeTerminalOpen(0, 100, 30, RemoteProtocol.TERM_FLAG_KEEP_OTHERS),
+                new byte[] {0, 0, 1, 0, 100, 0, 30, 1}), "open keeping the other shells");
+        check(Arrays.equals(RemoteProtocol.encodeTerminalKeep(new int[] {3, 0x0102}),
+                new byte[] {0, 0, 7, 0, 2, 0, 0, 0, 3, 1, 2}), "keep lists the shells");
+        check(Arrays.equals(RemoteProtocol.encodeTerminalKeep(new int[0]), new byte[] {0, 0, 7, 0, 0, 0, 0}),
+                "keep nothing");
         // Every new message type gets through the frame reader (it once stopped at MSG_CAMERA_STATUS).
         for (int type = Protocol.MSG_REMOTE_STATUS; type <= Protocol.MSG_SET_VIDEO_PAUSED; type++) {
             byte[] frame = Protocol.encodeControlFrame(type, new byte[] {1, '{', '}'});
