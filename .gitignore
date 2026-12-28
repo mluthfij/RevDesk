@@ -40,3 +40,4 @@ windows-host/**/bin/
 windows-host/**/obj/
 windows-host/artifacts/
 windows-host/out/
+windows-host/**/TestResults/
