@@ -378,6 +378,12 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   2. **Quick Tunnel** (tanpa akun/domain Cloudflare; URL berubah setiap start):
      - Di `TabMon.app`: matikan switch utama → nyalakan **Cloudflare Tunnel (WSS :443)** → nyalakan lagi switch utama. Salin **URL `wss://…trycloudflare.com`** dan passphrase 16 karakter yang tampil di popover.
      - Atau via CLI: `.build/release/tabmon-host --tunnel` (tambahkan `TABMON_SECRET="passphrase-12+-karakter"` bila ingin passphrase tetap).
+  2b. **Alamat tetap tanpa domain (relay workers.dev, disarankan untuk Quick Tunnel):** URL Quick Tunnel berubah setiap TabMon di Mac dimulai ulang. Relay ini memberi tablet satu alamat yang tidak berubah.
+     - Sekali saja, di akun Cloudflare gratis: `npm i -g wrangler && wrangler login`, lalu `bash cloudflare-relay/deploy.sh`. Skrip ini memasang Worker kecil `tabmon-relay-<acak>` dan menulis `~/Library/Application Support/TabMon/tunnel-relay.json` (izin 0600, berisi alamat relay dan token pendaftaran yang tidak pernah dicetak).
+     - Setiap kali Quick Tunnel siap, `TabMon.app` / `tabmon-host --tunnel` mendaftarkan hostname trycloudflare.com yang baru ke relay. Popover, QR, dan log lalu menampilkan **`wss://tabmon-relay-….workers.dev`**, bukan URL trycloudflare.
+     - Di tablet, scan QR **WSS** (atau isi alamat relay) **sekali**. Setelah itu Mac boleh keluar, restart, atau berganti jaringan: tablet yang sudah tersimpan tersambung lagi lewat alamat yang sama, tanpa scan ulang. Passphrase juga tidak perlu diisi lagi karena tablet sudah tersimpan sebagai perangkat.
+     - Relay hanya meneruskan WebSocket. Pairing TabMon (passphrase ≥ 12 karakter atau kunci perangkat) tetap menjaga sesi. Satu relay melayani satu Mac. Kalau relay tidak bisa dihubungi, host mencoba 4 kali lalu menampilkan URL trycloudflare biasa sebagai cadangan.
+     - Cek: `curl https://<alamat-relay>/_tabmon/health`. Ganti token: `deploy.sh --new-token`. Hapus: `deploy.sh --remove`.
   3. **Named Tunnel** (domain sendiri di Cloudflare; URL tetap untuk *Host tersimpan*):
      - Via token: `export CLOUDFLARED_TUNNEL_TOKEN="..."` lalu jalankan `tabmon-host --tunnel-token-env` (atau buka `TabMon.app` dengan env tersebut). Token diteruskan lewat env `TUNNEL_TOKEN` ke child process, tidak pernah lewat argumen CLI atau `UserDefaults`.
      - Via config lokal (`~/.cloudflared/config.yml`): `tabmon-host --tunnel-name <nama-tunnel>`.
