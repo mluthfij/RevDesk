@@ -39,6 +39,7 @@ final class HostController {
         var micInstalling: Bool
         var cameraEnabled: Bool
         var remoteAccessEnabled: Bool
+        var clipboardFromTabletEnabled: Bool
         var cameraFacing: CameraFacing
         var cameraExtension: CameraExtensionInstaller.State
         var dalPlugin: DalCameraPlugin.State
@@ -59,6 +60,7 @@ final class HostController {
         static let mic = "tabmon.micEnabled"
         static let camera = "tabmon.cameraEnabled"
         static let remoteAccess = "tabmon.remoteAccessEnabled"
+        static let clipboardFromTablet = "tabmon.clipboardFromTablet"
         static let cameraBack = "tabmon.cameraBack"
     }
 
@@ -165,6 +167,16 @@ final class HostController {
         set {
             defaults.set(newValue, forKey: DefaultsKey.remoteAccess)
             session?.setRemoteAccessEnabled(newValue)
+            emit()
+        }
+    }
+
+    /// Service: text copied on the tablet lands on the Mac's clipboard (default on).
+    var clipboardFromTabletEnabled: Bool {
+        get { defaults.object(forKey: DefaultsKey.clipboardFromTablet) as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.clipboardFromTablet)
+            session?.setClipboardFromTabletEnabled(newValue)
             emit()
         }
     }
@@ -320,6 +332,7 @@ final class HostController {
             micInstalling: micInstalling,
             cameraEnabled: cameraEnabled,
             remoteAccessEnabled: remoteAccessEnabled,
+            clipboardFromTabletEnabled: clipboardFromTabletEnabled,
             cameraFacing: cameraFacing,
             cameraExtension: cameraInstaller.state,
             dalPlugin: dalPlugin,
@@ -405,6 +418,7 @@ final class HostController {
         config.micEnabled = micEnabled
         config.cameraEnabled = cameraEnabled
         config.remoteAccessEnabled = remoteAccessEnabled
+        config.clipboardFromTabletEnabled = clipboardFromTabletEnabled
         config.cameraFacing = cameraFacing
         config.virtualCameraTargets = cameraInstaller.state == .notBundled
             ? [.dalPlugin] : [.cameraExtension, .dalPlugin]

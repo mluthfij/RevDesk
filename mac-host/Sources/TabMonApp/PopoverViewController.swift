@@ -64,6 +64,8 @@ final class PopoverViewController: NSViewController {
     private let audioActiveChip = ChipButton()
     private let systemAudioSwitch = NSSwitch()
     private let remoteAccessSwitch = NSSwitch()
+    private let clipboardSwitch = NSSwitch()
+    private let clipboardChip = ChipButton()
     private let micSwitch = NSSwitch()
     private let micDriverChip = ChipButton()
     private let tabletMicChip = ChipButton()
@@ -580,7 +582,13 @@ final class PopoverViewController: NSViewController {
     // MARK: - Services
 
     private func buildServicesSection() -> NSView {
-        for toggle in [touchSwitch, systemAudioSwitch, micSwitch, cameraSwitch, remoteAccessSwitch] { toggle.controlSize = .mini }
+        for toggle in [touchSwitch, systemAudioSwitch, micSwitch, cameraSwitch, clipboardSwitch, remoteAccessSwitch] {
+            toggle.controlSize = .mini
+        }
+        clipboardSwitch.target = self
+        clipboardSwitch.action = #selector(onToggleClipboard)
+        clipboardSwitch.setAccessibilityLabel("Clipboard tablet ke Mac")
+        clipboardChip.setAction(self, #selector(onNoop))
         remoteAccessSwitch.target = self
         remoteAccessSwitch.action = #selector(onToggleRemoteAccess)
         remoteAccessSwitch.setAccessibilityLabel("Izinkan file dan terminal dari tablet")
@@ -624,6 +632,8 @@ final class PopoverViewController: NSViewController {
                            chips: [micDriverChip, tabletMicChip, micInputChip]),
             makeServiceRow(icon: "camera", title: "Kamera tablet ke Mac", trailing: cameraSwitch,
                            chips: [tabletCameraChip, cameraFacingChip, webcamChip]),
+            makeServiceRow(icon: "doc.on.clipboard", title: "Clipboard tablet ke Mac", trailing: clipboardSwitch,
+                           chips: [clipboardChip]),
             makeServiceRow(icon: "folder", title: "Izinkan file & terminal dari tablet", trailing: remoteAccessSwitch,
                            chips: []),
             makeSeparator(),
@@ -778,7 +788,25 @@ final class PopoverViewController: NSViewController {
             }
         }
         cameraFacingChip.show(.info, snapshot.cameraFacing == .front ? "Kamera depan · ganti" : "Kamera belakang · ganti")
+
+        clipboardSwitch.state = snapshot.clipboardFromTabletEnabled ? .on : .off
+        let clipboardOn = snapshot.clipboardFromTabletEnabled
+        if clipboardOn, connected, snapshot.host.tabletClipboard == false {
+            clipboardChip.show(.neutral, "Perbarui aplikasi TabMon di tablet")
+        } else if clipboardOn, let last = snapshot.host.lastClipboardFromTablet {
+            let time = Self.clipboardTimeFormatter.string(from: last.date)
+            clipboardChip.show(.ok, "Terakhir \(time) \u{00B7} \(last.characters) karakter")
+        } else if clipboardOn, connected {
+            clipboardChip.show(.info, "Salin di tablet, lalu \u{2318}V di Mac")
+        }
+        clipboardChip.isHidden = !clipboardOn || (!connected && snapshot.host.lastClipboardFromTablet == nil)
     }
+
+    private static let clipboardTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
 
     // MARK: - Remembered devices
 
@@ -1267,6 +1295,7 @@ final class PopoverViewController: NSViewController {
     @objc private func onToggleTouch() { controller.inputEnabled = touchSwitch.state == .on }
     @objc private func onToggleSystemAudio() { controller.systemAudioEnabled = systemAudioSwitch.state == .on }
     @objc private func onToggleRemoteAccess() { controller.remoteAccessEnabled = remoteAccessSwitch.state == .on }
+    @objc private func onToggleClipboard() { controller.clipboardFromTabletEnabled = clipboardSwitch.state == .on }
     @objc private func onToggleMic() { controller.micEnabled = micSwitch.state == .on }
     @objc private func onToggleCamera() { controller.cameraEnabled = cameraSwitch.state == .on }
     @objc private func onWebcamChip() {
