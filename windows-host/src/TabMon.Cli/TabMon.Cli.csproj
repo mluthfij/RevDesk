@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../TabMon.Host/TabMon.Host.csproj" />
+    <ProjectReference Include="../TabMon.Windows/TabMon.Windows.csproj" />
   </ItemGroup>
 </Project>

@@ -26,6 +26,8 @@ public sealed class CliOptions
     public bool Verbose { get; private set; }
     public bool DevPlatform { get; private set; }
     public string? SelftestOutput { get; private set; }
+    public string? SelftestCapture { get; private set; }
+    public bool SelftestBonjour { get; private set; }
     public bool Help { get; private set; }
 
     public const string Usage = """
@@ -50,6 +52,8 @@ public sealed class CliOptions
           --test-pattern       kirim pola bergerak sintetis (tanpa rekam layar): uji Wi-Fi, decoder dan latensi tablet
           --dev                pakai platform pengembangan (encoder ffmpeg, tanpa rekam layar) juga di Windows
           --selftest-encode F  encode frame sintetis ke file Annex-B F (cek encoder), lalu keluar
+          --selftest-capture F rekam monitor utama 5 detik, encode ke F dan simpan frame pertama ke F.nv12 (Windows), lalu keluar
+          --selftest-bonjour   umumkan layanan uji lewat DNS-SD Windows dan tunggu konfirmasinya, lalu keluar
           --verbose            log debug
           --help
         """;
@@ -142,6 +146,12 @@ public sealed class CliOptions
                     break;
                 case "--selftest-encode":
                     options.SelftestOutput = Value(argument);
+                    break;
+                case "--selftest-capture":
+                    options.SelftestCapture = Value(argument);
+                    break;
+                case "--selftest-bonjour":
+                    options.SelftestBonjour = true;
                     break;
                 case "--verbose":
                     options.Verbose = true;

@@ -21,7 +21,20 @@ if (options.Help)
 }
 Log.Verbose = options.Verbose;
 
+if (options.SelftestCapture is not null || options.SelftestBonjour)
+{
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+    {
+        Log.Error("--selftest-capture dan --selftest-bonjour hanya untuk Windows 10 (20H1) atau lebih baru.");
+        return 1;
+    }
+    return options.SelftestCapture is { } captureOutput
+        ? TabMon.Windows.WindowsSelfTests.Capture(captureOutput, options.Width, options.Height, options.Fps)
+        : TabMon.Windows.WindowsSelfTests.Bonjour(options.Port);
+}
+
 var platform = PlatformFactory.Create(options.DevPlatform);
+using var platformScope = platform as IDisposable;
 
 if (options.SelftestOutput is { } output)
 {
