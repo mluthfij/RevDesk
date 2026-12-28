@@ -1617,6 +1617,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void startStreaming(Request r) {
+        // A connect that arrives late (the auto-connect delay, a Bonjour answer) on a screen Android
+        // already closed would run a session nothing can end. With the next screen's own session the
+        // two take turns replacing each other at the Mac every second. Seen when Android relaunches
+        // TabMon right after an update.
+        if (isFinishing() || isDestroyed()) return;
         hideKeyboard();
         request = r;
         streaming = true;
