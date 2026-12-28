@@ -173,6 +173,26 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Button kbdFab;
     private Dialog kbdDialog;
     private EditText kbdInput;
+    /** Mac key row above the virtual keyboard: sticky modifiers and the keys they press. */
+    private final MacKeyRow macKeys = new MacKeyRow();
+    private View kbdMacRow;
+    private Button kbdSendButton;
+    private Button kbdDirectButton;
+    private final Button[] kbdModifierButtons = new Button[4];
+    /** "Ketik langsung": every keystroke goes to the Mac at once instead of after Kirim. */
+    private boolean kbdDirect;
+    /** The input box takes raw keystrokes (no suggestions) while typing directly or a modifier waits. */
+    private boolean kbdRawInput;
+    /** Whether the input box is set up for typing directly (sentinel and hint). */
+    private boolean kbdInputDirect;
+    /** Set while TabMon itself changes the input box, so its watcher ignores the change. */
+    private boolean kbdEditing;
+    /** Kept in the box while typing directly, so the soft keyboard's ⌫ has something to delete. */
+    private static final String KBD_SENTINEL = "\u200B";
+    private static final int KBD_INPUT_COMPOSE = InputType.TYPE_CLASS_TEXT
+            | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+    private static final int KBD_INPUT_RAW = InputType.TYPE_CLASS_TEXT
+            | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
     private View panel;
     private TextView status;
     private LinearLayout hostList;
@@ -1070,6 +1090,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         decoderSpinner.setSelection(index < 0 ? 0 : index + 1);
         touchCheck.setChecked(prefs.getBoolean("touch", true));
         keyboardEnabled = prefs.getBoolean("keyboard_enabled", true);
+        kbdDirect = prefs.getBoolean("keyboard_direct", false);
         keyboardCheck.setChecked(keyboardEnabled);
         zoomEnabled = prefs.getBoolean("zoom_enabled", true);
         zoomCheck.setChecked(zoomEnabled);
@@ -3018,15 +3039,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             dialog.findViewById(R.id.kbdEnter).setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (touchControlsMac()) control.sendKey(Protocol.KEY_RETURN);
+                    if (!touchControlsMac()) return;
+                    if (hostTakesHardwareKeys) sendMacKey(MacKeyRow.KEY_RETURN, 0);
+                    else control.sendKey(Protocol.KEY_RETURN);
                 }
             });
             dialog.findViewById(R.id.kbdBackspace).setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (touchControlsMac()) control.sendKey(Protocol.KEY_BACKSPACE);
+                    if (!touchControlsMac()) return;
+                    if (hostTakesHardwareKeys) sendMacKey(MacKeyRow.KEY_DELETE, 0);
+                    else control.sendKey(Protocol.KEY_BACKSPACE);
                 }
             });
+            setUpMacKeyRow(dialog);
             dialog.findViewById(R.id.kbdClose).setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -3037,7 +3063,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 @Override
                 public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
                     if (actionId == EditorInfo.IME_ACTION_SEND) {
-                        sendComposedText();
+                        if (kbdRawInput) sendMacKey(MacKeyRow.KEY_RETURN, 0);
+                        else sendComposedText();
                         return true;
                     }
                     return false;
@@ -3057,6 +3084,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ui.removeCallbacks(kbdTopWatch);
         ui.post(kbdTopWatch);
         kbdFab.setVisibility(View.GONE);
+        kbdMacRow.setVisibility(hostTakesHardwareKeys ? View.VISIBLE : View.GONE);
+        updateMacKeyRow();
         kbdDialog.show();
         kbdInput.requestFocus();
         // Open the IME explicitly once the dialog window is attached; using STATE_HIDDEN on the
@@ -3088,9 +3117,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (imm != null && kbdInput.getWindowToken() != null) {
                 imm.hideSoftInputFromWindow(kbdInput.getWindowToken(), 0);
             }
+            kbdEditing = true;
             kbdInput.setText(""); // never keep typed text around after closing
+            kbdInput.setInputType(KBD_INPUT_COMPOSE);
+            kbdInput.setHint(R.string.kbd_hint);
+            kbdEditing = false;
             kbdInput.clearFocus();
         }
+        // Modifiers never outlive the bar; typing directly is set up again when it reopens.
+        macKeys.clear();
+        kbdRawInput = false;
+        kbdInputDirect = false;
         if (kbdDialog != null && kbdDialog.isShowing()) {
             kbdDialog.dismiss();
         }
@@ -3103,10 +3140,167 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void sendComposedText() {
         if (!touchControlsMac()) return;
-        String text = kbdInput.getText().toString();
+        String text = kbdInput.getText().toString().replace(KBD_SENTINEL, "");
         if (text.isEmpty()) return;
         control.sendText(text, false);
-        kbdInput.setText(""); // never retain sent text in the input bar
+        kbdEditing = true;
+        kbdInput.setText(kbdRawInput && kbdDirect ? KBD_SENTINEL : ""); // never retain sent text in the input bar
+        kbdInput.setSelection(kbdInput.length());
+        kbdEditing = false;
+    }
+
+    // ---- Mac key row (sticky ⌃ ⌥ ⇧ ⌘, esc, tab, arrows, shortcuts, typing directly) ----
+
+    private void setUpMacKeyRow(Dialog dialog) {
+        kbdMacRow = dialog.findViewById(R.id.kbdMacRow);
+        kbdSendButton = (Button) dialog.findViewById(R.id.kbdSend);
+        kbdDirectButton = (Button) dialog.findViewById(R.id.kbdDirect);
+        int[] modifierIds = {R.id.kbdCtrl, R.id.kbdOpt, R.id.kbdShift, R.id.kbdCmd};
+        int[] modifiers = {MacKeyRow.CONTROL, MacKeyRow.OPTION, MacKeyRow.SHIFT, MacKeyRow.COMMAND};
+        for (int i = 0; i < modifierIds.length; i++) {
+            final int modifier = modifiers[i];
+            kbdModifierButtons[modifier] = (Button) dialog.findViewById(modifierIds[i]);
+            kbdModifierButtons[modifier].setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    macKeys.tapModifier(modifier);
+                    updateMacKeyRow();
+                }
+            });
+        }
+        int[][] keys = {
+                {R.id.kbdEsc, MacKeyRow.KEY_ESCAPE, 0},
+                {R.id.kbdTab, MacKeyRow.KEY_TAB, 0},
+                {R.id.kbdLeft, MacKeyRow.KEY_LEFT, 0},
+                {R.id.kbdUp, MacKeyRow.KEY_UP, 0},
+                {R.id.kbdDown, MacKeyRow.KEY_DOWN, 0},
+                {R.id.kbdRight, MacKeyRow.KEY_RIGHT, 0},
+                {R.id.kbdCopy, MacKeyRow.KEY_C, HardwareKeys.MOD_COMMAND},
+                {R.id.kbdPaste, MacKeyRow.KEY_V, HardwareKeys.MOD_COMMAND},
+                {R.id.kbdUndo, MacKeyRow.KEY_Z, HardwareKeys.MOD_COMMAND},
+                {R.id.kbdSelectAll, MacKeyRow.KEY_A, HardwareKeys.MOD_COMMAND},
+        };
+        for (final int[] key : keys) {
+            dialog.findViewById(key[0]).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sendMacKey(key[1], key[2]);
+                }
+            });
+        }
+        kbdDirectButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!kbdDirect) sendComposedText(); // what was typed so far goes first
+                kbdDirect = !kbdDirect;
+                prefs.edit().putBoolean("keyboard_direct", kbdDirect).apply();
+                updateMacKeyRow();
+            }
+        });
+        kbdInput.addTextChangedListener(new TextWatcher() {
+            private int start;
+            private int before;
+            private int count;
+
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                this.start = start;
+                this.before = before;
+                this.count = count;
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (kbdEditing || !kbdRawInput) return;
+                if (kbdDirect) {
+                    String now = s.toString();
+                    String typed = now.replace(KBD_SENTINEL, "");
+                    if (typed.isEmpty() && !now.contains(KBD_SENTINEL)) {
+                        sendMacKey(MacKeyRow.KEY_DELETE, 0); // ⌫ on the soft keyboard
+                    } else if (!typed.isEmpty()) {
+                        sendTypedToMac(typed);
+                    }
+                    resetDirectInput();
+                } else if (before == 0 && count > 0) {
+                    // A modifier waits: the character just typed is a shortcut, not part of the draft.
+                    String typed = s.subSequence(start, start + count).toString();
+                    kbdEditing = true;
+                    s.delete(start, start + count);
+                    kbdEditing = false;
+                    sendTypedToMac(typed);
+                }
+            }
+        });
+    }
+
+    /** Presses a Mac key with the modifiers that are on, plus extraBits; ONCE modifiers are used up. */
+    private void sendMacKey(int macKeyCode, int extraBits) {
+        if (!touchControlsMac() || !hostTakesHardwareKeys) return;
+        for (MacKeyRow.Press p : macKeys.tap(macKeyCode, extraBits)) {
+            control.sendHardwareKey(p.down, false, p.macKeyCode, p.modifiers);
+        }
+        updateMacKeyRow();
+    }
+
+    /** Characters typed while typing directly or with a modifier on. */
+    private void sendTypedToMac(String typed) {
+        if (!touchControlsMac()) return;
+        StringBuilder plain = new StringBuilder();
+        for (int i = 0; i < typed.length(); i++) {
+            char c = typed.charAt(i);
+            int key = macKeys.anyArmed() ? MacKeyRow.keyForChar(c) : -1;
+            if (key < 0) {
+                plain.append(c);
+                continue;
+            }
+            if (plain.length() > 0) {
+                control.sendText(plain.toString(), false);
+                plain.setLength(0);
+            }
+            boolean shift = (key & MacKeyRow.NEEDS_SHIFT) != 0;
+            sendMacKey(key & 0xFF, shift ? HardwareKeys.MOD_SHIFT : 0);
+        }
+        // Text keeps every character as typed (accents, emoji); a newline becomes Return.
+        if (plain.length() > 0) control.sendText(plain.toString(), false);
+    }
+
+    private void resetDirectInput() {
+        kbdEditing = true;
+        kbdInput.setText(KBD_SENTINEL);
+        kbdInput.setSelection(kbdInput.length());
+        kbdEditing = false;
+    }
+
+    /** Shows the modifiers' states and switches the input box between drafting and raw keystrokes. */
+    private void updateMacKeyRow() {
+        if (kbdInput == null || kbdMacRow == null) return;
+        boolean keys = hostTakesHardwareKeys;
+        for (int i = 0; i < kbdModifierButtons.length; i++) {
+            int state = macKeys.state(i);
+            Button b = kbdModifierButtons[i];
+            b.setBackgroundColor(state == MacKeyRow.LOCKED ? 0xFF01579B : state == MacKeyRow.ONCE ? 0xFF0288D1 : Color.TRANSPARENT);
+            b.setPaintFlags(state == MacKeyRow.LOCKED
+                    ? b.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                    : b.getPaintFlags() & ~android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        }
+        kbdDirectButton.setBackgroundColor(kbdDirect ? 0xFF2E7D32 : Color.TRANSPARENT);
+        boolean direct = keys && kbdDirect;
+        kbdSendButton.setVisibility(direct ? View.GONE : View.VISIBLE);
+        boolean raw = keys && (kbdDirect || macKeys.anyArmed());
+        if (raw == kbdRawInput && direct == kbdInputDirect) return;
+        kbdEditing = true;
+        if (direct != kbdInputDirect) {
+            kbdInput.setText(direct ? KBD_SENTINEL : "");
+            kbdInput.setHint(direct ? R.string.kbd_hint_direct : R.string.kbd_hint);
+        }
+        if (raw != kbdRawInput) kbdInput.setInputType(raw ? KBD_INPUT_RAW : KBD_INPUT_COMPOSE);
+        kbdRawInput = raw;
+        kbdInputDirect = direct;
+        kbdInput.setSelection(kbdInput.length());
+        kbdEditing = false;
     }
 
     private void hideKeyboard() {

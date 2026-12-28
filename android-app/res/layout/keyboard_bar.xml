@@ -6,68 +6,298 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="#F0101418"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="10dp"
-    android:paddingTop="8dp"
-    android:paddingEnd="10dp"
-    android:paddingBottom="8dp">
+    android:orientation="vertical">
 
-    <EditText
-        android:id="@+id/kbdInput"
-        android:layout_width="0dp"
+    <!-- Mac keys: sticky ⌃ ⌥ ⇧ ⌘, keys the soft keyboard lacks, shortcuts, and "type directly".
+         Shown only when the host takes forwarded key presses (FEATURE_HARDWARE_KEYBOARD). -->
+    <HorizontalScrollView
+        android:id="@+id/kbdMacRow"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:background="#FF1C242C"
-        android:hint="@string/kbd_hint"
-        android:imeOptions="flagNoExtractUi|actionSend"
-        android:inputType="textCapSentences|textMultiLine"
-        android:maxLines="2"
-        android:paddingStart="12dp"
+        android:paddingStart="6dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="6dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/kbdCtrl"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_ctrl"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="17sp" />
+            <Button
+                android:id="@+id/kbdOpt"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_opt"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="17sp" />
+            <Button
+                android:id="@+id/kbdShift"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_shift"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="17sp" />
+            <Button
+                android:id="@+id/kbdCmd"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_cmd"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="17sp" />
+            <View
+                android:layout_width="1dp"
+                android:layout_height="20dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:background="#FF37474F" />
+            <Button
+                android:id="@+id/kbdEsc"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_esc"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="13sp" />
+            <Button
+                android:id="@+id/kbdTab"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_tab"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="13sp" />
+            <View
+                android:layout_width="1dp"
+                android:layout_height="20dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:background="#FF37474F" />
+            <Button
+                android:id="@+id/kbdLeft"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_left"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="15sp" />
+            <Button
+                android:id="@+id/kbdUp"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_up"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="15sp" />
+            <Button
+                android:id="@+id/kbdDown"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_down"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="15sp" />
+            <Button
+                android:id="@+id/kbdRight"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_right"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="15sp" />
+            <View
+                android:layout_width="1dp"
+                android:layout_height="20dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:background="#FF37474F" />
+            <Button
+                android:id="@+id/kbdCopy"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_copy"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="13sp" />
+            <Button
+                android:id="@+id/kbdPaste"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_paste"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="13sp" />
+            <Button
+                android:id="@+id/kbdUndo"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_undo"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="13sp" />
+            <Button
+                android:id="@+id/kbdSelectAll"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="44dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_select_all"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="13sp" />
+            <View
+                android:layout_width="1dp"
+                android:layout_height="20dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:background="#FF37474F" />
+            <Button
+                android:id="@+id/kbdDirect"
+                style="@style/HudButton"
+                android:layout_height="36dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/kbd_direct"
+                android:textAllCaps="false"
+                android:textColor="#FFE0F2F1"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
         android:paddingTop="8dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="8dp"
-        android:saveEnabled="false"
-        android:textColor="#FFFFFFFF"
-        android:textColorHint="#FF78909C"
-        android:textSize="15sp" />
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp">
 
-    <Button
-        android:id="@+id/kbdBackspace"
-        style="@style/HudButton"
-        android:layout_marginStart="6dp"
-        android:minWidth="46dp"
-        android:text="@string/kbd_backspace"
-        android:textColor="#FFE0F2F1"
-        android:textSize="17sp" />
+        <EditText
+            android:id="@+id/kbdInput"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="#FF1C242C"
+            android:hint="@string/kbd_hint"
+            android:imeOptions="flagNoExtractUi|actionSend"
+            android:inputType="textCapSentences|textMultiLine"
+            android:maxLines="2"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="8dp"
+            android:saveEnabled="false"
+            android:textColor="#FFFFFFFF"
+            android:textColorHint="#FF78909C"
+            android:textSize="15sp" />
 
-    <Button
-        android:id="@+id/kbdEnter"
-        style="@style/HudButton"
-        android:layout_marginStart="4dp"
-        android:minWidth="46dp"
-        android:text="@string/kbd_enter"
-        android:textColor="#FFE0F2F1"
-        android:textSize="18sp" />
+        <Button
+            android:id="@+id/kbdBackspace"
+            style="@style/HudButton"
+            android:layout_marginStart="6dp"
+            android:minWidth="46dp"
+            android:text="@string/kbd_backspace"
+            android:textColor="#FFE0F2F1"
+            android:textSize="17sp" />
 
-    <Button
-        android:id="@+id/kbdSend"
-        android:layout_width="wrap_content"
-        android:layout_height="40dp"
-        android:layout_marginStart="6dp"
-        android:backgroundTint="#FF0288D1"
-        android:minWidth="72dp"
-        android:text="@string/kbd_send"
-        android:textAllCaps="false"
-        android:textColor="#FFFFFFFF"
-        android:textSize="14sp" />
+        <Button
+            android:id="@+id/kbdEnter"
+            style="@style/HudButton"
+            android:layout_marginStart="4dp"
+            android:minWidth="46dp"
+            android:text="@string/kbd_enter"
+            android:textColor="#FFE0F2F1"
+            android:textSize="18sp" />
 
-    <Button
-        android:id="@+id/kbdClose"
-        style="@style/HudButton"
-        android:layout_marginStart="4dp"
-        android:minWidth="42dp"
-        android:text="@string/kbd_close"
-        android:textColor="#FFB0BEC5"
-        android:textSize="18sp" />
+        <Button
+            android:id="@+id/kbdSend"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#FF0288D1"
+            android:minWidth="72dp"
+            android:text="@string/kbd_send"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/kbdClose"
+            style="@style/HudButton"
+            android:layout_marginStart="4dp"
+            android:minWidth="42dp"
+            android:text="@string/kbd_close"
+            android:textColor="#FFB0BEC5"
+            android:textSize="18sp" />
+    </LinearLayout>
 </LinearLayout>
