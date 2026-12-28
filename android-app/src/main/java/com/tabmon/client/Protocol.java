@@ -119,6 +119,8 @@ public final class Protocol {
     public static final int MSG_TERMINAL_DATA = 0x2A;
     public static final int MSG_TERMINAL_CONTROL = 0x2B;
     public static final int MSG_SET_VIDEO_PAUSED = 0x2C;
+    /** The highest message type this build knows; the frame reader rejects anything above it. */
+    public static final int MSG_LAST = MSG_SET_VIDEO_PAUSED;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -369,7 +371,7 @@ public final class Protocol {
                     throw new WireFormatException(WireFormatException.UNSUPPORTED_VERSION, "protocol v" + version);
                 }
                 int type = header[3] & 0xFF;
-                if (type < MSG_HELLO || type > MSG_CAMERA_STATUS) {
+                if (type < MSG_HELLO || type > MSG_LAST) {
                     throw new WireFormatException(WireFormatException.UNKNOWN_TYPE, "type " + type);
                 }
                 long length = u32(header, 4);

@@ -44,6 +44,12 @@ public final class RemoteProtocolTest {
         check(Arrays.equals(control, new byte[] {0, 1, 1, 0, 120, 0, 40}), "terminal open bytes");
         int[] c = RemoteProtocol.decodeTerminalControl(control, control.length);
         check(c[0] == 1 && c[1] == RemoteProtocol.TERM_OPEN && c[2] == 120 && c[3] == 40, "control round trip");
+        // Every new message type gets through the frame reader (it once stopped at MSG_CAMERA_STATUS).
+        for (int type = Protocol.MSG_REMOTE_STATUS; type <= Protocol.MSG_SET_VIDEO_PAUSED; type++) {
+            byte[] frame = Protocol.encodeControlFrame(type, new byte[] {1, '{', '}'});
+            Protocol.ControlFrameReader reader = new Protocol.ControlFrameReader(new java.io.ByteArrayInputStream(frame));
+            check(reader.read() == type && reader.payloadLength() == 3, "frame reader accepts type " + type);
+        }
         System.out.println("RemoteProtocolTest OK");
     }
 
