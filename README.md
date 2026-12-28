@@ -320,6 +320,32 @@ layar tablet dan layar MacBook.
 - Butuh host baru (fitur `mouseRelative`). Di host lama atau tanpa daemon, TabMon otomatis kembali ke mode di atas (mouse terbatas pada layar TabMon).
 - **Batasan:** selama diambil alih, tombol volume dan media keyboard Bluetooth tidak sampai ke tablet, dan keyboard fisik tidak bisa mengetik ke *compose bar* keyboard virtual. Tombol volume di badan tablet tetap jalan. Lewat Wi-Fi, gerakan kursor mengikuti latensi jaringan (biasanya beberapa ms di LAN).
 
+### File & Terminal (file Home Mac dan terminal Mac dari tablet)
+
+Selama streaming, **ketuk tiga jari** untuk membuka menu, lalu pilih **File & Terminal**. Layar Mac diganti
+halaman berisi file manager folder Home Mac dan terminal yang tersambung ke shell Mac. Selama halaman ini
+terbuka, video dijeda supaya hemat baterai dan bandwidth, tetapi koneksinya tetap hidup. **← Layar Mac**
+(atau tombol Back) mengembalikan layar Mac.
+
+- **Izin di Mac:** fitur ini **mati secara default**. Nyalakan **Izinkan file & terminal dari tablet** di menu
+  TabMon (CLI: `tabmon-host --remote-access`). Hanya tablet yang **tersimpan di Mac** (sudah pairing) yang dilayani,
+  lewat semua jalur (LAN, Remote, WSS). Mematikan switch langsung menutup transfer dan shell yang berjalan.
+- **File:** jelajah Home (folder dulu, lalu nama; centang **Tersembunyi** untuk dotfile), **unduh** ke tablet
+  (pilih lokasi simpan), **unggah** satu atau beberapa file dari tablet (nama yang sudah ada tidak ditimpa, jadi
+  `nama 2.ext`), **folder baru**, **ganti nama**, **hapus** (masuk ke **Trash** Mac, bisa dikembalikan), dan **buka di
+  Mac** (membuka file dengan aplikasi default Mac). Tahan sebuah item untuk menu lengkapnya.
+  - Semuanya dibatasi pada folder Home. Path `..`, path absolut, dan symlink yang menunjuk ke luar Home ditolak,
+    dan symlink seperti itu tidak ditampilkan.
+  - Transfer berjalan per 48 KiB dengan jendela 8 potongan dan bisa dibatalkan. Unggahan ditulis ke file
+    sementara lalu dipindahkan saat selesai, jadi unggahan yang putus tidak meninggalkan file setengah jadi.
+- **Terminal:** shell login `zsh` penuh di *pty* (emulator Termux), jadi `vim`, `htop`, `less`, `ssh`, dan warna
+  berjalan. Ada baris tombol ESC, TAB, CTRL, ALT, panah, HOME/END, PGUP/PGDN, ^C, simbol, **Tempel**, **Salin layar**,
+  ukuran huruf A−/A+, ⌨ (keyboard), dan **Shell baru**. Keyboard Bluetooth mengetik langsung ke terminal.
+  - Shell **tetap hidup 10 menit** saat koneksi putus. Begitu tersambung lagi, terminal yang sama dibuka kembali
+    dan layarnya diputar ulang. Shell ditutup bila switch dimatikan, tablet lain tersambung, atau host berhenti.
+  - Shell berjalan sebagai user Mac dengan environment bersih (`HOME`, `USER`, `PATH`, `TERM=xterm-256color`, …).
+    Tidak ada variabel lain dari host, termasuk token, yang ikut terbawa.
+
 ## Diagnostik
 
 - **`tabmon-host --test-pattern`**: mengirim pola bergerak sintetis.
@@ -440,6 +466,12 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
   - Ctrl+C di Mac → toast "dibuka dari Mac (Ctrl+C)" di tablet; Ctrl+C dari keyboard virtual tablet tidak membuka kunci;
   - kunci lagi lalu matikan Wi-Fi tablet → dalam ±5 detik trackpad Mac hidup lagi;
   - klik kolom password di Mac saat terkunci → peringatan Secure Input di tablet dan menu bar.
+- [ ] **File & Terminal:**
+  - switch mati → menu tiga jari tidak menampilkan **File & Terminal**; nyalakan → tombol muncul;
+  - buka halaman → video Mac berhenti, isi Home tampil; **← Layar Mac** → gambar kembali;
+  - folder baru, ganti nama, hapus (cek item ada di Trash Mac), unggah foto dari tablet, unduh file ke tablet, buka file di Mac;
+  - terminal: `ls`, `vim` (ESC/:wq dari baris tombol), `htop`, putar tablet (ukuran terminal ikut berubah);
+  - matikan Wi-Fi tablet sebentar → setelah tersambung lagi, terminal yang sama kembali dengan isi layarnya.
 - [ ] **Ctrl+C di host:** layar virtual hilang dan jendela kembali ke MacBook.
 - [ ] **Sentuh** (setelah izin Accessibility):
   - ketuk ikon/tombol; ketuk dua kali sebuah file di Finder untuk membukanya;
@@ -465,6 +497,7 @@ TabMon sendiri mengirim video, audio, sentuhan, dan ketikan keyboard **tanpa enk
 - **Kunci Mac** mematikan input lokal Mac, tetapi tidak memberi tablet hak baru: tablet yang lolos autentikasi memang sudah bisa mengontrol Mac. Ctrl+C dan 5 klik di Mac selalu membuka kunci dan tidak bisa dimatikan dari tablet, jadi orang di depan Mac selalu bisa mengambil alih. Event tap melihat ketikan lokal selama terkunci, tetapi hanya mencocokkan Ctrl+C dan hanya menghitung jumlah event; isinya tidak pernah dicatat.
 - Hanya satu tablet aktif. Tablet lain ditolak BUSY selama tablet aktif masih berkomunikasi dalam 4 detik terakhir; tablet dengan IP yang sama boleh langsung mengambil alih.
 - Log tidak memuat PIN maupun isi layar. Aplikasi tidak menyimpan PIN.
+- **File & Terminal memberi tablet akses penuh ke folder Home dan shell sebagai user Mac.** Karena itu fitur ini mati secara default, hanya untuk tablet yang tersimpan (pairing), dan bisa dimatikan kapan saja dari menu TabMon. Data file dan terminal lewat kanal kontrol yang sama: terenkripsi di WSS, tetapi **tidak terenkripsi di LAN/Remote**. Nyalakan hanya di jaringan tepercaya.
 
 ## Batasan yang diketahui
 
