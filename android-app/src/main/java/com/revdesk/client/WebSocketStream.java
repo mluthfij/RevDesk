@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;

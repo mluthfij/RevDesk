@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -76,14 +76,14 @@ public final class SavedHostsTest {
 
     static void wssRoundTrip() {
         List<SavedHostsStore.Entry> list = new ArrayList<>();
-        list.add(new SavedHostsStore.Entry("Starbucks", "wss://tabmon.example.com", 443, true));
+        list.add(new SavedHostsStore.Entry("Starbucks", "wss://revdesk.example.com", 443, true));
         String serialized = SavedHostsStore.serialize(list);
         List<SavedHostsStore.Entry> parsed = SavedHostsStore.deserialize(serialized);
         assertEq(parsed.size(), 1, "one wss entry");
-        assertEq(parsed.get(0).host, "wss://tabmon.example.com", "wss preserved");
+        assertEq(parsed.get(0).host, "wss://revdesk.example.com", "wss preserved");
         assertEq(parsed.get(0).port, 443, "port 443");
         check(parsed.get(0).remotePreset, "remotePreset true");
-        assertEq(parsed.get(0).displayText(), "Starbucks\nwss://tabmon.example.com · Remote", "no ipv6 brackets around wss");
+        assertEq(parsed.get(0).displayText(), "Starbucks\nwss://revdesk.example.com · Remote", "no ipv6 brackets around wss");
     }
 
     interface TestBody { void run(); }

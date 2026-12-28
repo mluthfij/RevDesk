@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
@@ -14,7 +14,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Talks to tabmon-inputd over the abstract socket "@tabmon-input": asks it to grab or release the
+ * Talks to revdesk-inputd over the abstract socket "@revdesk-input": asks it to grab or release the
  * tablet's Bluetooth / USB mice and keyboards, and receives their raw events while grabbed.
  *
  * <p>Events arrive on this client's reader thread and are handed to the listener right there,
@@ -22,8 +22,8 @@ import java.util.List;
  * daemon release every device at once.
  */
 final class InputDaemonClient {
-    private static final String TAG = "TabMonInputd";
-    private static final String SOCKET = "tabmon-input";
+    private static final String TAG = "RevDeskInputd";
+    private static final String SOCKET = "revdesk-input";
     private static final long RETRY_MS = 3_000;
 
     /** One device the daemon reads. */
@@ -71,7 +71,7 @@ final class InputDaemonClient {
                 public void run() {
                     loop();
                 }
-            }, "tabmon-inputd-client");
+            }, "revdesk-inputd-client");
             thread.setPriority(Thread.MAX_PRIORITY);
             thread.start();
         }

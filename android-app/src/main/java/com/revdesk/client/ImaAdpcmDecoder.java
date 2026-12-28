@@ -1,8 +1,8 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /**
  * Pure Java DVI/IMA-ADPCM stereo decoder kept byte-for-byte identical to
- * {@code mac-host/Sources/TabMonCore/ImaAdpcmCodec.swift}. No android.* imports.
+ * {@code mac-host/Sources/RevDeskCore/ImaAdpcmCodec.swift}. No android.* imports.
  */
 public final class ImaAdpcmDecoder {
     public static final int SAMPLE_RATE = 48_000;

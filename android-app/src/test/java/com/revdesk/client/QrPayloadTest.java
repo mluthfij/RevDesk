@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -10,7 +10,7 @@ public final class QrPayloadTest {
 
     /** Same URI shape as mac-host QrPayload.encodeURI for several routes. */
     static void multiRoute() {
-        String uri = "tabmon://connect?mode=usb&host=127.0.0.1&port=47910&secret=kunci-panjang-123"
+        String uri = "revdesk://connect?mode=usb&host=127.0.0.1&port=47910&secret=kunci-panjang-123"
                 + "&r=usb,127.0.0.1,47910&r=lan,192.168.1.42,47910&r=remote,10.213.157.167,47910"
                 + "&r=wss,wss%3A%2F%2Fabc-def.trycloudflare.com%2F,443&r=bogus,x,1";
         QrPayload p = QrPayload.decodeURI(uri);
@@ -24,11 +24,11 @@ public final class QrPayloadTest {
         if (!p.routes.get(2).remoteMode) throw new AssertionError("vpn route is remote");
         if (!"usb".equals(p.mode)) throw new AssertionError("primary is first route");
         // A 6-digit PIN drops the WSS route but keeps the others.
-        QrPayload pin = QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.1.42&port=47910&secret=123456"
+        QrPayload pin = QrPayload.decodeURI("revdesk://connect?mode=lan&host=192.168.1.42&port=47910&secret=123456"
                 + "&r=lan,192.168.1.42,47910&r=wss,wss%3A%2F%2Fabc.trycloudflare.com,443");
         if (pin == null || pin.routes.size() != 1 || !"lan".equals(pin.mode)) throw new AssertionError("pin drops wss");
         // Old single-route URI still works and lists itself as its only route.
-        QrPayload legacy = QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.1.42&port=47910&secret=123456");
+        QrPayload legacy = QrPayload.decodeURI("revdesk://connect?mode=lan&host=192.168.1.42&port=47910&secret=123456");
         if (legacy == null || legacy.routes.size() != 1 || legacy.routes.get(0) != legacy) throw new AssertionError("legacy");
     }
 
@@ -48,7 +48,7 @@ public final class QrPayloadTest {
     }
 
     static void decodeAllModes() {
-        QrPayload lan = QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.88.117&port=47910&secret=123456");
+        QrPayload lan = QrPayload.decodeURI("revdesk://connect?mode=lan&host=192.168.88.117&port=47910&secret=123456");
         check(lan != null, "lan parsed");
         assertEq(lan.mode, QrPayload.MODE_LAN, "lan mode");
         assertEq(lan.host, "192.168.88.117", "lan host");
@@ -57,7 +57,7 @@ public final class QrPayloadTest {
         check(!lan.remoteMode, "lan remoteMode false");
 
         QrPayload vpn = QrPayload.decodeURI(
-                "tabmon://connect?mode=remote&host=%5Bfd00%3A%3A1%5D&port=47910&secret=pass%2Bwith%26chars%3D2026%21");
+                "revdesk://connect?mode=remote&host=%5Bfd00%3A%3A1%5D&port=47910&secret=pass%2Bwith%26chars%3D2026%21");
         check(vpn != null, "vpn parsed");
         assertEq(vpn.mode, QrPayload.MODE_REMOTE, "vpn mode");
         assertEq(vpn.host, "fd00::1", "vpn ipv6 normalized");
@@ -65,7 +65,7 @@ public final class QrPayloadTest {
         check(vpn.remoteMode, "vpn remoteMode true");
 
         QrPayload wss = QrPayload.decodeURI(
-                "tabmon://connect?mode=wss&host=wss%3A%2F%2Fquiet-river-42.trycloudflare.com%2F&port=443&secret=CB4eMirwhKU2Kpmx");
+                "revdesk://connect?mode=wss&host=wss%3A%2F%2Fquiet-river-42.trycloudflare.com%2F&port=443&secret=CB4eMirwhKU2Kpmx");
         check(wss != null, "wss parsed");
         assertEq(wss.mode, QrPayload.MODE_WSS, "wss mode");
         assertEq(wss.endpoint.displayHost(), "wss://quiet-river-42.trycloudflare.com", "wss endpoint");
@@ -73,7 +73,7 @@ public final class QrPayloadTest {
         assertEq(wss.secret, "CB4eMirwhKU2Kpmx", "wss secret");
         check(wss.remoteMode && wss.endpoint.useWebSocket, "wss flags");
 
-        QrPayload usb = QrPayload.decodeURI("tabmon://connect?mode=usb&host=127.0.0.1&port=47910&secret=123456");
+        QrPayload usb = QrPayload.decodeURI("revdesk://connect?mode=usb&host=127.0.0.1&port=47910&secret=123456");
         check(usb != null, "usb parsed");
         assertEq(usb.mode, QrPayload.MODE_USB, "usb mode");
         assertEq(usb.host, "127.0.0.1", "usb host");
@@ -84,12 +84,12 @@ public final class QrPayloadTest {
 
     static void rejectInvalid() {
         check(QrPayload.decodeURI("https://example.com?mode=lan&host=1.2.3.4&port=47910&secret=123456") == null, "bad scheme");
-        check(QrPayload.decodeURI("tabmon://connect?mode=usb&host=192.168.1.7&port=47910&secret=123456") == null, "usb non-loopback");
-        check(QrPayload.decodeURI("tabmon://connect?mode=wss&host=wss%3A%2F%2Ffoo.trycloudflare.com&port=443&secret=123456") == null, "weak wss pin");
-        check(QrPayload.decodeURI("tabmon://connect?mode=wss&host=ws%3A%2F%2Fexample.com&port=80&secret=CB4eMirwhKU2Kpmx") == null, "plain ws");
-        check(QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.1.7&port=47910") == null, "missing secret");
-        check(QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.1.7&port=99999&secret=123456") == null, "bad port");
-        check(QrPayload.decodeURI("tabmon://connect?mode=lan&host=192.168.1.7&port=47910&secret=%GG123456") == null, "bad percent escape");
+        check(QrPayload.decodeURI("revdesk://connect?mode=usb&host=192.168.1.7&port=47910&secret=123456") == null, "usb non-loopback");
+        check(QrPayload.decodeURI("revdesk://connect?mode=wss&host=wss%3A%2F%2Ffoo.trycloudflare.com&port=443&secret=123456") == null, "weak wss pin");
+        check(QrPayload.decodeURI("revdesk://connect?mode=wss&host=ws%3A%2F%2Fexample.com&port=80&secret=CB4eMirwhKU2Kpmx") == null, "plain ws");
+        check(QrPayload.decodeURI("revdesk://connect?mode=lan&host=192.168.1.7&port=47910") == null, "missing secret");
+        check(QrPayload.decodeURI("revdesk://connect?mode=lan&host=192.168.1.7&port=99999&secret=123456") == null, "bad port");
+        check(QrPayload.decodeURI("revdesk://connect?mode=lan&host=192.168.1.7&port=47910&secret=%GG123456") == null, "bad percent escape");
         check(QrPayload.decodeURI(null) == null, "null input");
     }
 

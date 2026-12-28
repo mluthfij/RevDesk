@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -30,7 +30,7 @@ public final class DevicePairingTest {
         byte[] nonce = new byte[32];
         Arrays.fill(nonce, (byte) 1);
         byte[] key = DevicePairing.deriveDeviceKey("123456", nonce, seq(0), seq(0xA0));
-        check("8f76fcf97462bf628596c76fe848f0eec2dee39c98fac54fb00cf94bb584e699".equals(DevicePairing.hex(key)),
+        check("0d16cd1ce71cedd9252f6435c0e01f828b8bebcc43d8285135d166639dd0d916".equals(DevicePairing.hex(key)),
                 "device key vector");
         byte[] proof = DevicePairing.computeProof(key, nonce);
         check(proof.length == 32 && !Arrays.equals(proof, Protocol.computeAuthProof("123456", nonce)),
@@ -60,7 +60,7 @@ public final class DevicePairingTest {
         DevicePairing.Challenge c = DevicePairing.parseChallenge(ext);
         check(c != null && c.knownDevice && Arrays.equals(c.hostId, seq(0xA0)) && c.nonce.length == 32, "ext challenge");
 
-        byte[] name = "TabMon @ Mac".getBytes(StandardCharsets.UTF_8);
+        byte[] name = "RevDesk @ Mac".getBytes(StandardCharsets.UTF_8);
         byte[] ok = new byte[16 + 1 + 16 + 1 + name.length];
         ok[13] = (byte) Protocol.TRANSPORT_TCP;
         ok[16] = (byte) DevicePairing.STATUS_NEWLY_PAIRED;
@@ -68,7 +68,7 @@ public final class DevicePairingTest {
         ok[33] = (byte) name.length;
         System.arraycopy(name, 0, ok, 34, name.length);
         DevicePairing.AuthOkPairing p = DevicePairing.parseAuthOk(ok, ok.length);
-        check(p != null && p.status == DevicePairing.STATUS_NEWLY_PAIRED && "TabMon @ Mac".equals(p.hostName)
+        check(p != null && p.status == DevicePairing.STATUS_NEWLY_PAIRED && "RevDesk @ Mac".equals(p.hostName)
                 && Arrays.equals(p.hostId, seq(0xA0)), "auth ok pairing");
         check(DevicePairing.parseAuthOk(ok, 16) == null, "old AUTH_OK has no pairing");
         ok("CHALLENGE / AUTH_OK extensions");
@@ -105,14 +105,14 @@ public final class DevicePairingTest {
     private static void discoveredMacMatching() {
         String key = DevicePairing.hex(new byte[32]);
         String id = DevicePairing.hex(seq(0x10));
-        PairedMacsStore.Entry home = new PairedMacsStore.Entry(id, "TabMon @ Upi", key, 1, 1, "192.168.1.40", 47910, "LAN", false);
+        PairedMacsStore.Entry home = new PairedMacsStore.Entry(id, "RevDesk @ Upi", key, 1, 1, "192.168.1.40", 47910, "LAN", false);
         // New hosts advertise their pairing id: it decides, whatever the Bonjour name or address.
-        check(PairedMacsStore.matchesDiscovered(home, id, "TabMon @ Upi"), "same id");
+        check(PairedMacsStore.matchesDiscovered(home, id, "RevDesk @ Upi"), "same id");
         check(PairedMacsStore.matchesDiscovered(home, id.toUpperCase(java.util.Locale.US), "Renamed"), "id beats name, any case");
-        check(!PairedMacsStore.matchesDiscovered(home, DevicePairing.hex(seq(0x20)), "TabMon @ Upi"), "other id, same name");
+        check(!PairedMacsStore.matchesDiscovered(home, DevicePairing.hex(seq(0x20)), "RevDesk @ Upi"), "other id, same name");
         // Older hosts: fall back to the name the Mac reported when it was paired.
-        check(PairedMacsStore.matchesDiscovered(home, "", "TabMon @ Upi"), "name fallback");
-        check(!PairedMacsStore.matchesDiscovered(home, "", "TabMon @ Kantor"), "other name");
+        check(PairedMacsStore.matchesDiscovered(home, "", "RevDesk @ Upi"), "name fallback");
+        check(!PairedMacsStore.matchesDiscovered(home, "", "RevDesk @ Kantor"), "other name");
         check(!PairedMacsStore.matchesDiscovered(null, id, "x"), "no entry");
         // Only LAN Macs are looked up over Bonjour.
         check(PairedMacsStore.findsOnLan(home), "lan entry");

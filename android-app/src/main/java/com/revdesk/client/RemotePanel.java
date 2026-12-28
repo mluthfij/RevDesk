@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -467,7 +467,7 @@ final class RemotePanel {
                     break;
             }
         } catch (Protocol.WireFormatException e) {
-            android.util.Log.w("TabMon", "pesan file/terminal tidak sah: " + e.getMessage());
+            android.util.Log.w("RevDesk", "pesan file/terminal tidak sah: " + e.getMessage());
         }
     }
 
@@ -823,7 +823,7 @@ final class RemotePanel {
         synchronized (uploadQueue) {
             uploadQueue.addAll(uris);
             if (uploader != null && uploader.isAlive()) return;
-            uploader = new Thread(() -> runUploads(folder), "tabmon-upload");
+            uploader = new Thread(() -> runUploads(folder), "revdesk-upload");
             uploader.start();
         }
     }

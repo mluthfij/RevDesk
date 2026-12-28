@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.EOFException;
 import java.io.IOException;
@@ -10,7 +10,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Wire protocol v1, kept byte-for-byte identical to mac-host/Sources/TabMonCore/Protocol.swift.
+ * Wire protocol v1, kept byte-for-byte identical to mac-host/Sources/RevDeskCore/Protocol.swift.
  * All multi-byte integers are big-endian.
  *
  * <p>Pure Java (no android.*) so test.sh can exercise it on a desktop JVM.
@@ -40,9 +40,9 @@ public final class Protocol {
 
     public static final int DEFAULT_PORT = 47_910;
     /** DNS-SD type as NsdManager expects it (with the trailing dot). */
-    public static final String SERVICE_TYPE = "_tabmon._tcp.";
+    public static final String SERVICE_TYPE = "_revdesk._tcp.";
     public static final long MIN_IDR_INTERVAL_NS = 150_000_000L;
-    private static final byte[] AUTH_SUFFIX = "tabmon-v1".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] AUTH_SUFFIX = "revdesk-v1".getBytes(StandardCharsets.UTF_8);
 
     public static final int DEFAULT_WIDTH = 1_280;
     public static final int DEFAULT_HEIGHT = 800;
@@ -1097,7 +1097,7 @@ public final class Protocol {
         return out;
     }
 
-    /** HMAC-SHA256(key = UTF-8(pin), message = nonce || "tabmon-v1"). */
+    /** HMAC-SHA256(key = UTF-8(pin), message = nonce || "revdesk-v1"). */
     public static byte[] computeAuthProof(String pin, byte[] nonce) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");

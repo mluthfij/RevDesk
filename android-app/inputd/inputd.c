@@ -1,8 +1,8 @@
 /*
- * tabmon-inputd: reads Bluetooth / USB mice and keyboards straight from the tablet's kernel and,
- * while the TabMon app streams and asks for it, grabs them (EVIOCGRAB) so Android no longer sees
+ * revdesk-inputd: reads Bluetooth / USB mice and keyboards straight from the tablet's kernel and,
+ * while the RevDesk app streams and asks for it, grabs them (EVIOCGRAB) so Android no longer sees
  * them: no Android arrow (one cursor, the Mac's), no Android shortcuts on Meta + letter. Their raw
- * events go to the app over the abstract socket "@tabmon-input"; the app forwards them to the Mac.
+ * events go to the app over the abstract socket "@revdesk-input"; the app forwards them to the Mac.
  *
  * Safety: the grab only lasts while the app's socket is connected and says "GRAB 1". The socket
  * closing (app paused, crashed, killed) releases every device at once, so the tablet never loses
@@ -12,7 +12,7 @@
  * Daemon → app lines:  DEVS <n>, then n × "DEV <mouse|keyboard|both> <grabbed 0|1> <name>"
  *                      M … / K … (see inputd_core.h), only while grabbed
  *
- * Started by init (/system/etc/init/tabmon-inputd.rc) as system:input, or by install-inputd.sh as
+ * Started by init (/system/etc/init/revdesk-inputd.rc) as system:input, or by install-inputd.sh as
  * root, in which case it drops to system:input itself once its socket is bound.
  */
 #include "inputd_core.h"
@@ -34,12 +34,12 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#define TAG "TabMonInputd"
+#define TAG "RevDeskInputd"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 
-#define SOCKET_NAME "tabmon-input"
-#define APP_DATA_DIR "/data/data/com.tabmon.client"
+#define SOCKET_NAME "revdesk-input"
+#define APP_DATA_DIR "/data/data/com.revdesk.client"
 #define INPUT_DIR "/dev/input"
 #define MAX_DEVICES 16
 #define AID_SYSTEM 1000

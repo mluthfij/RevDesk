@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,7 +18,7 @@ public final class BluetoothInputTest {
         run("device kinds from class of device and name", BluetoothInputTest::kinds);
         run("INPUT_MOUSE_REL wire format (same vector as the host)", BluetoothInputTest::mouseRelWire);
         run("raw Linux keys: mapping, modifiers from held keys, Caps Lock, release all", BluetoothInputTest::linuxKeys);
-        run("tabmon-inputd lines", BluetoothInputTest::inputdLines);
+        run("revdesk-inputd lines", BluetoothInputTest::inputdLines);
 
         System.out.println();
         if (failures.isEmpty()) {

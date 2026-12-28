@@ -21,7 +21,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/dex"
 
 if [[ -z "$SAMPLE" ]]; then
-  HOST_BIN=../mac-host/.build/release/tabmon-host
+  HOST_BIN=../mac-host/.build/release/revdesk-host
   [[ -x "$HOST_BIN" ]] || (cd ../mac-host && swift build -c release >/dev/null)
   SAMPLE="$OUT/sample.h264"
   "$HOST_BIN" --selftest-encode "$SAMPLE" >/dev/null
@@ -32,7 +32,7 @@ javac --release 8 -encoding UTF-8 -Xlint:all -Xlint:-options -Werror -cp "$ANDRO
 java -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 23 --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT/classes.jar"
 (cd "$OUT/dex" && jar cf ../probe.jar classes.dex)
 
-"$ADB" push "$OUT/probe.jar" /data/local/tmp/tabmon-probe.jar >/dev/null
-"$ADB" push "$SAMPLE" /data/local/tmp/tabmon-probe.h264 >/dev/null
-"$ADB" shell "CLASSPATH=/data/local/tmp/tabmon-probe.jar app_process / DecoderProbe /data/local/tmp/tabmon-probe.h264 $CODEC step 8 300"
-"$ADB" shell rm -f /data/local/tmp/tabmon-probe.jar /data/local/tmp/tabmon-probe.h264
+"$ADB" push "$OUT/probe.jar" /data/local/tmp/revdesk-probe.jar >/dev/null
+"$ADB" push "$SAMPLE" /data/local/tmp/revdesk-probe.h264 >/dev/null
+"$ADB" shell "CLASSPATH=/data/local/tmp/revdesk-probe.jar app_process / DecoderProbe /data/local/tmp/revdesk-probe.h264 $CODEC step 8 300"
+"$ADB" shell rm -f /data/local/tmp/revdesk-probe.jar /data/local/tmp/revdesk-probe.h264

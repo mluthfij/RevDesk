@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.Manifest;
 import android.app.Activity;
@@ -139,7 +139,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        prefs = getSharedPreferences("tabmon", Context.MODE_PRIVATE);
+        prefs = getSharedPreferences("revdesk", Context.MODE_PRIVATE);
         bt = new BluetoothHid(this, this);
         setContentView(buildContent());
         daemon = new InputDaemonClient(new InputDaemonClient.Listener() {
@@ -237,9 +237,9 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         for (int r : grantResults) granted &= r == PackageManager.PERMISSION_GRANTED;
         if (!granted) {
             showMessage(Build.VERSION.SDK_INT >= 31
-                    ? "Izin Perangkat sekitar ditolak. Aktifkan di Pengaturan → Aplikasi → TabMon → Izin."
+                    ? "Izin Perangkat sekitar ditolak. Aktifkan di Pengaturan → Aplikasi → RevDesk → Izin."
                     : "Izin Lokasi ditolak. Android memerlukannya untuk mencari perangkat Bluetooth "
-                            + "(TabMon tidak membaca lokasi). Aktifkan di Pengaturan → Aplikasi → TabMon → Izin.");
+                            + "(RevDesk tidak membaca lokasi). Aktifkan di Pengaturan → Aplikasi → RevDesk → Izin.");
             scanAfterPermission = false;
             return;
         }
@@ -335,7 +335,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
             watchAttempt(device);
             showMessage("Menghubungkan " + nameOf(device) + "… Tekan sembarang tombol / gerakkan mouse bila belum tersambung.");
         } else {
-            showFallback("Android ini tidak mengizinkan TabMon menghubungkan " + nameOf(device)
+            showFallback("Android ini tidak mengizinkan RevDesk menghubungkan " + nameOf(device)
                     + " langsung. Hubungkan dari Pengaturan Bluetooth Android.");
         }
         refresh();
@@ -403,7 +403,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         if (!BluetoothHid.removeBond(device)) {
-                            showFallback("Android ini tidak mengizinkan TabMon melupakan perangkat. Lakukan dari Pengaturan Bluetooth Android.");
+                            showFallback("Android ini tidak mengizinkan RevDesk melupakan perangkat. Lakukan dari Pengaturan Bluetooth Android.");
                         }
                         refresh();
                     }
@@ -696,7 +696,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         }));
         col.addView(header);
         col.addView(text("Pasangkan mouse atau keyboard ke tablet. Saat streaming, klik, scroll, dan ketikan dari "
-                + "perangkat itu langsung mengontrol Mac di layar TabMon.", 15, 0xFF90A4AE));
+                + "perangkat itu langsung mengontrol Mac di layar RevDesk.", 15, 0xFF90A4AE));
 
         stateText = text("", 16, 0xFFECEFF1);
         stateText.setPadding(0, dp(12), 0, 0);
@@ -769,14 +769,14 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                 13, 0xFF78909C));
 
         col.addView(section("Kontrol penuh Mac"));
-        fullStatus = text("Memeriksa tabmon-inputd…", 15, 0xFFECEFF1);
+        fullStatus = text("Memeriksa revdesk-inputd…", 15, 0xFFECEFF1);
         col.addView(fullStatus);
         col.addView(check("Mouse & keyboard Bluetooth mengontrol seluruh Mac (layar MacBook juga) saat streaming",
                 PREF_FULL_CONTROL, true));
         col.addView(check("Tukar Ctrl ↔ ⌘ di mode ini (untuk keyboard PC)", PREF_FULL_SWAP_CTRL_CMD, false));
         col.addView(text("Saat streaming, tablet mengambil alih mouse/keyboard dari Android: hanya ada satu kursor (kursor Mac), "
                 + "kursor bebas pindah ke layar MacBook, trackpad Mac tetap menggerakkan kursor yang sama, dan ⌘C dkk. "
-                + "langsung sampai ke Mac. Begitu streaming berhenti, mouse kembali jadi mouse tablet. Butuh tabmon-inputd "
+                + "langsung sampai ke Mac. Begitu streaming berhenti, mouse kembali jadi mouse tablet. Butuh revdesk-inputd "
                 + "(sekali pasang: bash android-app/tools/install-inputd.sh).", 13, 0xFF78909C));
         return scroll;
     }
@@ -784,11 +784,11 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
     private void showDaemon(boolean connected, List<InputDaemonClient.Device> devices) {
         if (fullStatus == null) return;
         if (!connected) {
-            fullStatus.setText("tabmon-inputd belum terpasang atau tidak berjalan: mouse hanya mengontrol layar tablet.");
+            fullStatus.setText("revdesk-inputd belum terpasang atau tidak berjalan: mouse hanya mengontrol layar tablet.");
             fullStatus.setTextColor(0xFFFFCC80);
             return;
         }
-        StringBuilder sb = new StringBuilder("tabmon-inputd aktif · ");
+        StringBuilder sb = new StringBuilder("revdesk-inputd aktif · ");
         if (devices.isEmpty()) {
             sb.append("belum ada mouse/keyboard tersambung");
         } else {

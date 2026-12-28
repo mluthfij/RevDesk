@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -15,7 +15,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * ControlClient + UdpVideoReceiver against a scripted fake tabmon-host on 127.0.0.1: handshake,
+ * ControlClient + UdpVideoReceiver against a scripted fake revdesk-host on 127.0.0.1: handshake,
  * UDP and TCP video, keyframe recovery, heartbeat, PIN rejection and reconnect.
  */
 public final class ClientLoopbackTest {
@@ -583,7 +583,7 @@ public final class ClientLoopbackTest {
     }
 
     static void remotePassphraseSession() throws Exception {
-        String secret = "tabmon-lintas-negara-2026";
+        String secret = "revdesk-lintas-negara-2026";
         try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
             Events events = new Events();
             ControlClient control = new ControlClient(null);
@@ -675,7 +675,7 @@ public final class ClientLoopbackTest {
     }
 
     static void wsTunnelSession() throws Exception {
-        String passphrase = "tabmon-ws-test-2026";
+        String passphrase = "revdesk-ws-test-2026";
         ControlClient rejected = new ControlClient(null);
         boolean threw = false;
         try {
@@ -687,7 +687,7 @@ public final class ClientLoopbackTest {
         check(threw, "6-digit PIN rejected for WebSocket endpoint");
 
         try (ServerSocket server = new ServerSocket(0, 1, LOCALHOST)) {
-            Protocol.Endpoint ep = Protocol.parseEndpoint("ws://127.0.0.1:" + server.getLocalPort() + "/tabmon", 443);
+            Protocol.Endpoint ep = Protocol.parseEndpoint("ws://127.0.0.1:" + server.getLocalPort() + "/revdesk", 443);
             Events events = new Events();
             ControlClient control = new ControlClient(null);
             control.connect(ep, passphrase, 5555, 1280, 800, 30, 1000, false, true, false, false, events);

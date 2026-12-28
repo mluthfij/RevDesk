@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -57,7 +57,7 @@ public final class RemoteTerminalView extends View {
         boolean onShortcut(int keyCode, boolean shift);
     }
 
-    private static final String TAG = "TabMonTerm";
+    private static final String TAG = "RevDeskTerm";
     private static final int TRANSCRIPT_ROWS = 3000;
 
     private Host host;

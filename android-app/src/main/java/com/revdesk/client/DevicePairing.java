@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -12,7 +12,7 @@ import javax.crypto.spec.SecretKeySpec;
  * {@link #CAP_PAIRING}; older hosts ignore the extra HELLO bytes and keep PIN-only auth.
  *
  * <p>After a correct PIN both sides derive the device key locally, so no new secret crosses the
- * wire: deviceKey = HMAC-SHA256(key = UTF-8(PIN), "tabmon-pair-v1" || nonce || deviceId || hostId).
+ * wire: deviceKey = HMAC-SHA256(key = UTF-8(PIN), "revdesk-pair-v1" || nonce || deviceId || hostId).
  */
 public final class DevicePairing {
     public static final int CAP_PAIRING = 1 << 2;
@@ -23,8 +23,8 @@ public final class DevicePairing {
     public static final int STATUS_NEWLY_PAIRED = 1;
     public static final int STATUS_PAIRED = 2;
 
-    private static final byte[] KEY_LABEL = "tabmon-pair-v1".getBytes(StandardCharsets.UTF_8);
-    private static final byte[] AUTH_SUFFIX = "tabmon-v1".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] KEY_LABEL = "revdesk-pair-v1".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] AUTH_SUFFIX = "revdesk-v1".getBytes(StandardCharsets.UTF_8);
 
     private DevicePairing() {}
 
@@ -87,7 +87,7 @@ public final class DevicePairing {
         return hmac(secret.getBytes(StandardCharsets.UTF_8), KEY_LABEL, nonce, deviceId, hostId);
     }
 
-    /** HMAC-SHA256(key = deviceKey, message = nonce || "tabmon-v1"). */
+    /** HMAC-SHA256(key = deviceKey, message = nonce || "revdesk-v1"). */
     public static byte[] computeProof(byte[] deviceKey, byte[] nonce) {
         return hmac(deviceKey, nonce, AUTH_SUFFIX);
     }

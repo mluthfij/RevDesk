@@ -276,7 +276,7 @@ public final class TouchProbe {
         pause(800);
     }
 
-    /** Toggles TabMon's HUD; run it twice to put it back. */
+    /** Toggles RevDesk's HUD; run it twice to put it back. */
     private static void threeFingerTap() throws Exception {
         say("tap3: three-finger tap (toggles the HUD on the tablet only)");
         Touch t = new Touch();

@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -17,7 +17,7 @@ import java.util.List;
  * suites pass, the Swift host and this client agree on every byte of the wire protocol.
  */
 public final class ProtocolAndReassemblerTest {
-    // Shared with mac-host/Tests/TabMonCoreTests/ProtocolTests.swift (enum Vectors).
+    // Shared with mac-host/Tests/RevDeskCoreTests/ProtocolTests.swift (enum Vectors).
     static final String PING_FRAME_HEX = "544d0109000000080102030405060708";
     /** v1 as first released: no trailing capabilities / input-state byte. */
     static final String HELLO_PAYLOAD_V1_HEX = "c350" + "0500" + "0320" + "3c" + "09c4" + "00";
@@ -35,8 +35,8 @@ public final class ProtocolAndReassemblerTest {
     static final String INPUT_KEY_HEX = "01"; // Return
     static final String UDP_HEADER_HEX = "54560103" + "1122334455667788" + "0a0b0c0d" + "0001" + "0002" + "0000000000bc614e";
     static final String VIDEO_CONFIG_HEX = "0004" + "6742c01f" + "0004" + "68ce3c80";
-    static final String PROOF_123456_HEX = "ff8c15304ce699eeaf1c5c3b775441befa89eb67e7f8b84a5f86b69b2d38f92a";
-    static final String PROOF_654321_HEX = "a8c85893eeb6398fbd4d12ac0a0ce4555e7c4ae8244f1d1464310e8b050c845b";
+    static final String PROOF_123456_HEX = "5cbfc77e7c76a83d7bdc79d33dd1781f24fed8a1dbb7414ff0667a5d09aee2cf";
+    static final String PROOF_654321_HEX = "38f1dc92d122d6acc3e893e4fa2645092be1d92e608f32d57091eda1725935c0";
 
     private static final long SID = 0x1122334455667788L;
     private static int passed;
@@ -269,7 +269,7 @@ public final class ProtocolAndReassemblerTest {
 
     static void remoteValidation() {
         check(Protocol.isValidSecret("123456"), "6-digit pin");
-        check(Protocol.isValidSecret("tabmon-rumah-aman-2026"), "passphrase");
+        check(Protocol.isValidSecret("revdesk-rumah-aman-2026"), "passphrase");
         check(Protocol.isValidSecret("123456789012"), "12-char passphrase");
         check(!Protocol.isValidSecret("1234567"), "7 chars invalid");
         check(!Protocol.isValidSecret("short-pass"), "10 chars invalid");
@@ -310,19 +310,19 @@ public final class ProtocolAndReassemblerTest {
         check(v6 != null && !v6.useWebSocket, "ipv6 not ws");
         assertEq(v6.host, "fd00::1", "ipv6 host");
 
-        Protocol.Endpoint wss = Protocol.parseEndpoint("  WSS://tabmon.example.com  ", 47910);
+        Protocol.Endpoint wss = Protocol.parseEndpoint("  WSS://revdesk.example.com  ", 47910);
         check(wss != null && wss.useWebSocket && wss.secure, "wss parsed");
-        assertEq(wss.host, "tabmon.example.com", "wss host");
+        assertEq(wss.host, "revdesk.example.com", "wss host");
         assertEq(wss.port, 443, "wss default port");
         assertEq(wss.path, "/", "wss default path");
-        assertEq(wss.displayHost(), "wss://tabmon.example.com", "wss display");
+        assertEq(wss.displayHost(), "wss://revdesk.example.com", "wss display");
 
-        Protocol.Endpoint custom = Protocol.parseEndpoint("wss://sub.domain.test:8443/ws/tabmon?v=1", 47910);
+        Protocol.Endpoint custom = Protocol.parseEndpoint("wss://sub.domain.test:8443/ws/revdesk?v=1", 47910);
         check(custom != null && custom.useWebSocket && custom.secure, "custom wss");
         assertEq(custom.host, "sub.domain.test", "custom host");
         assertEq(custom.port, 8443, "custom port");
-        assertEq(custom.path, "/ws/tabmon?v=1", "custom path");
-        assertEq(custom.displayHost(), "wss://sub.domain.test:8443/ws/tabmon?v=1", "custom display");
+        assertEq(custom.path, "/ws/revdesk?v=1", "custom path");
+        assertEq(custom.displayHost(), "wss://sub.domain.test:8443/ws/revdesk?v=1", "custom display");
 
         Protocol.Endpoint loopV4 = Protocol.parseEndpoint("ws://127.0.0.1:47911", 47910);
         check(loopV4 != null && loopV4.useWebSocket && !loopV4.secure, "loopback ws ok");
@@ -338,17 +338,17 @@ public final class ProtocolAndReassemblerTest {
         check(Protocol.parseEndpoint("ws://localhost:47911", 47910) != null, "localhost ws ok");
         check(Protocol.parseEndpoint("ws://example.com", 47910) == null, "public ws rejected");
         check(Protocol.parseEndpoint("ws://1.2.3.4:47911", 47910) == null, "public ip ws rejected");
-        check(Protocol.parseEndpoint("http://tabmon.example.com", 47910) == null, "http rejected");
-        check(Protocol.parseEndpoint("wss://user:pass@tabmon.example.com", 47910) == null, "userinfo rejected");
-        check(Protocol.parseEndpoint("wss://tabmon.example.com:99999", 47910) == null, "port range rejected");
-        check(Protocol.parseEndpoint("wss://tabmon.example.com/a\r\nX-Inject: 1", 47910) == null, "CRLF in path rejected");
-        check(Protocol.parseEndpoint("wss://tabmon.example.com/has space", 47910) == null, "space in path rejected");
+        check(Protocol.parseEndpoint("http://revdesk.example.com", 47910) == null, "http rejected");
+        check(Protocol.parseEndpoint("wss://user:pass@revdesk.example.com", 47910) == null, "userinfo rejected");
+        check(Protocol.parseEndpoint("wss://revdesk.example.com:99999", 47910) == null, "port range rejected");
+        check(Protocol.parseEndpoint("wss://revdesk.example.com/a\r\nX-Inject: 1", 47910) == null, "CRLF in path rejected");
+        check(Protocol.parseEndpoint("wss://revdesk.example.com/has space", 47910) == null, "space in path rejected");
         check(Protocol.parseEndpoint("wss://bad host.example.com/ws", 47910) == null, "space in host rejected");
         check(Protocol.parseEndpoint("wss://evil.com\\@good.com/ws", 47910) == null, "backslash in authority rejected");
 
         check(!Protocol.isValidTunnelSecret("123456"), "6-digit pin rejected for tunnel");
         check(!Protocol.isValidTunnelSecret("short-pass"), "short pass rejected");
-        check(Protocol.isValidTunnelSecret("tabmon-cafe-2026"), "strong passphrase accepted");
+        check(Protocol.isValidTunnelSecret("revdesk-cafe-2026"), "strong passphrase accepted");
         assertEq(Protocol.MAX_WS_MESSAGE_BYTES, 2 * 1_024 * 1_024, "2MB cap");
     }
 

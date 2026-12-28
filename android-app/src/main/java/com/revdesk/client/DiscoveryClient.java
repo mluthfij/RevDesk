@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.content.Context;
 import android.net.nsd.NsdManager;
@@ -14,14 +14,14 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Finds running tabmon-host instances over DNS-SD ({@code _tabmon._tcp}) with NsdManager.
+ * Finds running revdesk-host instances over DNS-SD ({@code _revdesk._tcp}) with NsdManager.
  *
  * <p>Android 7's NsdManager fails {@code resolveService} with FAILURE_ALREADY_ACTIVE when two
  * resolves overlap, so services are resolved strictly one at a time from a queue. All callbacks
  * arrive on the main thread; use the class from the main thread only.
  */
 public final class DiscoveryClient {
-    private static final String TAG = "TabMon";
+    private static final String TAG = "RevDesk";
     private static final int MAX_RESOLVE_ATTEMPTS = 3;
     private static final long RESOLVE_RETRY_MS = 500;
 
@@ -83,7 +83,7 @@ public final class DiscoveryClient {
         final int gen = ++generation;
         if (wifi != null) {
             // Some Wi-Fi drivers filter multicast (mDNS) unless an app holds this lock.
-            multicastLock = wifi.createMulticastLock("TabMon:mdns");
+            multicastLock = wifi.createMulticastLock("RevDesk:mdns");
             multicastLock.setReferenceCounted(false);
             multicastLock.acquire();
         }

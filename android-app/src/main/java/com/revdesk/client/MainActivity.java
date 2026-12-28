@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
@@ -73,7 +73,7 @@ import java.util.Map;
 public final class MainActivity extends Activity implements SurfaceHolder.Callback, ControlClient.Listener,
         UdpVideoReceiver.FrameCallback, H264DecoderRenderer.Callback, DiscoveryClient.Listener {
 
-    private static final String PREFS = "tabmon";
+    private static final String PREFS = "revdesk";
     private static final int[] BITRATES = {500, 1_000, 1_500, 2_500, 4_000};
     private static final int[] FPS_OPTIONS = {15, 30, 60};
     private static final long UDP_SILENCE_FALLBACK_NS = 3_000_000_000L;
@@ -93,7 +93,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final float ZOOM_STEP = 0.5f;
     /** Out of sight with the link down (Mac asleep or gone): the CPU stays awake this long to get it back. */
     private static final long BACKGROUND_RECONNECT_WAKE_MS = 2 * 60_000L;
-    /** Back in TabMon: say what is happening only if the picture takes longer than this. */
+    /** Back in RevDesk: say what is happening only if the picture takes longer than this. */
     private static final long RETURN_HINT_DELAY_MS = 700;
     private static final String RETURN_HINT = "Menampilkan layar Mac…";
 
@@ -187,7 +187,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean kbdRawInput;
     /** Whether the input box is set up for typing directly (sentinel and hint). */
     private boolean kbdInputDirect;
-    /** Set while TabMon itself changes the input box, so its watcher ignores the change. */
+    /** Set while RevDesk itself changes the input box, so its watcher ignores the change. */
     private boolean kbdEditing;
     /** Kept in the box while typing directly, so the soft keyboard's ⌫ has something to delete. */
     private static final String KBD_SENTINEL = "\u200B";
@@ -224,7 +224,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (entry == null || streaming) return;
             if (entry.lastHost.isEmpty()) {
                 // Keep waiting: discovery connects as soon as the Mac appears.
-                showInfo(entry.name + " belum terlihat di jaringan. Pastikan TabMon menyala di Mac; tablet menyambung otomatis begitu Mac muncul.");
+                showInfo(entry.name + " belum terlihat di jaringan. Pastikan RevDesk menyala di Mac; tablet menyambung otomatis begitu Mac muncul.");
                 return;
             }
             connectPairedAt(entry, entry.lastHost, entry.lastPort);
@@ -249,7 +249,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private UdpVideoReceiver receiver;
     private H264DecoderRenderer decoder;
     private AudioPlayer audioPlayer;
-    /** The tablet's microphone for the Mac's "TabMon Mic" input, started only when the Mac asks. */
+    /** The tablet's microphone for the Mac's "RevDesk Mic" input, started only when the Mac asks. */
     private final MicCapture micCapture = new MicCapture();
     private boolean micWanted;
     private CameraStreamer cameraStreamer;
@@ -258,7 +258,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean cameraPermissionAsked;
     /** Asked once per app run: a refusal is not asked again on every reconnect. */
     private boolean micPermissionAsked;
-    /** The Mac asked while TabMon was out of sight: ask for the permission once the user is back. */
+    /** The Mac asked while RevDesk was out of sight: ask for the permission once the user is back. */
     private boolean micAskOnReturn;
     private boolean cameraAskOnReturn;
     private int micState = Protocol.MIC_OFF;
@@ -286,12 +286,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private long linkDownAtMs;
     /** The Mac's name for the session notification (the address until it tells us). */
     private String sessionMacName = "Mac";
-    /** decoder.framesRendered() when TabMon came back to the screen (returnHint). */
+    /** decoder.framesRendered() when RevDesk came back to the screen (returnHint). */
     private long framesAtReturn;
     /** SessionService was started for this stream and not yet stopped. */
     private boolean sessionServiceOn;
     /**
-     * Held only while TabMon is not in front (updateBackgroundLocks): with the screen off, keeps the
+     * Held only while RevDesk is not in front (updateBackgroundLocks): with the screen off, keeps the
      * CPU awake so the pings that keep the session alive still go out.
      */
     private PowerManager.WakeLock backgroundWake;
@@ -343,7 +343,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private volatile boolean hostTakesHardwareKeys;
     /** The host moves the macOS cursor from raw mouse counts (FEATURE_MOUSE_REL). */
     private volatile boolean hostTakesMouseRel;
-    /** tabmon-inputd: grabs the tablet's Bluetooth mice / keyboards for "Kontrol penuh Mac". */
+    /** revdesk-inputd: grabs the tablet's Bluetooth mice / keyboards for "Kontrol penuh Mac". */
     private InputDaemonClient inputDaemon;
     private volatile boolean daemonConnected;
     private volatile List<InputDaemonClient.Device> daemonDevices = new ArrayList<>();
@@ -458,7 +458,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         backgroundWifi = createBackgroundWifiLock();
         PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (power != null) {
-            backgroundWake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TabMon:session");
+            backgroundWake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RevDesk:session");
             backgroundWake.setReferenceCounted(false);
         }
         SessionService.setController(sessionController);
@@ -780,7 +780,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             stopTouch();
             releaseHardwareInput();
         }
-        // Already here, not only in onStop: on some devices the screen going off only pauses TabMon,
+        // Already here, not only in onStop: on some devices the screen going off only pauses RevDesk,
         // and the CPU must not sleep under the session.
         updateBackgroundLocks();
         discovery.stop();
@@ -809,11 +809,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /**
-     * TabMon left the screen (Home, another app, the screen off) but is not closed: the Mac stops
+     * RevDesk left the screen (Home, another app, the screen off) but is not closed: the Mac stops
      * sending video and the session stays logged in, so coming back shows the Mac at once.
      */
     private void sessionToBackground() {
-        Log.i("TabMon", "TabMon di latar belakang: sesi tetap tersambung, video dijeda");
+        Log.i("RevDesk", "RevDesk di latar belakang: sesi tetap tersambung, video dijeda");
         closeKeyboardBar();
         stopTouch();
         releaseHardwareInput();
@@ -825,7 +825,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void sessionToForeground() {
-        Log.i("TabMon", "TabMon kembali ke layar: video lanjut tanpa sambung ulang");
+        Log.i("RevDesk", "RevDesk kembali ke layar: video lanjut tanpa sambung ulang");
         updateBackgroundLocks();
         if (wifiLock != null) wifiLock.acquire();
         enterImmersive();
@@ -867,7 +867,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /**
      * The Mac sends video only while the tablet shows it: not behind the File & Terminal page, not
-     * while TabMon is out of sight. A Mac without that page (older host) keeps sending; the frames
+     * while RevDesk is out of sight. A Mac without that page (older host) keeps sending; the frames
      * are then dropped here.
      */
     private void syncVideoPause() {
@@ -926,7 +926,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         @Override
         public void onTaskRemoved() {
-            // Closed from Recents: the session ends with TabMon (the activity is finishing too).
+            // Closed from Recents: the session ends with RevDesk (the activity is finishing too).
             stopStreaming(null, false);
         }
     };
@@ -941,7 +941,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         sessionServiceOn = SessionService.start(getApplicationContext(), sessionTitle(), sessionText());
     }
 
-    /** A new mic or camera permission: the service takes that type on (only while TabMon is in front). */
+    /** A new mic or camera permission: the service takes that type on (only while RevDesk is in front). */
     private void refreshSessionService() {
         if (sessionServiceOn && !inBackground) SessionService.start(getApplicationContext(), sessionTitle(), sessionText());
     }
@@ -969,7 +969,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private String sessionText() {
-        return "Ketuk untuk kembali ke layar Mac. Tutup TabMon dari Recents untuk memutus.";
+        return "Ketuk untuk kembali ke layar Mac. Tutup RevDesk dari Recents untuk memutus.";
     }
 
     // Deprecated from API 33 (OnBackInvokedCallback); it is the back API on the SM-T285's API 25.
@@ -993,7 +993,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // A system shortcut or dialog took the keys: their releases will never reach us.
         if (!hasFocus && streaming) releaseHardwareInput();
         if (hasFocus && streaming) enterImmersive();
-        // Android 10+ lets TabMon read the clipboard only with the focus: a copy made in another app goes now.
+        // Android 10+ lets RevDesk read the clipboard only with the focus: a copy made in another app goes now.
         macClipboard.onFocusChanged(hasFocus);
         // The notification shade or a dialog needs the mouse: hand it back to Android meanwhile.
         windowFocused = hasFocus;
@@ -1628,7 +1628,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // A connect that arrives late (the auto-connect delay, a Bonjour answer) on a screen Android
         // already closed would run a session nothing can end. With the next screen's own session the
         // two take turns replacing each other at the Mac every second. Seen when Android relaunches
-        // TabMon right after an update.
+        // RevDesk right after an update.
         if (isFinishing() || isDestroyed()) return;
         hideKeyboard();
         request = r;
@@ -1809,7 +1809,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
                 codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
                 receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel(), audioLabel(), micLabel(), bluetoothLabel()));
-        if (++hudTicks % 5 == 0) Log.i("TabMon", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s TabMon
+        if (++hudTicks % 5 == 0) Log.i("RevDesk", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s RevDesk
         hudMode.setText(trackpadMode ? R.string.hud_mode_trackpad : R.string.hud_mode_touch);
         hudMode.setVisibility(touchControlsMac() ? View.VISIBLE : View.GONE);
         hudKeyboard.setText(keyboardEnabled ? R.string.hud_kbd_on : R.string.hud_kbd_off);
@@ -1953,7 +1953,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     };
 
-    // ---- "Kontrol penuh Mac": grabbed Bluetooth mouse / keyboard via tabmon-inputd ----
+    // ---- "Kontrol penuh Mac": grabbed Bluetooth mouse / keyboard via revdesk-inputd ----
 
     /** Grabs the tablet's Bluetooth mice and keyboards exactly while they can drive the Mac. */
     private void updateFullControl() {
@@ -2360,10 +2360,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 break;
             case Protocol.INPUT_NEEDS_PERMISSION:
                 message = "Agar sentuh berfungsi, di Mac buka System Settings > Privacy & Security > Accessibility "
-                        + "dan izinkan aplikasi yang menjalankan tabmon-host (mis. Terminal).";
+                        + "dan izinkan aplikasi yang menjalankan revdesk-host (mis. Terminal).";
                 break;
             default:
-                message = "Mac ini tidak menerima sentuhan (tabmon-host versi lama, atau dijalankan dengan --no-input).";
+                message = "Mac ini tidak menerima sentuhan (revdesk-host versi lama, atau dijalankan dengan --no-input).";
                 break;
         }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
@@ -2403,17 +2403,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
     }
 
-    /** The Mac wants the microphone: start it, or ask for the permission (only with TabMon in front). */
+    /** The Mac wants the microphone: start it, or ask for the permission (only with RevDesk in front). */
     private void applyMicWanted() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startMic();
         } else if (micPermissionAsked) {
             setMicState(Protocol.MIC_DENIED);
         } else if (inBackground) {
-            micAskOnReturn = true; // asking now would pull TabMon over the app in front
+            micAskOnReturn = true; // asking now would pull RevDesk over the app in front
         } else {
             micPermissionAsked = true;
-            Toast.makeText(MainActivity.this, "Mac ingin memakai mikrofon tablet sebagai \"TabMon Mic\".",
+            Toast.makeText(MainActivity.this, "Mac ingin memakai mikrofon tablet sebagai \"RevDesk Mic\".",
                     Toast.LENGTH_LONG).show();
             requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERMISSION);
         }
@@ -2481,14 +2481,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
     }
 
-    /** The Mac wants the camera: start it, or ask for the permission (only with TabMon in front). */
+    /** The Mac wants the camera: start it, or ask for the permission (only with RevDesk in front). */
     private void applyCameraWanted(Protocol.CameraRequest request) {
         if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera(request);
         } else if (cameraPermissionAsked) {
             sendCameraState(Protocol.CAMERA_DENIED, request.facing, 0, 0, 0);
         } else if (inBackground) {
-            cameraAskOnReturn = true; // asking now would pull TabMon over the app in front
+            cameraAskOnReturn = true; // asking now would pull RevDesk over the app in front
         } else {
             cameraPermissionAsked = true;
             Toast.makeText(MainActivity.this, "Mac ingin memakai kamera tablet.", Toast.LENGTH_LONG).show();
@@ -2584,7 +2584,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void onStateChanged(final int state, final String detail) {
-        android.util.Log.i("TabMon", "koneksi: state " + state + " · " + detail);
+        android.util.Log.i("RevDesk", "koneksi: state " + state + " · " + detail);
         // Here on the connection's thread, not in the posted part: the panel must hear of the drop
         // before it hears of the next connection (onAuthenticated, also on this thread).
         if (state == ControlClient.STATE_RECONNECTING) remotePanel.onDisconnected();
@@ -2603,7 +2603,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     case ControlClient.STATE_CONNECTED:
                         if (!firstFrameShown) {
                             showOverlay("Tersambung (" + detail + "). Menunggu gambar dari Mac…\n"
-                                    + "Jika macOS bertanya cara memakai layar 'TabMon', pilih Extend / Perluas.");
+                                    + "Jika macOS bertanya cara memakai layar 'RevDesk', pilih Extend / Perluas.");
                         } else {
                             overlay.setVisibility(View.GONE);
                         }
@@ -2721,7 +2721,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if (!streaming) return;
                 updateHud();
                 // A new session (first, or back after a drop) starts with video on: pause it again if
-                // the page is open or TabMon is out of sight.
+                // the page is open or RevDesk is out of sight.
                 syncVideoPause();
             }
         });
@@ -2811,13 +2811,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         + "Trackpad tetap terkunci; buka dari tablet atau 5 klik cepat di trackpad Mac.";
             case Protocol.LOCK_UNLOCKED:
                 if (reason == Protocol.LOCK_REASON_TAP_FAILED) {
-                    return "Kunci Mac gagal atau dilepas: macOS menolak event tap. Cek izin Accessibility TabMon di Mac.";
+                    return "Kunci Mac gagal atau dilepas: macOS menolak event tap. Cek izin Accessibility RevDesk di Mac.";
                 }
                 if (!wasLocked) return null;
                 switch (reason) {
                     case Protocol.LOCK_REASON_MAC_SHORTCUT: return "Kunci Mac dibuka dari Mac (Ctrl+C).";
                     case Protocol.LOCK_REASON_MAC_CLICKS: return "Kunci Mac dibuka dari Mac (5 klik trackpad).";
-                    case Protocol.LOCK_REASON_MENU_BAR: return "Kunci Mac dibuka dari menu bar TabMon.";
+                    case Protocol.LOCK_REASON_MENU_BAR: return "Kunci Mac dibuka dari menu bar RevDesk.";
                     default: return "Kunci Mac dibuka.";
                 }
             default:
@@ -2988,7 +2988,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wifi == null) return null;
         int mode = Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
-        WifiManager.WifiLock lock = wifi.createWifiLock(mode, "TabMon:stream");
+        WifiManager.WifiLock lock = wifi.createWifiLock(mode, "RevDesk:stream");
         lock.setReferenceCounted(false);
         return lock;
     }
@@ -2999,7 +2999,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private WifiManager.WifiLock createBackgroundWifiLock() {
         WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wifi == null) return null;
-        WifiManager.WifiLock lock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL, "TabMon:session");
+        WifiManager.WifiLock lock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL, "RevDesk:session");
         lock.setReferenceCounted(false);
         return lock;
     }

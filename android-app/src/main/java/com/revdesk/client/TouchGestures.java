@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /**
  * Turns touches on the video into mouse and scroll commands for the Mac.

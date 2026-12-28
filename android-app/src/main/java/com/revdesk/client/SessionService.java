@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.Manifest;
 import android.app.Notification;
@@ -16,32 +16,32 @@ import android.os.IBinder;
 import android.util.Log;
 
 /**
- * Keeps a stream's session with the Mac alive while TabMon is out of sight (another app, Home, the
+ * Keeps a stream's session with the Mac alive while RevDesk is out of sight (another app, Home, the
  * screen off): as a foreground service it holds the process at foreground priority, so Android
  * neither kills nor freezes it and the connection stays logged in. Coming back then shows the Mac
  * again at once instead of connecting and verifying the PIN anew.
  *
  * <p>The session itself lives in MainActivity; this service only carries the notification and hears
- * when TabMon is closed from Recents, which ends the session. Everything here runs on the main
+ * when RevDesk is closed from Recents, which ends the session. Everything here runs on the main
  * thread.
  */
 public final class SessionService extends Service {
-    private static final String TAG = "TabMon";
+    private static final String TAG = "RevDesk";
     private static final String CHANNEL_ID = "session";
     private static final int NOTIFICATION_ID = 1;
-    private static final String ACTION_DISCONNECT = "com.tabmon.client.action.DISCONNECT";
+    private static final String ACTION_DISCONNECT = "com.revdesk.client.action.DISCONNECT";
 
     /** What MainActivity does when the session is ended from outside it. */
     interface Controller {
         /** "Putuskan" in the notification. */
         void onDisconnectRequested();
 
-        /** TabMon was swiped away in Recents: the session ends with it. */
+        /** RevDesk was swiped away in Recents: the session ends with it. */
         void onTaskRemoved();
     }
 
     private static Controller controller;
-    private static String title = "TabMon";
+    private static String title = "RevDesk";
     private static String text = "";
     /** startForeground succeeded and the service has not been destroyed since. */
     private static boolean inForeground;
@@ -63,7 +63,7 @@ public final class SessionService extends Service {
 
     /**
      * Starts the service, or refreshes it (the microphone or camera may have been allowed since).
-     * Only while TabMon is in the foreground: Android 12+ refuses it from the background. Returns
+     * Only while RevDesk is in the foreground: Android 12+ refuses it from the background. Returns
      * false if Android refused.
      */
     static boolean start(Context context, String newTitle, String newText) {
@@ -188,7 +188,7 @@ public final class SessionService extends Service {
             if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
                 NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Sesi layar Mac",
                         NotificationManager.IMPORTANCE_LOW);
-                channel.setDescription("Tetap tersambung ke Mac selama TabMon tidak di layar.");
+                channel.setDescription("Tetap tersambung ke Mac selama RevDesk tidak di layar.");
                 channel.setShowBadge(false);
                 manager.createNotificationChannel(channel);
             }
@@ -197,7 +197,7 @@ public final class SessionService extends Service {
             builder = new Notification.Builder(context).setPriority(Notification.PRIORITY_LOW);
         }
         int immutable = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
-        // Like the launcher icon: brings the running TabMon back instead of starting another.
+        // Like the launcher icon: brings the running RevDesk back instead of starting another.
         Intent open = new Intent(context, MainActivity.class)
                 .setAction(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)

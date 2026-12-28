@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
@@ -22,7 +22,7 @@ import java.util.List;
  * at Android's Bluetooth settings instead.
  */
 final class BluetoothHid {
-    private static final String TAG = "TabMonBt";
+    private static final String TAG = "RevDeskBt";
     /** BluetoothProfile.INPUT_DEVICE (hidden constant, HID host profile). */
     static final int PROFILE_INPUT_DEVICE = 4;
     /** BluetoothInputDevice.ACTION_CONNECTION_STATE_CHANGED (hidden constant). */

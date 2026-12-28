@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.app.AlertDialog;
 import android.content.Context;
@@ -400,7 +400,7 @@ final class TerminalWorkspace {
 
     private boolean roomForAnotherShell() {
         if (!splitCapable()) {
-            host.toast("Perbarui TabMon di Mac untuk split dan jendela terminal.");
+            host.toast("Perbarui RevDesk di Mac untuk split dan jendela terminal.");
             return false;
         }
         if (panes.size() >= maxShells) {

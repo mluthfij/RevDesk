@@ -10,7 +10,7 @@ fi
 JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 
-SRC=src/main/java/com/tabmon/client
+SRC=src/main/java/com/revdesk/client
 OUT=build/test-classes
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -40,36 +40,36 @@ mkdir -p "$OUT"
   "$SRC/MacKeyRow.java" \
   "$SRC/TerminalLayout.java" \
   "$SRC/ClipboardSync.java" \
-  src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
-  src/test/java/com/tabmon/client/ClientLoopbackTest.java \
-  src/test/java/com/tabmon/client/TouchGesturesTest.java \
-  src/test/java/com/tabmon/client/ImaAdpcmDecoderTest.java \
-  src/test/java/com/tabmon/client/MicEncoderTest.java \
-  src/test/java/com/tabmon/client/SavedHostsTest.java \
-  src/test/java/com/tabmon/client/WebSocketStreamTest.java \
-  src/test/java/com/tabmon/client/QrPayloadTest.java \
-  src/test/java/com/tabmon/client/DevicePairingTest.java \
-  src/test/java/com/tabmon/client/KeyboardPanTest.java \
-  src/test/java/com/tabmon/client/BluetoothInputTest.java \
-  src/test/java/com/tabmon/client/CameraProtocolTest.java \
-  src/test/java/com/tabmon/client/RemoteProtocolTest.java \
-  src/test/java/com/tabmon/client/MacKeyRowTest.java \
-  src/test/java/com/tabmon/client/TerminalLayoutTest.java \
-  src/test/java/com/tabmon/client/ClipboardTest.java
+  src/test/java/com/revdesk/client/ProtocolAndReassemblerTest.java \
+  src/test/java/com/revdesk/client/ClientLoopbackTest.java \
+  src/test/java/com/revdesk/client/TouchGesturesTest.java \
+  src/test/java/com/revdesk/client/ImaAdpcmDecoderTest.java \
+  src/test/java/com/revdesk/client/MicEncoderTest.java \
+  src/test/java/com/revdesk/client/SavedHostsTest.java \
+  src/test/java/com/revdesk/client/WebSocketStreamTest.java \
+  src/test/java/com/revdesk/client/QrPayloadTest.java \
+  src/test/java/com/revdesk/client/DevicePairingTest.java \
+  src/test/java/com/revdesk/client/KeyboardPanTest.java \
+  src/test/java/com/revdesk/client/BluetoothInputTest.java \
+  src/test/java/com/revdesk/client/CameraProtocolTest.java \
+  src/test/java/com/revdesk/client/RemoteProtocolTest.java \
+  src/test/java/com/revdesk/client/MacKeyRowTest.java \
+  src/test/java/com/revdesk/client/TerminalLayoutTest.java \
+  src/test/java/com/revdesk/client/ClipboardTest.java
 
-"$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
-"$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
-"$JAVA" -cp "$OUT" com.tabmon.client.TouchGesturesTest
-"$JAVA" -cp "$OUT" com.tabmon.client.ImaAdpcmDecoderTest
-"$JAVA" -cp "$OUT" com.tabmon.client.MicEncoderTest
-"$JAVA" -cp "$OUT" com.tabmon.client.SavedHostsTest
-"$JAVA" -cp "$OUT" com.tabmon.client.WebSocketStreamTest
-"$JAVA" -cp "$OUT" com.tabmon.client.QrPayloadTest
-"$JAVA" -cp "$OUT" com.tabmon.client.DevicePairingTest
-"$JAVA" -cp "$OUT" com.tabmon.client.KeyboardPanTest
-"$JAVA" -cp "$OUT" com.tabmon.client.BluetoothInputTest
-"$JAVA" -cp "$OUT" com.tabmon.client.CameraProtocolTest
-"$JAVA" -cp "$OUT" com.tabmon.client.RemoteProtocolTest
-"$JAVA" -cp "$OUT" com.tabmon.client.MacKeyRowTest
-"$JAVA" -cp "$OUT" com.tabmon.client.TerminalLayoutTest
-"$JAVA" -cp "$OUT" com.tabmon.client.ClipboardTest
+"$JAVA" -cp "$OUT" com.revdesk.client.ProtocolAndReassemblerTest
+"$JAVA" -cp "$OUT" com.revdesk.client.ClientLoopbackTest
+"$JAVA" -cp "$OUT" com.revdesk.client.TouchGesturesTest
+"$JAVA" -cp "$OUT" com.revdesk.client.ImaAdpcmDecoderTest
+"$JAVA" -cp "$OUT" com.revdesk.client.MicEncoderTest
+"$JAVA" -cp "$OUT" com.revdesk.client.SavedHostsTest
+"$JAVA" -cp "$OUT" com.revdesk.client.WebSocketStreamTest
+"$JAVA" -cp "$OUT" com.revdesk.client.QrPayloadTest
+"$JAVA" -cp "$OUT" com.revdesk.client.DevicePairingTest
+"$JAVA" -cp "$OUT" com.revdesk.client.KeyboardPanTest
+"$JAVA" -cp "$OUT" com.revdesk.client.BluetoothInputTest
+"$JAVA" -cp "$OUT" com.revdesk.client.CameraProtocolTest
+"$JAVA" -cp "$OUT" com.revdesk.client.RemoteProtocolTest
+"$JAVA" -cp "$OUT" com.revdesk.client.MacKeyRowTest
+"$JAVA" -cp "$OUT" com.revdesk.client.TerminalLayoutTest
+"$JAVA" -cp "$OUT" com.revdesk.client.ClipboardTest

@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -105,7 +105,7 @@ public final class UdpVideoReceiver {
             public void run() {
                 loop(s);
             }
-        }, "tabmon-video-rx");
+        }, "revdesk-video-rx");
         thread.setDaemon(true);
         thread.start();
     }

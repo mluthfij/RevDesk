@@ -1,7 +1,7 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /**
- * Parses the text lines tabmon-inputd sends (see android-app/inputd/inputd.c). Pure Java, so the
+ * Parses the text lines revdesk-inputd sends (see android-app/inputd/inputd.c). Pure Java, so the
  * JVM tests cover it; InputDaemonClient does the socket side.
  */
 public final class InputdLines {

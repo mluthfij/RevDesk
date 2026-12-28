@@ -1,8 +1,8 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /**
  * Mono IMA-ADPCM encoder for the tablet's microphone, byte-for-byte identical to
- * {@code mac-host/Sources/TabMonCore/MicFrameCodec.swift}. No android.* imports.
+ * {@code mac-host/Sources/RevDeskCore/MicFrameCodec.swift}. No android.* imports.
  *
  * <p>Frame: seq u32 · sampleRate u16 (16000) · channels u8 (1) · flags u8 · sampleCount u16 ·
  * predictor i16 · stepIndex u8 · reserved u8 · ceil(n / 2) bytes, low nibble first. Each frame

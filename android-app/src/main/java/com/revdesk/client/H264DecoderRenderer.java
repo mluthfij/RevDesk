@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
@@ -31,7 +31,7 @@ import java.util.Locale;
  * {@link #release} from the main thread.
  */
 public final class H264DecoderRenderer {
-    private static final String TAG = "TabMon";
+    private static final String TAG = "RevDesk";
     private static final String MIME = "video/avc";
     private static final long INPUT_WAIT_US = 20_000;
     private static final long OUTPUT_WAIT_US = 10_000;
@@ -256,7 +256,7 @@ public final class H264DecoderRenderer {
                 }
                 drainLoop(active);
             }
-        }, "tabmon-decoder-out");
+        }, "revdesk-decoder-out");
         outputThread.start();
     }
 

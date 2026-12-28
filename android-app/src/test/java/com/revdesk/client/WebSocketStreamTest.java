@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
@@ -119,7 +119,7 @@ public final class WebSocketStreamTest {
     static void fragmentedAndPing() throws Exception {
         byte[] part1 = patternBytes(150);
         byte[] part2 = patternBytes(200);
-        byte[] pingBody = "tabmon-ping".getBytes(StandardCharsets.UTF_8);
+        byte[] pingBody = "revdesk-ping".getBytes(StandardCharsets.UTF_8);
         AtomicReference<byte[]> receivedPong = new AtomicReference<>();
         AtomicReference<Throwable> serverErr = new AtomicReference<>();
 

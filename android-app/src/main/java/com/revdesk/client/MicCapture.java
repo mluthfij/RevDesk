@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -10,7 +10,7 @@ import android.util.Log;
 
 /**
  * Records the tablet's microphone at 16 kHz mono and hands out 20 ms IMA-ADPCM frames
- * ({@link MicEncoder}) for the Mac's "TabMon Mic" input. Uses the voice-call source so the
+ * ({@link MicEncoder}) for the Mac's "RevDesk Mic" input. Uses the voice-call source so the
  * device's echo canceller (when it has one) keeps the Mac's own sound, played on this speaker,
  * out of the microphone.
  */
@@ -23,7 +23,7 @@ final class MicCapture {
         void onMicFailed();
     }
 
-    private static final String TAG = "TabMon";
+    private static final String TAG = "RevDesk";
 
     private final Object lock = new Object();
     private Thread thread;
@@ -41,7 +41,7 @@ final class MicCapture {
                 public void run() {
                     loop(record, sink);
                 }
-            }, "tabmon-mic");
+            }, "revdesk-mic");
             thread.start();
             return true;
         }

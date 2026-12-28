@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -16,7 +16,7 @@ public final class ClipboardTest {
     public static void main(String[] args) throws Exception {
         wireFormat();
         autoCopiesGoOnceAndOnlyWhileTheMacTakesThem();
-        android10LooksWhenTabMonIsInFront();
+        android10LooksWhenRevDeskIsInFront();
         anEmptyClipboardAtConnectLetsTheFirstCopyGo();
         aRomWithoutClipStampsComparesTheText();
         theMenuSaysWhyNothingWent();
@@ -79,7 +79,7 @@ public final class ClipboardTest {
         check(sync.offer("tersambung lagi") == ClipboardSync.SENT, "and goes on after it");
     }
 
-    private static void android10LooksWhenTabMonIsInFront() {
+    private static void android10LooksWhenRevDeskIsInFront() {
         ClipboardSync sync = newSync();
         check(!sync.isNewClip(100, null), "not ready: not a copy to send");
         sync.setLinkUp(true);

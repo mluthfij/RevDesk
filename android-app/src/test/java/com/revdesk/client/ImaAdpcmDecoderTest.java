@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -8,7 +8,7 @@ import java.util.List;
  * {@code ImaAdpcmCodecTests.testGoldenVectorForCrossPlatformParity}, plus rejection checks.
  */
 public final class ImaAdpcmDecoderTest {
-    // Shared byte-for-byte with mac-host/Tests/TabMonCoreTests/ImaAdpcmCodecTests.swift.
+    // Shared byte-for-byte with mac-host/Tests/RevDeskCoreTests/ImaAdpcmCodecTests.swift.
     static final String GOLDEN_AUDIO_FRAME_HEX =
             "01020304" + "bb80" + "02" + "00" + "0008"
             + "00000000" + "00000000"

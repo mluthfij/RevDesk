@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.util.Objects;
 
@@ -7,11 +7,11 @@ import java.util.Objects;
  * JVM tests drive it; MacClipboard feeds it what Android's clipboard says. UI thread only.
  *
  * The Mac takes the tablet's clipboard only while the link is up and its host said so
- * (MSG_CLIPBOARD_STATUS, the Mac's "Clipboard tablet ke Mac" switch). Android 10 and later let TabMon
+ * (MSG_CLIPBOARD_STATUS, the Mac's "Clipboard tablet ke Mac" switch). Android 10 and later let RevDesk
  * read the clipboard only while it has the focus, so there a copy made in another app goes over when
- * TabMon is back in front (isNewClip); older Android reports every copy at once.
+ * RevDesk is back in front (isNewClip); older Android reports every copy at once.
  *
- * Each copy goes over once. Whatever was on the clipboard when TabMon first looked during a ready
+ * Each copy goes over once. Whatever was on the clipboard when RevDesk first looked during a ready
  * session stays on the tablet, so connecting never replaces the Mac's clipboard with an old copy.
  */
 final class ClipboardSync {
@@ -19,7 +19,7 @@ final class ClipboardSync {
     static final int SENT = 0;
     /** No link to the Mac, or the link is up but its host has not answered yet. */
     static final int NOT_READY = 1;
-    /** The Mac's TabMon predates the clipboard: it never said whether it takes it. */
+    /** The Mac's RevDesk predates the clipboard: it never said whether it takes it. */
     static final int OLD_HOST = 2;
     /** The Mac's "Clipboard tablet ke Mac" switch is off. */
     static final int SWITCHED_OFF = 3;
@@ -76,7 +76,7 @@ final class ClipboardSync {
     }
 
     /**
-     * Android 10+: what is on Android's clipboard, looked at while TabMon has the focus. stamp is the
+     * Android 10+: what is on Android's clipboard, looked at while RevDesk has the focus. stamp is the
      * clip's ClipDescription timestamp, EMPTY_CLIPBOARD when there is no clip, or UNSTAMPED on a ROM
      * that does not stamp clips; only then does text (the clip's text, else null) tell copies apart.
      * True when the Mac has not had this copy, so the caller offers it. The first look while ready

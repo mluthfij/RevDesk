@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /** Camera messages: byte layouts must match the host's CameraProtocolTests. */
 public final class CameraProtocolTest {

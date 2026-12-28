@@ -1,7 +1,7 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /**
- * Turns a physical mouse on the tablet (Bluetooth or USB) into TabMon's pointer and scroll
+ * Turns a physical mouse on the tablet (Bluetooth or USB) into RevDesk's pointer and scroll
  * messages: the pointer sits where the mouse is over the picture, buttons press and release at
  * that spot, and each wheel notch scrolls a fixed distance.
  *

@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /**
  * Translates a physical keyboard key on the tablet (Bluetooth or USB keyboard) to the macOS

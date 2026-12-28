@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.content.Context;
 import android.hardware.camera2.CameraAccessException;
@@ -28,7 +28,7 @@ import java.util.Collections;
  * ride in front of every keyframe, so the Mac can start (or recover) at any keyframe.
  */
 final class CameraStreamer {
-    private static final String TAG = "TabMonCamera";
+    private static final String TAG = "RevDeskCamera";
 
     interface Sink {
         /** False when the frame was dropped (link backed up): the streamer then waits for a keyframe. */
@@ -60,7 +60,7 @@ final class CameraStreamer {
         stop();
         this.sink = sink;
         failed = false;
-        thread = new HandlerThread("tabmon-camera");
+        thread = new HandlerThread("revdesk-camera");
         thread.start();
         handler = new Handler(thread.getLooper());
         handler.post(new Runnable() {

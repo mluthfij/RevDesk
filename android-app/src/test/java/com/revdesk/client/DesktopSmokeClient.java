@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -9,7 +9,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Desktop stand-in for the tablet: connects to a running tabmon-host with the app's own
+ * Desktop stand-in for the tablet: connects to a running revdesk-host with the app's own
  * ControlClient and UdpVideoReceiver, then reports what arrives. Run it with smoke.sh.
  *
  * <pre>

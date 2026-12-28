@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /**
  * How far the Mac's picture slides up while the compose bar and soft keyboard cover the bottom of

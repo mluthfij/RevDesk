@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -6,7 +6,7 @@ import java.util.List;
 
 /** The tablet's microphone frames must match mac-host's MicFrameCodec byte for byte. */
 public final class MicEncoderTest {
-    // Shared with mac-host/Tests/TabMonCoreTests/MicFrameCodecTests.swift (testGoldenVector).
+    // Shared with mac-host/Tests/RevDeskCoreTests/MicFrameCodecTests.swift (testGoldenVector).
     static final short[] GOLDEN_SAMPLES = {0, 1_000, 2_500, 4_000, 3_000, 1_000, -1_000, -3_000, -2_000};
     static final String GOLDEN_MIC_FRAME_HEX = "00000007" + "3e80" + "01" + "00" + "0009" + "0000" + "00" + "00" + "707777ff09";
 

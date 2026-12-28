@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -16,7 +16,7 @@ import android.util.Log;
  * {@link AudioTrack}.
  */
 public final class AudioPlayer {
-    private static final String TAG = "TabMon";
+    private static final String TAG = "RevDesk";
     private static final int MAX_QUEUED_PACKETS = 6;
     private static final int START_BUFFER_PACKETS = 2;
     private static final long IDLE_RESET_MS = 120;
@@ -50,7 +50,7 @@ public final class AudioPlayer {
             public void run() {
                 playLoop();
             }
-        }, "tabmon-audio");
+        }, "revdesk-audio");
         thread.setDaemon(true);
         thread.start();
     }

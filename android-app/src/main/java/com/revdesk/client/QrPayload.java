@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -10,8 +10,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Pure Java parser for TabMon QR pairing URIs (byte-for-byte parity with mac-host QrPayload.swift).
- * Format: {@code tabmon://connect?mode=<lan|remote|wss|usb>&host=<host-or-wss-url>&port=<port>&secret=<secret>},
+ * Pure Java parser for RevDesk QR pairing URIs (byte-for-byte parity with mac-host QrPayload.swift).
+ * Format: {@code revdesk://connect?mode=<lan|remote|wss|usb>&host=<host-or-wss-url>&port=<port>&secret=<secret>},
  * optionally followed by every route the Mac is reachable on: {@code &r=<mode>,<host>,<port>} (repeated,
  * host percent-encoded). {@link #routes} lists them in the order to try; mode/host/port are the first.
  */
@@ -48,7 +48,7 @@ public final class QrPayload {
     public static QrPayload decodeURI(String raw) {
         if (raw == null) return null;
         String trimmed = raw.trim();
-        if (trimmed.length() < 18 || !trimmed.toLowerCase(Locale.US).startsWith("tabmon://connect?")) {
+        if (trimmed.length() < 18 || !trimmed.toLowerCase(Locale.US).startsWith("revdesk://connect?")) {
             return null;
         }
         String query = trimmed.substring(trimmed.indexOf('?') + 1);

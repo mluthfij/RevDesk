@@ -1,11 +1,11 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * Keys of a keyboard read raw from the tablet's kernel (tabmon-inputd "K code value" lines), as
+ * Keys of a keyboard read raw from the tablet's kernel (revdesk-inputd "K code value" lines), as
  * INPUT_HARDWARE_KEY presses: Linux key codes become macOS key codes, and the modifiers come from
  * the keys this class saw held (Android's meta state is not involved: the keyboard is grabbed).
  *

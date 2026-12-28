@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 /**
  * Hook run first thing on every worker thread, so the Android layer can raise thread priorities

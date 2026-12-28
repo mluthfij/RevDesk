@@ -1,4 +1,4 @@
-package com.tabmon.client;
+package com.revdesk.client;
 
 import java.io.Closeable;
 import java.io.EOFException;
@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * TCP control channel to tabmon-host: HELLO → CHALLENGE → AUTH_PROOF → AUTH_OK, then a PING
+ * TCP control channel to revdesk-host: HELLO → CHALLENGE → AUTH_PROOF → AUTH_OK, then a PING
  * every second, IDR and parameter requests, and (TCP fallback) whole video frames.
  *
  * <p>Reconnects by itself with a 1 s → 2 s → 4 s backoff, except when the host rejects the PIN
@@ -469,7 +469,7 @@ public final class ControlClient {
             this.reqBitrateKbps = reqBitrateKbps;
             this.capabilities = capabilities;
             this.listener = listener;
-            reader = new Thread(this, "tabmon-control");
+            reader = new Thread(this, "revdesk-control");
             writer = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
                 @Override
                 public Thread newThread(final Runnable runnable) {
@@ -479,7 +479,7 @@ public final class ControlClient {
                             threadConfigurator.configure(ThreadConfigurator.CONTROL_WRITER);
                             runnable.run();
                         }
-                    }, "tabmon-control-writer");
+                    }, "revdesk-control-writer");
                     thread.setDaemon(true);
                     return thread;
                 }
@@ -928,9 +928,9 @@ public final class ControlClient {
                 case Protocol.AUTH_FAIL_BUSY:
                     return new IOException("Mac sedang dipakai tablet lain");
                 case Protocol.AUTH_FAIL_BAD_PIN:
-                    return new FatalAuthException(reason, "PIN salah. Cek PIN terbaru di menu TabMon di Mac (PIN berganti setiap host dimulai).");
+                    return new FatalAuthException(reason, "PIN salah. Cek PIN terbaru di menu RevDesk di Mac (PIN berganti setiap host dimulai).");
                 case Protocol.AUTH_FAIL_BAD_VERSION:
-                    return new FatalAuthException(reason, "Versi protokol beda. Perbarui aplikasi dan tabmon-host.");
+                    return new FatalAuthException(reason, "Versi protokol beda. Perbarui aplikasi dan revdesk-host.");
                 case Protocol.AUTH_FAIL_RATE_LIMITED:
                     return new FatalAuthException(reason, "Terlalu banyak PIN salah. Tunggu 30 detik.");
                 default:
@@ -1006,9 +1006,9 @@ public final class ControlClient {
                 return "jaringan tablet tidak tersambung (Wi-Fi mati?). Nyalakan Wi-Fi, atau pakai Kabel USB";
             }
             if (usbCable) {
-                return "Kabel USB belum siap: nyalakan switch Kabel USB di menu TabMon Mac dan pastikan kabel/USB debugging tersambung";
+                return "Kabel USB belum siap: nyalakan switch Kabel USB di menu RevDesk Mac dan pastikan kabel/USB debugging tersambung";
             }
-            return "Mac menolak koneksi (host TabMon belum jalan?)";
+            return "Mac menolak koneksi (host RevDesk belum jalan?)";
         }
         if (e instanceof NoRouteToHostException) return "Mac tidak terjangkau di Wi-Fi ini";
         if (e instanceof UnknownHostException) return "alamat Mac tidak dikenal";
