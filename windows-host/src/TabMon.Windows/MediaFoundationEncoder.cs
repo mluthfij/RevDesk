@@ -384,40 +384,97 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
     {
         _activate = candidate.Activate;
         _hardware = candidate.Hardware;
-        _transform = candidate.Activate.ActivateObject<IMFTransform>();
-        using (var attributes = _transform.Attributes)
-        {
-            _async = attributes.GetUInt32(TransformAttributeKeys.TransformAsync, out var isAsync).Success && isAsync != 0;
-            if (_async) attributes.Set(TransformAttributeKeys.TransformAsyncUnlock, 1u).CheckError();
-            _d3dAware = _d3d is not null && attributes.GetUInt32(TransformAttributeKeys.D3D11Aware, out var aware).Success && aware != 0;
-            attributes.Set(MfGuids.LowLatency, 1u);
-        }
-        if (_d3dAware)
-        {
-            _deviceManager = MediaFactory.MFCreateDXGIDeviceManager();
-            _deviceManager.ResetDevice(_d3d!.Device).CheckError();
-            _transform.ProcessMessage(TMessageType.MessageSetD3DManager, (nuint)_deviceManager.NativePointer);
-        }
-        _codecApi = CodecApi.From(_transform);
+        var transform = Step("ActivateObject", () => candidate.Activate.ActivateObject<IMFTransform>());
+        _transform = transform;
+        ReadTransformAttributes(transform);
+        if (_d3dAware) AttachDevice(transform);
+        _codecApi = CodecApi.From(transform);
         ApplyCodecSettings();
-        SetOutputType();
-        SetInputType();
+        Step("SetOutputType", SetOutputType);
+        Step("SetInputType", SetInputType);
         ReadSequenceHeader();
-        ReadOutputStreamInfo();
-        _transform.ProcessMessage(TMessageType.MessageCommandFlush, 0);
-        _transform.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
-        _transform.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
+        Step("GetOutputStreamInfo", ReadOutputStreamInfo);
+        Step("NotifyBeginStreaming", () =>
+        {
+            transform.ProcessMessage(TMessageType.MessageCommandFlush, 0);
+            transform.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
+            transform.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
+        });
         _configuredFps = Fps;
         _name = $"Media Foundation {candidate.Name} ({(candidate.Hardware ? "hardware" : "software")}{(_d3dAware ? ", tekstur GPU" : "")})";
         if (_async)
         {
-            var events = _transform.QueryInterface<IMFMediaEventGenerator>();
+            var events = Step("IMFMediaEventGenerator", transform.QueryInterface<IMFMediaEventGenerator>);
             _events = events;
             _needInput = 0;
             _eventThread = new Thread(() => EventLoop(events)) { IsBackground = true, Name = "tabmon.mft.events", Priority = ThreadPriority.AboveNormal };
             _eventThread.Start();
         }
     }
+
+    /// <summary>Whether the transform is asynchronous (then unlocked) and takes textures; asks for low latency.</summary>
+    private void ReadTransformAttributes(IMFTransform transform)
+    {
+        _async = false;
+        _d3dAware = false;
+        IMFAttributes attributes;
+        try
+        {
+            attributes = transform.Attributes;
+        }
+        catch (SharpGenException)
+        {
+            return; // no attribute store: a plain synchronous transform, fed from memory
+        }
+        using (attributes)
+        {
+            _async = attributes.GetUInt32(TransformAttributeKeys.TransformAsync, out var isAsync).Success && isAsync != 0;
+            if (_async) Step("MF_TRANSFORM_ASYNC_UNLOCK", () => attributes.Set(TransformAttributeKeys.TransformAsyncUnlock, 1u).CheckError());
+            // Textures only on a device that can do D3D11 video: WARP (a VM, a server) cannot, and an
+            // encoder handed one fails with E_FAIL instead of falling back to memory by itself.
+            _d3dAware = _d3d is { VideoSupport: true } && attributes.GetUInt32(TransformAttributeKeys.D3D11Aware, out var aware).Success && aware != 0;
+            attributes.Set(MfGuids.LowLatency, 1u);
+        }
+    }
+
+    /// <summary>Gives the encoder the capture's device; one that refuses it is fed from memory instead.</summary>
+    private void AttachDevice(IMFTransform transform)
+    {
+        try
+        {
+            _deviceManager = MediaFactory.MFCreateDXGIDeviceManager();
+            _deviceManager.ResetDevice(_d3d!.Device).CheckError();
+            transform.ProcessMessage(TMessageType.MessageSetD3DManager, (nuint)_deviceManager.NativePointer);
+        }
+        catch (SharpGenException e)
+        {
+            Log.Info($"Encoder menolak tekstur GPU ({Describe(e)}); frame diberikan lewat memori.");
+            _d3dAware = false;
+            _deviceManager?.Dispose();
+            _deviceManager = null;
+        }
+    }
+
+    /// <summary>One configuration step, named in its failure: Media Foundation's E_FAIL says nothing by itself.</summary>
+    private static T Step<T>(string name, Func<T> step)
+    {
+        try
+        {
+            return step();
+        }
+        catch (SharpGenException e)
+        {
+            throw new InvalidOperationException($"{name}: {Describe(e)}", e);
+        }
+    }
+
+    private static void Step(string name, Action step) => Step<object?>(name, () =>
+    {
+        step();
+        return null;
+    });
+
+    private static string Describe(SharpGenException e) => $"0x{e.ResultCode.Code:X8} {e.ResultCode.Description.Trim()}";
 
     private void ApplyCodecSettings()
     {
@@ -465,7 +522,7 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
 
     private void SetInputType()
     {
-        // The encoder's own NV12 type first: hardware encoders fill in what they need.
+        // The encoder's own NV12 type first (hardware encoders fill in what they need), else a plain one.
         for (var index = 0; ; index++)
         {
             IMFMediaType available;
@@ -481,8 +538,16 @@ internal sealed unsafe class MediaFoundationEncoder : VideoEncoderBase
             {
                 if (available.GetGUID(MediaTypeAttributeKeys.Subtype, out var subtype).Failure || subtype != VideoFormatGuids.NV12) continue;
                 FillVideo(available);
-                _transform.SetInputType(0, available, 0);
-                return;
+                try
+                {
+                    _transform.SetInputType(0, available, 0);
+                    return;
+                }
+                catch (SharpGenException e)
+                {
+                    Log.Debug($"Encoder menolak tipe NV12 miliknya sendiri ({Describe(e)}); mencoba tipe biasa.");
+                    break;
+                }
             }
         }
         using var type = MediaFactory.MFCreateMediaType();
