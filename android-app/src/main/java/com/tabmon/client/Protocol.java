@@ -110,6 +110,15 @@ public final class Protocol {
     public static final int MSG_CAMERA_FRAME = 0x23;
     /** Tablet → host: encodeCameraStatus. Only after CAMERA_REQUEST. */
     public static final int MSG_CAMERA_STATUS = 0x24;
+    // Remote files and terminal (RemoteProtocol.java), only with CAPX_REMOTE_ACCESS.
+    public static final int MSG_REMOTE_STATUS = 0x25;
+    public static final int MSG_FILE_REQUEST = 0x26;
+    public static final int MSG_FILE_RESPONSE = 0x27;
+    public static final int MSG_FILE_CHUNK = 0x28;
+    public static final int MSG_FILE_ACK = 0x29;
+    public static final int MSG_TERMINAL_DATA = 0x2A;
+    public static final int MSG_TERMINAL_CONTROL = 0x2B;
+    public static final int MSG_SET_VIDEO_PAUSED = 0x2C;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -123,6 +132,8 @@ public final class Protocol {
 
     /** HELLO's second capability byte, written after the pairing identity. Older hosts ignore it. */
     public static final int CAPX_CAMERA = 1;
+    /** The tablet has the File & Terminal page (MSG_FILE_REQUEST, MSG_TERMINAL_CONTROL, …). */
+    public static final int CAPX_REMOTE_ACCESS = 1 << 1;
 
     /** MSG_CAMERA_STATUS states. */
     public static final int CAMERA_OFF = 0;

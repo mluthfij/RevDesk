@@ -36,6 +36,7 @@ mkdir -p "$OUT"
   "$SRC/BluetoothKinds.java" \
   "$SRC/LinuxKeyboard.java" \
   "$SRC/InputdLines.java" \
+  "$SRC/RemoteProtocol.java" \
   src/test/java/com/tabmon/client/ProtocolAndReassemblerTest.java \
   src/test/java/com/tabmon/client/ClientLoopbackTest.java \
   src/test/java/com/tabmon/client/TouchGesturesTest.java \
@@ -47,7 +48,8 @@ mkdir -p "$OUT"
   src/test/java/com/tabmon/client/DevicePairingTest.java \
   src/test/java/com/tabmon/client/KeyboardPanTest.java \
   src/test/java/com/tabmon/client/BluetoothInputTest.java \
-  src/test/java/com/tabmon/client/CameraProtocolTest.java
+  src/test/java/com/tabmon/client/CameraProtocolTest.java \
+  src/test/java/com/tabmon/client/RemoteProtocolTest.java
 
 "$JAVA" -cp "$OUT" com.tabmon.client.ProtocolAndReassemblerTest
 "$JAVA" -cp "$OUT" com.tabmon.client.ClientLoopbackTest
@@ -61,3 +63,4 @@ mkdir -p "$OUT"
 "$JAVA" -cp "$OUT" com.tabmon.client.KeyboardPanTest
 "$JAVA" -cp "$OUT" com.tabmon.client.BluetoothInputTest
 "$JAVA" -cp "$OUT" com.tabmon.client.CameraProtocolTest
+"$JAVA" -cp "$OUT" com.tabmon.client.RemoteProtocolTest

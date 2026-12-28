@@ -70,6 +70,12 @@ public final class ControlClient {
         /** The Mac wants (or no longer wants) this tablet's camera. Only with setCameraSupported(true). */
         default void onCameraRequest(Protocol.CameraRequest request) {}
 
+        /**
+         * File / terminal traffic (MSG_REMOTE_STATUS … MSG_TERMINAL_CONTROL), on the reader thread.
+         * {@code payload} is the reader's buffer: use or copy it before returning.
+         */
+        default void onRemoteMessage(int type, byte[] payload, int length) {}
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -119,6 +125,7 @@ public final class ControlClient {
     private volatile PairingKeys pairingKeys;
     private volatile boolean micSupported;
     private volatile boolean cameraSupported;
+    private volatile boolean remoteAccessSupported;
     private static final int MAX_QUEUED_CAMERA_FRAMES = 4;
     private static final int MAX_QUEUED_MIC_FRAMES = 10;
 
@@ -320,6 +327,17 @@ public final class ControlClient {
         cameraSupported = supported;
     }
 
+    /** Declare the File & Terminal page (only together with remembered pairing). Before connect(). */
+    public void setRemoteAccessSupported(boolean supported) {
+        remoteAccessSupported = supported;
+    }
+
+    /** File / terminal messages to the host, in order, never dropped. */
+    public void sendRemote(int type, byte[] payload) {
+        Connection connection = current;
+        if (connection != null && connection.remoteCap) connection.sendInput(type, payload);
+    }
+
     /** One camera access unit. False when it was dropped because the link is backed up. */
     public boolean sendCameraFrame(byte[] payload) {
         Connection connection = current;
@@ -388,6 +406,7 @@ public final class ControlClient {
         private final AtomicInteger micQueued = new AtomicInteger();
         private final AtomicInteger cameraQueued = new AtomicInteger();
         private final boolean cameraCap = cameraSupported && pairingKeys != null;
+        final boolean remoteCap = remoteAccessSupported && pairingKeys != null;
         private final Listener listener;
 
         private final Thread reader;
@@ -591,9 +610,10 @@ public final class ControlClient {
                     preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities);
             if (keys != null) {
                 hello = DevicePairing.appendIdentity(hello, keys.deviceId(), keys.deviceName());
-                if (cameraCap) {
+                int ext = (cameraCap ? Protocol.CAPX_CAMERA : 0) | (remoteCap ? Protocol.CAPX_REMOTE_ACCESS : 0);
+                if (ext != 0) {
                     hello = java.util.Arrays.copyOf(hello, hello.length + 1);
-                    hello[hello.length - 1] = (byte) Protocol.CAPX_CAMERA;
+                    hello[hello.length - 1] = (byte) ext;
                 }
             }
             write(Protocol.MSG_HELLO, hello);
@@ -739,6 +759,14 @@ public final class ControlClient {
                 case Protocol.MSG_CAMERA_REQUEST:
                     Protocol.CameraRequest camera = Protocol.decodeCameraRequest(payload, length);
                     if (!stopped && cameraCap) listener.onCameraRequest(camera);
+                    return true;
+                case Protocol.MSG_REMOTE_STATUS:
+                case Protocol.MSG_FILE_RESPONSE:
+                case Protocol.MSG_FILE_CHUNK:
+                case Protocol.MSG_FILE_ACK:
+                case Protocol.MSG_TERMINAL_DATA:
+                case Protocol.MSG_TERMINAL_CONTROL:
+                    if (!stopped && remoteCap) listener.onRemoteMessage(type, payload, length);
                     return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host berhenti");
