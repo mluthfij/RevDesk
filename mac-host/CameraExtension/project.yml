@@ -1,9 +1,9 @@
-# Xcode project for "TabMon Camera" (generated with `xcodegen`; build-app.sh runs it).
+# Xcode project for "RevDesk Camera" (generated with `xcodegen`; build-app.sh runs it).
 # A system extension must be signed with a provisioning profile from a paid Apple Developer
 # Program team: Personal Teams are refused the System Extension capability.
-name: TabMonCamera
+name: RevDeskCamera
 options:
-  bundleIdPrefix: com.tabmon
+  bundleIdPrefix: com.revdesk
   deploymentTarget: {macOS: "14.0"}
 settings:
   base:
@@ -12,20 +12,20 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_HARDENED_RUNTIME: YES
 targets:
-  TabMonCameraHost:
+  RevDeskCameraHost:
     type: application
     platform: macOS
     sources: [ProfileHost]
     settings:
       base:
-        PRODUCT_NAME: TabMon
-        PRODUCT_BUNDLE_IDENTIFIER: com.tabmon.host
-        CODE_SIGN_ENTITLEMENTS: ProfileHost/TabMon.entitlements
+        PRODUCT_NAME: RevDesk
+        PRODUCT_BUNDLE_IDENTIFIER: com.revdesk.host
+        CODE_SIGN_ENTITLEMENTS: ProfileHost/RevDesk.entitlements
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
-      - target: TabMonCamera
+      - target: RevDeskCamera
         embed: true
-  TabMonCamera:
+  RevDeskCamera:
     type: system-extension
     platform: macOS
     sources:
@@ -33,8 +33,8 @@ targets:
         excludes: [Info.plist, "*.entitlements"]
     settings:
       base:
-        PRODUCT_NAME: com.tabmon.host.camera
-        PRODUCT_BUNDLE_IDENTIFIER: com.tabmon.host.camera
+        PRODUCT_NAME: com.revdesk.host.camera
+        PRODUCT_BUNDLE_IDENTIFIER: com.revdesk.host.camera
         INFOPLIST_FILE: Extension/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Extension/TabMonCamera.entitlements
+        CODE_SIGN_ENTITLEMENTS: Extension/RevDeskCamera.entitlements
         SKIP_INSTALL: YES

@@ -2,56 +2,56 @@
 import PackageDescription
 
 let package = Package(
-    name: "TabMonHost",
+    name: "RevDeskHost",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "TabMonCore", targets: ["TabMonCore"]),
-        .library(name: "TabMonHostLib", targets: ["TabMonHostLib"]),
-        .executable(name: "tabmon-host", targets: ["TabMonHost"]),
-        .executable(name: "TabMonApp", targets: ["TabMonApp"]),
+        .library(name: "RevDeskCore", targets: ["RevDeskCore"]),
+        .library(name: "RevDeskHostLib", targets: ["RevDeskHostLib"]),
+        .executable(name: "revdesk-host", targets: ["RevDeskHost"]),
+        .executable(name: "RevDeskApp", targets: ["RevDeskApp"]),
     ],
     targets: [
         // Pure, unit-testable protocol / crypto / bitstream logic (no capture, no sockets).
         .target(
-            name: "TabMonCore",
-            path: "Sources/TabMonCore"
+            name: "RevDeskCore",
+            path: "Sources/RevDeskCore"
         ),
         // Objective-C shim over the private CGVirtualDisplay API (runtime lookups only).
         .target(
-            name: "TabMonVirtualDisplay",
-            path: "Sources/TabMonVirtualDisplay",
+            name: "RevDeskVirtualDisplay",
+            path: "Sources/RevDeskVirtualDisplay",
             linkerSettings: [.linkedFramework("CoreGraphics")]
         ),
         // forkpty() for the tablet's terminal: the child side must not run Swift.
         .target(
-            name: "TabMonPty",
-            path: "Sources/TabMonPty"
+            name: "RevDeskPty",
+            path: "Sources/RevDeskPty"
         ),
         // Shared host runtime (virtual display, capture, encoder, network, touch injector).
         .target(
-            name: "TabMonHostLib",
-            dependencies: ["TabMonCore", "TabMonVirtualDisplay", "TabMonPty"],
-            path: "Sources/TabMonHostLib"
+            name: "RevDeskHostLib",
+            dependencies: ["RevDeskCore", "RevDeskVirtualDisplay", "RevDeskPty"],
+            path: "Sources/RevDeskHostLib"
         ),
         .executableTarget(
-            name: "TabMonHost",
-            dependencies: ["TabMonCore", "TabMonHostLib"],
-            path: "Sources/TabMonHost"
+            name: "RevDeskHost",
+            dependencies: ["RevDeskCore", "RevDeskHostLib"],
+            path: "Sources/RevDeskHost"
         ),
         .executableTarget(
-            name: "TabMonApp",
-            dependencies: ["TabMonCore", "TabMonHostLib"],
-            path: "Sources/TabMonApp"
+            name: "RevDeskApp",
+            dependencies: ["RevDeskCore", "RevDeskHostLib"],
+            path: "Sources/RevDeskApp"
         ),
         .testTarget(
-            name: "TabMonHostLibTests",
-            dependencies: ["TabMonHostLib", "TabMonCore"],
-            path: "Tests/TabMonHostLibTests"
+            name: "RevDeskHostLibTests",
+            dependencies: ["RevDeskHostLib", "RevDeskCore"],
+            path: "Tests/RevDeskHostLibTests"
         ),
         .testTarget(
-            name: "TabMonCoreTests",
-            dependencies: ["TabMonCore"],
-            path: "Tests/TabMonCoreTests"
+            name: "RevDeskCoreTests",
+            dependencies: ["RevDeskCore"],
+            path: "Tests/RevDeskCoreTests"
         ),
     ],
     // Swift 5 language mode: VideoToolbox / ScreenCaptureKit / Network callbacks are
