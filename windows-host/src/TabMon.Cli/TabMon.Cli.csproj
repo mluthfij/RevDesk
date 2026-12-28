@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- tabmon-host: the command-line host, like the Mac's tabmon-host. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>tabmon-host</AssemblyName>
+    <RootNamespace>TabMon.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TabMon.Host/TabMon.Host.csproj" />
+  </ItemGroup>
+</Project>
