@@ -100,4 +100,5 @@
     <string name="hud_fps">FPS</string>
     <string name="hud_bitrate">Bitrate</string>
     <string name="hud_disconnect">Putuskan</string>
+    <string name="send_to_mac">Salin ke Mac</string>
 </resources>
