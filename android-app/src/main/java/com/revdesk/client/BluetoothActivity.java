@@ -54,7 +54,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
      * the Mac. With the swap, Ctrl+C on the keyboard is ⌘C on the Mac.
      */
     static final boolean SWAP_CTRL_CMD_DEFAULT = true;
-    /** "Kontrol penuh Mac": grabbed devices move the macOS cursor across every display (default on). */
+    /** "Full Mac control": grabbed devices move the macOS cursor across every display (default on). */
     static final String PREF_FULL_CONTROL = "bt_full_control";
     /** Ctrl ↔ ⌘ in full control; off by default since Android no longer sees ⌘ there. */
     static final String PREF_FULL_SWAP_CTRL_CMD = "bt_full_swap_ctrl_cmd";
@@ -81,7 +81,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
 
     private SharedPreferences prefs;
     private BluetoothHid bt;
-    /** Only for the "Kontrol penuh Mac" status: MainActivity's own client is stopped while we show. */
+    /** Only for the "Full Mac control" status: MainActivity's own client is stopped while we show. */
     private InputDaemonClient daemon;
     private TextView fullStatus;
     private boolean receiverRegistered;
@@ -161,7 +161,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         });
         daemon.start();
         if (!bt.isAvailable()) {
-            stateText.setText("Tablet ini tidak punya Bluetooth.");
+            stateText.setText("This tablet does not have Bluetooth.");
             enableButton.setVisibility(View.GONE);
             scanButton.setEnabled(false);
             return;
@@ -237,9 +237,9 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         for (int r : grantResults) granted &= r == PackageManager.PERMISSION_GRANTED;
         if (!granted) {
             showMessage(Build.VERSION.SDK_INT >= 31
-                    ? "Izin Perangkat sekitar ditolak. Aktifkan di Pengaturan → Aplikasi → RevDesk → Izin."
-                    : "Izin Lokasi ditolak. Android memerlukannya untuk mencari perangkat Bluetooth "
-                            + "(RevDesk tidak membaca lokasi). Aktifkan di Pengaturan → Aplikasi → RevDesk → Izin.");
+                    ? "Nearby devices permission denied. Enable it in Settings → Apps → RevDesk → Permissions."
+                    : "Location permission denied. Android requires it to discover Bluetooth devices "
+                            + "(RevDesk does not read your location). Enable it in Settings → Apps → RevDesk → Permissions.");
             scanAfterPermission = false;
             return;
         }
@@ -288,10 +288,10 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         }
         found.clear();
         try {
-            if (!bt.adapter.startDiscovery()) showMessage("Pencarian tidak bisa dimulai. Coba matikan lalu nyalakan Bluetooth.");
-            else showMessage("Mencari… Nyalakan mode pairing di mouse/keyboard (biasanya tahan tombol Connect / ikon Bluetooth).");
+            if (!bt.adapter.startDiscovery()) showMessage("Could not start discovery. Turn Bluetooth off and back on, then try again.");
+            else showMessage("Searching… Put the mouse or keyboard in pairing mode. This usually means holding the Connect or Bluetooth button.");
         } catch (SecurityException e) {
-            showMessage("Android menolak pencarian Bluetooth: " + e.getMessage());
+            showMessage("Android refused Bluetooth discovery: " + e.getMessage());
         }
     }
 
@@ -316,27 +316,27 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         cancelScan(); // discovery slows bonding down and can make it fail
         try {
             if (device.createBond()) {
-                showMessage("Memasangkan " + nameOf(device) + "… Bila diminta, ketik kode yang muncul di keyboard lalu tekan Enter.");
+                showMessage("Pairing " + nameOf(device) + "… If prompted, type the code on the keyboard and press Enter.");
             } else {
-                showMessage("Pairing " + nameOf(device) + " tidak bisa dimulai. Pastikan perangkat masih dalam mode pairing.");
+                showMessage("Pairing " + nameOf(device) + " could not be started. Make sure the device is still in pairing mode.");
             }
         } catch (SecurityException e) {
-            showMessage("Android menolak pairing: " + e.getMessage());
+            showMessage("Android refused pairing: " + e.getMessage());
         }
         refresh();
     }
 
     private void connect(BluetoothDevice device) {
         if (!bt.hasHidProfile()) {
-            showFallback("Profil HID belum siap. Coba lagi sebentar lagi, atau hubungkan dari Pengaturan Bluetooth Android.");
+            showFallback("The HID profile is still starting. Try again shortly or connect through Android Bluetooth settings.");
             return;
         }
         if (bt.connect(device)) {
             watchAttempt(device);
-            showMessage("Menghubungkan " + nameOf(device) + "… Tekan sembarang tombol / gerakkan mouse bila belum tersambung.");
+            showMessage("Connecting " + nameOf(device) + "… Press any key or move the mouse if it has yet to connect.");
         } else {
-            showFallback("Android ini tidak mengizinkan RevDesk menghubungkan " + nameOf(device)
-                    + " langsung. Hubungkan dari Pengaturan Bluetooth Android.");
+            showFallback("This version of Android does not let RevDesk connect " + nameOf(device)
+                    + " directly. Connect through Android Bluetooth settings.");
         }
         refresh();
     }
@@ -352,8 +352,8 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                 if (!device.getAddress().equals(attemptAddress) || attemptStartedAt != started) return;
                 if (attemptSawConnecting || bt.connectionState(device) == BluetoothProfile.STATE_CONNECTED) return;
                 attemptAddress = null;
-                showMessage("Android tidak mencoba menyambung " + nameOf(device) + ": jatah perangkat HID-nya penuh "
-                        + "setelah beberapa percobaan gagal. Matikan lalu nyalakan lagi Bluetooth tablet, lalu ketuk Hubungkan.");
+                showMessage("Android did not try to connect to " + nameOf(device) + ": the HID device limit was reached "
+                        + "after several failed attempts. Turn Bluetooth off and back on, then tap Connect.");
             }
         }, NO_ATTEMPT_MS);
     }
@@ -365,18 +365,18 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
      */
     private void showRomRefusal(BluetoothDevice device) {
         String detail = uhidLooksClosed()
-                ? "Penyebab yang paling mungkin: ROM Android tablet ini tidak memberi layanan Bluetooth akses ke /dev/uhid, "
-                        + "jadi mouse/keyboard apa pun ditolak, juga dari Pengaturan Android. Ini perlu diperbaiki di sistem "
-                        + "(root), bukan di mouse."
-                : "Biasanya pairing lamanya sudah tidak dikenali perangkat (misalnya perangkat dipasangkan ke "
-                        + "HP/Mac lain, atau alamat Bluetooth tablet berubah). Ketuk Lupakan, nyalakan mode pairing "
-                        + "di perangkat, lalu pasangkan ulang lewat Cari perangkat.";
+                ? "The tablet's Android ROM likely blocks Bluetooth access to /dev/uhid, "
+                        + "so a mouse or keyboard is rejected even in Android Settings. This requires a system fix "
+                        + "with root access. The mouse itself is unaffected."
+                : "The device probably no longer recognizes its previous pairing. For example, it may have been paired to "
+                        + "another phone or Mac, or the tablet's Bluetooth address may have changed. Tap Forget, enable pairing mode "
+                        + "on the device, then pair it again through Search for devices.";
         new AlertDialog.Builder(this)
-                .setTitle(nameOf(device) + " langsung terputus")
-                .setMessage(nameOf(device) + " menjawab, tetapi sambungannya langsung putus. " + detail)
+                .setTitle(nameOf(device) + " disconnected immediately")
+                .setMessage(nameOf(device) + " responded and then immediately disconnected. " + detail)
                 .setPositiveButton("OK", null)
                 .show();
-        showMessage(nameOf(device) + " langsung terputus. Coba Lupakan lalu pasangkan ulang.");
+        showMessage(nameOf(device) + " disconnected immediately. Tap Forget, then pair the device again.");
     }
 
     /** /dev/uhid readable only by system and net_bt_stack: the setup that fails on this ROM. */
@@ -390,20 +390,20 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
     }
 
     private void disconnect(BluetoothDevice device) {
-        if (!bt.disconnect(device)) showFallback("Gagal memutus " + nameOf(device) + ". Coba dari Pengaturan Bluetooth Android.");
+        if (!bt.disconnect(device)) showFallback("Failed to disconnect " + nameOf(device) + ". Try Android Bluetooth settings.");
         refresh();
     }
 
     private void confirmForget(final BluetoothDevice device) {
         new AlertDialog.Builder(this)
-                .setTitle("Lupakan " + nameOf(device) + "?")
-                .setMessage("Perangkat ini harus dipasangkan ulang sebelum bisa dipakai lagi di tablet.")
-                .setNegativeButton("Batal", null)
-                .setPositiveButton("Lupakan", new DialogInterface.OnClickListener() {
+                .setTitle("Forget " + nameOf(device) + "?")
+                .setMessage("Pair this device again to use it with the tablet.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Forget", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         if (!BluetoothHid.removeBond(device)) {
-                            showFallback("Android ini tidak mengizinkan RevDesk melupakan perangkat. Lakukan dari Pengaturan Bluetooth Android.");
+                            showFallback("This version of Android does not let RevDesk forget the device. Use Android Bluetooth settings.");
                         }
                         refresh();
                     }
@@ -415,7 +415,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         try {
             startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
         } catch (RuntimeException e) {
-            showMessage("Pengaturan Bluetooth tidak bisa dibuka.");
+            showMessage("Could not open Bluetooth settings.");
         }
     }
 
@@ -449,10 +449,10 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                 int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
                 int previous = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.BOND_NONE);
                 if (state == BluetoothDevice.BOND_BONDED) {
-                    showMessage(nameOf(device) + " terpasang. Menghubungkan…");
+                    showMessage(nameOf(device) + " paired. Connecting…");
                     connectSoon(device);
                 } else if (state == BluetoothDevice.BOND_NONE && previous == BluetoothDevice.BOND_BONDING) {
-                    showMessage("Pairing " + nameOf(device) + " gagal atau dibatalkan. Nyalakan lagi mode pairing-nya lalu coba lagi.");
+                    showMessage("Pairing " + nameOf(device) + " failed or was cancelled. Put the device back in pairing mode and try again.");
                 }
             } else if (BluetoothHid.ACTION_HID_CONNECTION_STATE_CHANGED.equals(action) && device != null) {
                 int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED);
@@ -461,15 +461,15 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
                 if (watched && state == BluetoothProfile.STATE_CONNECTING) attemptSawConnecting = true;
                 if (state == BluetoothProfile.STATE_CONNECTED) {
                     if (watched) attemptAddress = null;
-                    showMessage(nameOf(device) + " tersambung. Saat streaming, perangkat ini mengontrol Mac.");
+                    showMessage(nameOf(device) + " connected. This device controls the Mac while streaming.");
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED && previous == BluetoothProfile.STATE_CONNECTING) {
                     boolean instant = watched && android.os.SystemClock.uptimeMillis() - attemptStartedAt < INSTANT_FAILURE_MS;
                     if (watched) attemptAddress = null;
                     if (instant) {
                         showRomRefusal(device);
                     } else {
-                        showMessage(nameOf(device) + " tidak menjawab. Pastikan perangkat menyala dan dekat, "
-                                + "tekan sembarang tombolnya, lalu ketuk Hubungkan lagi.");
+                        showMessage(nameOf(device) + " did not respond. Make sure the device is on and nearby, "
+                                + "press any key on it, then tap Connect again.");
                     }
                 }
             } else if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)) {
@@ -485,7 +485,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
             @Override
             public void run() {
                 if (bt.connectionState(device) == BluetoothProfile.STATE_CONNECTED) {
-                    showMessage(nameOf(device) + " tersambung. Saat streaming, perangkat ini mengontrol Mac.");
+                    showMessage(nameOf(device) + " connected. This device controls the Mac while streaming.");
                 } else if (bt.hasHidProfile()) {
                     if (bt.connect(device)) watchAttempt(device);
                 }
@@ -503,19 +503,19 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         boolean showAll = showAllCheck.isChecked();
         enableButton.setVisibility(enabled ? View.GONE : View.VISIBLE);
         scanButton.setEnabled(enabled);
-        scanButton.setText(discovering ? "Berhenti mencari" : "Cari perangkat");
+        scanButton.setText(discovering ? "Stop searching" : "Search for devices");
         scanProgress.setVisibility(discovering ? View.VISIBLE : View.GONE);
         int connected = 0;
         for (BluetoothDevice d : bt.connectedDevices()) {
             if (BluetoothKinds.worthListing(BluetoothHid.kindOf(d, null), true)) connected++;
         }
         if (!enabled) {
-            stateText.setText("Bluetooth mati.");
+            stateText.setText("Bluetooth is off.");
         } else if (!hasPermissions(false)) {
-            stateText.setText("Bluetooth aktif · izin Perangkat sekitar belum diberikan.");
+            stateText.setText("Bluetooth is on · Nearby devices permission required.");
         } else {
-            stateText.setText("Bluetooth aktif · " + (connected == 0 ? "belum ada keyboard/mouse tersambung"
-                    : connected + " keyboard/mouse tersambung"));
+            stateText.setText("Bluetooth is on · " + (connected == 0 ? "no connected keyboard or mouse"
+                    : connected + " connected keyboard or mouse"));
         }
 
         Set<BluetoothDevice> bonded;
@@ -547,7 +547,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         pairedList.removeAllViews();
         for (BluetoothDevice d : paired) pairedList.addView(pairedRow(d, pairedKinds.get(d), pairedNames.get(d)));
         pairedEmpty.setVisibility(paired.isEmpty() ? View.VISIBLE : View.GONE);
-        pairedEmpty.setText(enabled ? "Belum ada keyboard atau mouse yang dipasangkan." : "Nyalakan Bluetooth untuk melihat perangkat.");
+        pairedEmpty.setText(enabled ? "No paired keyboards or mice." : "Turn on Bluetooth to see devices.");
 
         List<Found> nearby = new ArrayList<>();
         for (Found f : found.values()) {
@@ -566,38 +566,38 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         nearbyList.removeAllViews();
         for (Found f : nearby) nearbyList.addView(nearbyRow(f));
         nearbyEmpty.setVisibility(nearby.isEmpty() ? View.VISIBLE : View.GONE);
-        nearbyEmpty.setText(discovering ? "Mencari… nyalakan mode pairing di perangkat."
-                : "Ketuk Cari perangkat untuk menemukan mouse atau keyboard di sekitar.");
+        nearbyEmpty.setText(discovering ? "Searching… Put the device in pairing mode."
+                : "Tap Search for devices to find a nearby mouse or keyboard.");
     }
 
     private View pairedRow(final BluetoothDevice device, int kind, String name) {
         int state = bt.connectionState(device);
         String status;
         switch (state) {
-            case BluetoothProfile.STATE_CONNECTED: status = "Tersambung"; break;
-            case BluetoothProfile.STATE_CONNECTING: status = "Menyambung…"; break;
-            case BluetoothProfile.STATE_DISCONNECTING: status = "Memutus…"; break;
-            default: status = "Tidak tersambung";
+            case BluetoothProfile.STATE_CONNECTED: status = "Connected"; break;
+            case BluetoothProfile.STATE_CONNECTING: status = "Connecting…"; break;
+            case BluetoothProfile.STATE_DISCONNECTING: status = "Disconnecting…"; break;
+            default: status = "Disconnected";
         }
         LinearLayout row = row(BluetoothKinds.icon(kind) + "  " + name,
                 BluetoothKinds.label(kind) + " · " + status + " · " + device.getAddress(),
                 state == BluetoothProfile.STATE_CONNECTED ? 0xFF81C784 : 0xFF90A4AE);
         if (state == BluetoothProfile.STATE_CONNECTED) {
-            row.addView(action("Putuskan", new View.OnClickListener() {
+            row.addView(action("Disconnect", new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     disconnect(device);
                 }
             }));
         } else if (state != BluetoothProfile.STATE_CONNECTING) {
-            row.addView(action("Hubungkan", new View.OnClickListener() {
+            row.addView(action("Connect", new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     connect(device);
                 }
             }));
         }
-        row.addView(action("Lupakan", new View.OnClickListener() {
+        row.addView(action("Forget", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 confirmForget(device);
@@ -612,9 +612,9 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         boolean bonding = bondState(device) == BluetoothDevice.BOND_BONDING;
         String signal = f.rssi != 0 && f.rssi != Short.MIN_VALUE ? " · " + f.rssi + " dBm" : "";
         LinearLayout row = row(BluetoothKinds.icon(kind) + "  " + foundName(f),
-                BluetoothKinds.label(kind) + (bonding ? " · memasangkan…" : "") + signal + " · " + device.getAddress(),
+                BluetoothKinds.label(kind) + (bonding ? " · pair…" : "") + signal + " · " + device.getAddress(),
                 0xFF90A4AE);
-        Button pair = action(bonding ? "Memasangkan…" : "Pasangkan", new View.OnClickListener() {
+        Button pair = action(bonding ? "Pairing…" : "Pair", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 pair(device);
@@ -661,8 +661,8 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
     private void showFallback(String message) {
         new AlertDialog.Builder(this)
                 .setMessage(message)
-                .setNegativeButton("Tutup", null)
-                .setPositiveButton("Buka Pengaturan", new DialogInterface.OnClickListener() {
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Open Settings", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         openSystemSettings();
@@ -688,15 +688,15 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         TextView title = text("Mouse & keyboard Bluetooth", 26, 0xFFFFFFFF);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        header.addView(action("Selesai", new View.OnClickListener() {
+        header.addView(action("Done", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 finish();
             }
         }));
         col.addView(header);
-        col.addView(text("Pasangkan mouse atau keyboard ke tablet. Saat streaming, klik, scroll, dan ketikan dari "
-                + "perangkat itu langsung mengontrol Mac di layar RevDesk.", 15, 0xFF90A4AE));
+        col.addView(text("Pair a mouse or keyboard with the tablet. While streaming, clicks, scrolling and keystrokes from "
+                + "that device control the Mac through RevDesk.", 15, 0xFF90A4AE));
 
         stateText = text("", 16, 0xFFECEFF1);
         stateText.setPadding(0, dp(12), 0, 0);
@@ -715,14 +715,14 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         buttons.setPadding(0, dp(8), 0, 0);
-        enableButton = action("Nyalakan Bluetooth", new View.OnClickListener() {
+        enableButton = action("Turn on Bluetooth", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 enableBluetooth();
             }
         });
         buttons.addView(enableButton);
-        scanButton = action("Cari perangkat", new View.OnClickListener() {
+        scanButton = action("Search for devices", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 toggleScan();
@@ -735,7 +735,7 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         buttons.addView(scanProgress, new LinearLayout.LayoutParams(dp(28), dp(28)));
         View spacer = new View(this);
         buttons.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-        buttons.addView(action("Pengaturan Bluetooth Android", new View.OnClickListener() {
+        buttons.addView(action("Android Bluetooth settings", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openSystemSettings();
@@ -743,54 +743,54 @@ public final class BluetoothActivity extends Activity implements BluetoothHid.Li
         }));
         col.addView(buttons);
 
-        col.addView(section("Terpasang di tablet"));
+        col.addView(section("Paired with tablet"));
         pairedList = new LinearLayout(this);
         pairedList.setOrientation(LinearLayout.VERTICAL);
         col.addView(pairedList);
         pairedEmpty = text("", 14, 0xFF78909C);
         col.addView(pairedEmpty);
 
-        col.addView(section("Perangkat di sekitar"));
+        col.addView(section("Nearby devices"));
         nearbyList = new LinearLayout(this);
         nearbyList.setOrientation(LinearLayout.VERTICAL);
         col.addView(nearbyList);
         nearbyEmpty = text("", 14, 0xFF78909C);
         col.addView(nearbyEmpty);
 
-        col.addView(section("Pilihan"));
-        showAllCheck = check("Tampilkan semua jenis perangkat Bluetooth", PREF_SHOW_ALL, false);
+        col.addView(section("Options"));
+        showAllCheck = check("Show all types of Bluetooth devices", PREF_SHOW_ALL, false);
         col.addView(showAllCheck);
-        CheckBox swap = check("Tukar Ctrl ↔ ⌘ Command: Ctrl+C di keyboard = ⌘C di Mac (disarankan: Android memakai "
-                + "⌘/Windows + huruf untuk pintasannya sendiri, mis. ⌘C membuka Kontak)", PREF_SWAP_CTRL_CMD, SWAP_CTRL_CMD_DEFAULT);
+        CheckBox swap = check("Swap Ctrl ↔ ⌘ Command: Ctrl+C on the keyboard sends ⌘C to the Mac. Android reserves "
+                + "⌘/Windows shortcuts for itself (for example, ⌘C opens Contacts).", PREF_SWAP_CTRL_CMD, SWAP_CTRL_CMD_DEFAULT);
         col.addView(swap);
-        col.addView(text("Mouse: penunjuk mengikuti posisi mouse di gambar, klik kiri/kanan dan roda scroll diteruskan. "
-                + "Keyboard: semua tombol huruf, angka, panah, F1–F12, dan pengubah (⇧ ⌃ ⌥ ⌘) diteruskan; "
-                + "tombol volume tetap untuk tablet. Saat bilah keyboard virtual terbuka, ketikan masuk ke bilah itu.",
+        col.addView(text("Mouse: the pointer follows the mouse on the streamed display. Left and right clicks and scrolling are forwarded. "
+                + "Keyboard: letters, numbers, arrows, F1–F12 and modifiers (⇧ ⌃ ⌥ ⌘) are forwarded. "
+                + "Volume keys still control the tablet. When the on-screen keyboard bar is open, typing goes into that bar.",
                 13, 0xFF78909C));
 
-        col.addView(section("Kontrol penuh Mac"));
-        fullStatus = text("Memeriksa revdesk-inputd…", 15, 0xFFECEFF1);
+        col.addView(section("Full Mac control"));
+        fullStatus = text("Checking revdesk-inputd…", 15, 0xFFECEFF1);
         col.addView(fullStatus);
-        col.addView(check("Mouse & keyboard Bluetooth mengontrol seluruh Mac (layar MacBook juga) saat streaming",
+        col.addView(check("Bluetooth mouse & keyboard control the entire Mac, including its built-in display, while streaming",
                 PREF_FULL_CONTROL, true));
-        col.addView(check("Tukar Ctrl ↔ ⌘ di mode ini (untuk keyboard PC)", PREF_FULL_SWAP_CTRL_CMD, false));
-        col.addView(text("Saat streaming, tablet mengambil alih mouse/keyboard dari Android: hanya ada satu kursor (kursor Mac), "
-                + "kursor bebas pindah ke layar MacBook, trackpad Mac tetap menggerakkan kursor yang sama, dan ⌘C dkk. "
-                + "langsung sampai ke Mac. Begitu streaming berhenti, mouse kembali jadi mouse tablet. Butuh revdesk-inputd "
-                + "(sekali pasang: bash android-app/tools/install-inputd.sh).", 13, 0xFF78909C));
+        col.addView(check("Swap Ctrl ↔ ⌘ in this mode (for PC keyboards)", PREF_FULL_SWAP_CTRL_CMD, false));
+        col.addView(text("While streaming, the tablet takes over the mouse and keyboard from Android. The Mac pointer is the only pointer. "
+                + "It can move onto the MacBook screen, the Mac trackpad controls it too, and shortcuts like ⌘C "
+                + "go directly to the Mac. When streaming stops, the mouse returns to the tablet. Requires revdesk-inputd "
+                + "(install once with bash android-app/tools/install-inputd.sh).", 13, 0xFF78909C));
         return scroll;
     }
 
     private void showDaemon(boolean connected, List<InputDaemonClient.Device> devices) {
         if (fullStatus == null) return;
         if (!connected) {
-            fullStatus.setText("revdesk-inputd belum terpasang atau tidak berjalan: mouse hanya mengontrol layar tablet.");
+            fullStatus.setText("revdesk-inputd is missing or stopped. The mouse controls only the tablet screen.");
             fullStatus.setTextColor(0xFFFFCC80);
             return;
         }
-        StringBuilder sb = new StringBuilder("revdesk-inputd aktif · ");
+        StringBuilder sb = new StringBuilder("revdesk-inputd is running · ");
         if (devices.isEmpty()) {
-            sb.append("belum ada mouse/keyboard tersambung");
+            sb.append("no connected mouse or keyboard");
         } else {
             for (int i = 0; i < devices.size(); i++) {
                 InputDaemonClient.Device d = devices.get(i);

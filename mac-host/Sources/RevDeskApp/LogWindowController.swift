@@ -54,8 +54,8 @@ final class LogWindowController: NSWindowController {
         scrollView.borderType = .noBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let copyButton = NSButton(title: "Salin Semua", target: self, action: #selector(copyAll))
-        let clearButton = NSButton(title: "Bersihkan", target: self, action: #selector(clearAll))
+        let copyButton = NSButton(title: "Copy All", target: self, action: #selector(copyAll))
+        let clearButton = NSButton(title: "Clear", target: self, action: #selector(clearAll))
         for b in [copyButton, clearButton] {
             b.bezelStyle = .rounded
             b.controlSize = .small

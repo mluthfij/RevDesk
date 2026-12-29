@@ -82,7 +82,7 @@ final class RemoteAccessService {
             cancelTransfers()
             sender = send
             self.deviceId = deviceId
-            if let owner = terminalOwner, owner != deviceId { closeTerminals(reason: "tablet lain tersambung") }
+            if let owner = terminalOwner, owner != deviceId { closeTerminals(reason: "another tablet connected") }
             setAllowedLocked(allowed)
         }
     }
@@ -97,7 +97,7 @@ final class RemoteAccessService {
             let since = detachedSince
             queue.asyncAfter(deadline: .now() + Self.detachedLifetime) { [weak self] in
                 guard let self, self.sender == nil, self.detachedSince == since else { return }
-                self.closeTerminals(reason: "tablet tidak kembali dalam 10 menit")
+                self.closeTerminals(reason: "Tablet did not reconnect within 10 minutes.")
             }
         }
     }
@@ -110,7 +110,7 @@ final class RemoteAccessService {
     func stop() {
         queue.sync {
             cancelTransfers()
-            closeTerminals(reason: "host berhenti")
+            closeTerminals(reason: "host stopped")
             sender = nil
         }
     }
@@ -120,7 +120,7 @@ final class RemoteAccessService {
         allowed = value && deviceId != nil
         if was && !allowed {
             cancelTransfers()
-            closeTerminals(reason: "akses dimatikan di Mac")
+            closeTerminals(reason: "access disabled on Mac")
         }
         sendStatus()
     }
@@ -130,9 +130,9 @@ final class RemoteAccessService {
         if allowed {
             reason = ""
         } else if deviceId == nil {
-            reason = "Hanya untuk tablet yang tersimpan di Mac (pairing)."
+            reason = "This feature is available to paired tablets only."
         } else {
-            reason = "Nyalakan \"Izinkan file & terminal dari tablet\" di menu RevDesk di Mac."
+            reason = "Turn on \"Allow tablet files & terminal\" in the RevDesk menu on the Mac."
         }
         let status = RemoteStatusPayload(allowed: allowed, user: NSUserName(),
                                          computer: Host.current().localizedName ?? "Mac", reason: reason,
@@ -156,7 +156,7 @@ final class RemoteAccessService {
                 default: break
                 }
             } catch {
-                Log.warn("Pesan file/terminal dari tablet tidak sah: \(error)")
+                Log.warn("Invalid file/terminal message from tablet: \(error)")
             }
         }
     }
@@ -167,7 +167,7 @@ final class RemoteAccessService {
 
     private func handleRequest(_ request: RemoteFileRequest) {
         let id = request.requestId
-        guard allowed else { return respond(.failure(id, "Akses file belum diizinkan di Mac.")) }
+        guard allowed else { return respond(.failure(id, "File access is not permitted on Mac.")) }
         let json = request.json
         let path = json["path"] as? String ?? ""
         do {
@@ -178,22 +178,22 @@ final class RemoteAccessService {
                                                                  from: (json["from"] as? NSNumber)?.intValue ?? 0)))
             case "mkdir":
                 let made = try files.makeFolder(in: path, name: json["name"] as? String ?? "")
-                Log.info("File: tablet membuat folder ~/\(made)")
+                Log.info("File: tablet created folder ~/\(made)")
                 respond(RemoteFileResponse(requestId: id, ok: true, json: ["path": made]))
             case "rename":
                 let renamed = try files.rename(path, to: json["name"] as? String ?? "")
-                Log.info("File: tablet mengganti nama ~/\(path) → ~/\(renamed)")
+                Log.info("File: tablet rename ~/\(path) → ~/\(renamed)")
                 respond(RemoteFileResponse(requestId: id, ok: true, json: ["path": renamed]))
             case "trash":
                 let paths = json["paths"] as? [String] ?? []
                 let moved = try files.moveToTrash(paths)
-                Log.info("File: tablet memindahkan \(moved) item ke Trash")
+                Log.info("Files: tablet moved \(moved) items to Trash")
                 respond(RemoteFileResponse(requestId: id, ok: true, json: ["trashed": moved]))
             case "open":
                 let url = try files.resolve(path)
-                guard FileManager.default.fileExists(atPath: url.path) else { throw RemoteFileError("Tidak ditemukan.") }
+                guard FileManager.default.fileExists(atPath: url.path) else { throw RemoteFileError("Not found.") }
                 try openOnMac(url)
-                Log.info("File: tablet membuka ~/\(path) di Mac")
+                Log.info("File: tablet opens ~/\(path) on Mac")
                 respond(RemoteFileResponse(requestId: id, ok: true, json: [:]))
             case "download":
                 try startDownload(id, path: path)
@@ -205,7 +205,7 @@ final class RemoteAccessService {
                 cancelTransfer(transfer)
                 respond(RemoteFileResponse(requestId: id, ok: true, json: [:]))
             default:
-                respond(.failure(id, "Operasi tidak dikenal: \(request.op)"))
+                respond(.failure(id, "Unknown operation: \(request.op)"))
             }
         } catch let error as RemoteFileError {
             respond(.failure(id, error.message))
@@ -226,13 +226,13 @@ final class RemoteAccessService {
     private func startDownload(_ requestId: UInt32, path: String) throws {
         let (url, size) = try files.fileForDownload(path)
         guard let handle = try? FileHandle(forReadingFrom: url) else {
-            throw RemoteFileError("File tidak bisa dibaca (izin macOS?): \(url.lastPathComponent)")
+            throw RemoteFileError("File could not be read (macOS permissions ?): \(url.lastPathComponent)")
         }
         let id = nextTransferId
         nextTransferId &+= 1
         let download = Download(id: id, name: url.lastPathComponent, handle: handle, size: size)
         downloads[id] = download
-        Log.info("File: tablet mengunduh ~/\(path) (\(size) byte)")
+        Log.info("Files: tablet downloaded ~/\(path) (\(size) bytes)")
         respond(RemoteFileResponse(requestId: requestId, ok: true,
                                    json: ["transfer": id, "size": size, "name": url.lastPathComponent]))
         pump(download)
@@ -263,7 +263,7 @@ final class RemoteAccessService {
         // An empty last chunk at a short offset tells the tablet the file stopped early.
         send(ControlFrame(type: .fileChunk, payload: FileChunkPayload(
             transferId: download.id, offset: UInt64.max, last: true, data: Data()).encode()))
-        Log.warn("File: unduhan \(download.name) terhenti (file berubah atau tidak bisa dibaca).")
+        Log.warn("File: \(download.name) downloads stopped (file changed or could not be read).")
     }
 
     private func handleAck(_ ack: FileAckPayload) {
@@ -287,10 +287,10 @@ final class RemoteAccessService {
         guard FileManager.default.createFile(atPath: temp.path, contents: nil),
               let handle = try? FileHandle(forWritingTo: temp)
         else {
-            throw RemoteFileError("Tidak bisa menulis di folder ini (izin macOS?).")
+            throw RemoteFileError("Cannot write in this folder (macOS permissions?).")
         }
         uploads[id] = Upload(id: id, requestId: requestId, temp: temp, target: target, handle: handle, size: size)
-        Log.info("File: tablet mengunggah \(target.lastPathComponent) ke ~/\(folder) (\(size) byte)")
+        Log.info("File: tablet uploads \(target.lastPathComponent) to ~/\(folder) (\(size) byte)")
         respond(RemoteFileResponse(requestId: requestId, ok: true,
                                    json: ["transfer": id, "name": target.lastPathComponent]))
     }
@@ -298,12 +298,12 @@ final class RemoteAccessService {
     private func handleChunk(_ chunk: FileChunkPayload) {
         guard let upload = uploads[chunk.transferId] else { return }
         guard chunk.offset == upload.received, upload.received + UInt64(chunk.data.count) <= upload.size else {
-            return failUpload(upload, "Data unggahan tidak urut; coba lagi.")
+            return failUpload(upload, "Upload data is out of order; try again.")
         }
         do {
             try upload.handle.write(contentsOf: chunk.data)
         } catch {
-            return failUpload(upload, "Disk Mac penuh atau tidak bisa ditulis.")
+            return failUpload(upload, "The Mac disk is full or read-only.")
         }
         upload.received += UInt64(chunk.data.count)
         send(ControlFrame(type: .fileAck, payload: FileAckPayload(transferId: upload.id, stored: upload.received).encode()))
@@ -312,7 +312,7 @@ final class RemoteAccessService {
         uploads[upload.id] = nil
         guard upload.received == upload.size else {
             try? FileManager.default.removeItem(at: upload.temp)
-            return respond(.failure(upload.requestId, "Unggahan tidak lengkap."))
+            return respond(.failure(upload.requestId, "Incomplete upload."))
         }
         do {
             // The name may have been taken while the upload ran: pick a free one now.
@@ -326,7 +326,7 @@ final class RemoteAccessService {
                                        json: ["event": "uploaded", "path": files.relativePath(of: target), "name": target.lastPathComponent]))
         } catch {
             try? FileManager.default.removeItem(at: upload.temp)
-            respond(.failure(upload.requestId, "File tidak bisa disimpan: \(error.localizedDescription)"))
+            respond(.failure(upload.requestId, "File could not be saved: \(error.localizedDescription)"))
         }
     }
 
@@ -369,17 +369,17 @@ final class RemoteAccessService {
             if control.flags & TerminalControlPayload.keepOthers == 0 {
                 // A tablet with one shell asks for a new one only when it holds none: any shell still
                 // here is out of its reach, so it is closed instead of piling up.
-                if !terminals.isEmpty { closeTerminals(reason: "tablet membuka shell baru") }
+                if !terminals.isEmpty { closeTerminals(reason: "tablet opens new shell") }
             } else if terminals.count >= Self.maxTerminals {
                 // A tablet with windows and split panes says which shells it holds (keep), so this
                 // many are all in use.
-                Log.warn("Tablet meminta terminal ke-\(terminals.count + 1): batasnya \(Self.maxTerminals).")
+                Log.warn("Tablet requests terminal \(terminals.count + 1): limit \(Self.maxTerminals).")
                 return send(terminalFrame(0, .refused))
             }
             let id = nextTerminalId
             nextTerminalId = nextTerminalId == UInt16.max ? 1 : nextTerminalId + 1
             guard let terminal = RemoteTerminal(id: id, cols: control.a, rows: control.b, queue: queue) else {
-                Log.error("Terminal untuk tablet tidak bisa dimulai.")
+                Log.error("The terminal for the tablet cannot be started.")
                 return send(terminalFrame(0, .refused))
             }
             terminal.onOutput = { [weak self] data in self?.sendOutput(data, terminal: id) }
@@ -387,12 +387,12 @@ final class RemoteAccessService {
                 guard let self else { return }
                 self.terminals[id] = nil
                 self.send(self.terminalFrame(id, .exited, a: UInt16(clamping: code)))
-                Log.info("Terminal tablet #\(id) selesai (kode \(code)).")
+                Log.info("Tablet # \(id) complete (\(code) code).")
             }
             terminals[id] = terminal
             terminalOwner = deviceId
             detachedSince = nil
-            Log.info("Tablet membuka terminal #\(id) (\(control.a)x\(control.b)).")
+            Log.info("Tablet opens terminal #\(id) (\(control.a)x\(control.b)).")
             send(terminalFrame(id, .opened))
         case .resize:
             terminals[control.terminalId]?.resize(cols: control.a, rows: control.b)
@@ -402,7 +402,7 @@ final class RemoteAccessService {
             let held = Set(control.ids)
             let stale = terminals.keys.filter { !held.contains($0) }.sorted()
             guard !stale.isEmpty else { return }
-            Log.info("Terminal tablet ditutup: \(stale.map { "#\($0)" }.joined(separator: ", ")) tidak dipakai lagi di tablet.")
+            Log.info("Terminal tablet closed: \(stale.map { "#\($0)" }.joined(separator: ", ")) deprecated on tablet.")
             stale.forEach(hangUp)
         case .opened, .exited, .refused:
             break
@@ -430,7 +430,7 @@ final class RemoteAccessService {
 
     private func closeTerminals(reason: String) {
         guard !terminals.isEmpty else { return }
-        Log.info("Terminal tablet ditutup: \(reason).")
+        Log.info("Terminal tablet closed: \(reason).")
         Array(terminals.keys).forEach(hangUp)
         terminalOwner = nil
         detachedSince = nil

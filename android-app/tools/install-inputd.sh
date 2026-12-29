@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs revdesk-inputd on the tablet so a Bluetooth mouse and keyboard can control the whole Mac
-# ("Kontrol penuh Mac"). Needs root over adb once: Settings → Developer options → Root access →
+# ("Full Mac control"). Needs root over adb once: Settings → Developer options → Root access →
 # "ADB only". Afterwards root may be switched off again; init starts the daemon at every boot.
 #
 #   bash android-app/tools/install-inputd.sh             build, install, start
@@ -20,7 +20,7 @@ ADB="$SDK/platform-tools/adb"
 "$ADB" root >/dev/null
 "$ADB" wait-for-device
 if [[ "$("$ADB" shell id -u | tr -d '\r')" != "0" ]]; then
-  echo "adb root ditolak. Aktifkan: Pengaturan → Opsi pengembang → Akses root → Hanya ADB" >&2
+  echo "adb root was denied. Enable Settings → Developer options → Root access → ADB only" >&2
   exit 1
 fi
 
@@ -32,7 +32,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   remount_rw
   "$ADB" shell "rm -f /system/bin/revdesk-inputd /system/etc/init/revdesk-inputd.rc"
   remount_ro
-  echo "revdesk-inputd dihapus (perbaikan Bluetooth tetap terpasang)."
+  echo "revdesk-inputd removed. The Bluetooth fix remains installed."
   exit 0
 fi
 
@@ -87,10 +87,10 @@ remount_ro
 "$ADB" shell "pkill -x revdesk-inputd 2>/dev/null; setsid /system/bin/revdesk-inputd </dev/null >/dev/null 2>&1 &"
 sleep 1
 if "$ADB" shell "pgrep -x revdesk-inputd" >/dev/null; then
-  echo "revdesk-inputd berjalan. Log: adb logcat -s RevDeskInputd"
-  echo "Perbaikan Bluetooth aktif setelah tablet di-restart. Lalu lupakan dan pasangkan ulang"
-  echo "keyboard/mouse yang dipasangkan sebelumnya (pairing lama terikat ke alamat 00:00:00:00:00:00)."
+  echo "revdesk-inputd is running. Logs: adb logcat -s RevDeskInputd"
+  echo "The Bluetooth fix takes effect after the tablet restarts. Forget and pair again"
+  echo "any existing keyboards and mice. Their previous pairing used the address 00:00:00:00:00:00."
 else
-  echo "revdesk-inputd tidak berjalan; lihat adb logcat -s RevDeskInputd" >&2
+  echo "revdesk-inputd is not running. Check adb logcat -s RevDeskInputd" >&2
   exit 1
 fi

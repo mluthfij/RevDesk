@@ -10,9 +10,9 @@ public enum VirtualDisplayError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unavailable(let detail):
-            return "CGVirtualDisplay tidak tersedia di macOS ini (\(detail)). API privat ini mungkin berubah; perbarui VirtualDisplayManager."
+            return "CGVirtualDisplay not available on this macOS (\(detail)). This private API may change; update VirtualDisplayManager."
         case .creationFailed(let detail):
-            return "Gagal membuat layar virtual: \(detail)"
+            return "Failed to create virtual screen: \(detail)"
         }
     }
 }
@@ -154,13 +154,13 @@ public final class VirtualDisplayManager {
         }
         guard result == .success else {
             CGCancelDisplayConfiguration(config)
-            Log.warn("Gagal menyiapkan mirror otomatis (CGError \(result.rawValue)).")
+            Log.warn("Failed to set automatic mirror (CGError \(result.rawValue)).")
             return false
         }
         // For this session only: the display gets a new identity on every start anyway.
         result = CGCompleteDisplayConfiguration(config, .forSession)
         if result != .success {
-            Log.warn("Gagal menerapkan mirror otomatis (CGError \(result.rawValue)).")
+            Log.warn("Failed to apply automatic mirror (CGError \(result.rawValue)).")
             return false
         }
         return CGDisplayMirrorsDisplay(displayID) == source
@@ -234,8 +234,8 @@ public final class VirtualDisplayManager {
             guard turnarounds < Self.maxTurnarounds else {
                 if !gaveUp {
                     gaveUp = true
-                    Log.warn("macOS terus menjadikan tablet sumber mirror, jadi layar Mac tetap seukuran tablet. "
-                        + "Atur sendiri di System Settings → Displays (Optimize for: layar Mac), atau pilih Extend.")
+                    Log.warn("macOS continues to make a mirror source tablet, so the Mac screen remains the size of a tablet. "
+                        + "Set yourself on System Settings → Displays (Optimize for: Mac display), or select Extend.")
                 }
                 return current
             }
@@ -267,14 +267,14 @@ public final class VirtualDisplayManager {
         if result == .success, let mode { result = CGConfigureDisplayWithDisplayMode(config, source, mode, nil) }
         guard result == .success else {
             CGCancelDisplayConfiguration(config)
-            return Log.warn("Gagal menyiapkan mirror dengan Mac sebagai sumber (CGError \(result.rawValue)).")
+            return Log.warn("Failed to set up mirror with Mac as source (CGError \(result.rawValue)).")
         }
         result = CGCompleteDisplayConfiguration(config, .permanently)
         if result == .success {
-            Log.info("Share entire screen: macOS mengecilkan layar Mac ke ukuran tablet; dibalik agar tablet "
-                + "mengikuti layar Mac (\(mode.map(Self.modeText) ?? "mode sekarang")).")
+            Log.info("Share entire screen: macOS shrinks Mac screen to tablet size; turning to tablet "
+                + "following Mac screen (\(mode.map(Self.modeText) ?? "current mode")).")
         } else {
-            Log.warn("Gagal menjadikan layar Mac sumber mirror (CGError \(result.rawValue)).")
+            Log.warn("Failed to make Mac screen the source mirror (CGError \(result.rawValue)).")
         }
     }
 
@@ -306,9 +306,9 @@ public final class VirtualDisplayManager {
         CGConfigureDisplayOrigin(config, tablet, Int32(CGDisplayBounds(anchor).width), 0)
         let result = CGCompleteDisplayConfiguration(config, .permanently)
         if result == .success {
-            Log.info("Menu bar dikembalikan ke layar Mac; tablet di sebelah kanannya.")
+            Log.info("The bar menu was returned to Mac's screen; the tablet on the right.")
         } else {
-            Log.warn("Gagal memindahkan menu bar ke layar Mac (CGError \(result.rawValue)).")
+            Log.warn("Failed to move menu bar to Mac screen (CGError \(result.rawValue)).")
         }
     }
 
@@ -326,20 +326,20 @@ public final class VirtualDisplayManager {
 
     /// Human-readable description of how the display is used and the mode macOS applied.
     public func describe(_ arrangement: DisplayArrangement) -> String {
-        guard let displayID else { return "tidak ada layar virtual" }
-        let own = CGDisplayCopyDisplayMode(displayID).map(Self.modeText) ?? "mode tidak diketahui"
+        guard let displayID else { return "no virtual screen" }
+        let own = CGDisplayCopyDisplayMode(displayID).map(Self.modeText) ?? "unknown mode"
         switch arrangement {
         case .offline:
-            return "belum dipakai (menunggu pilihan Extend atau Share entire screen)"
+            return "unused (wait Extend or Share entire screen options)"
         case .extended(let isMain):
             let bounds = CGDisplayBounds(displayID)
             return "Extend, \(own), posisi (\(Int(bounds.minX)), \(Int(bounds.minY)))"
-                + (isMain ? ", menu bar di tablet" : "")
+                + (isMain ? ", menu bar on tablet" : "")
         case .mirrorOfMac(let source):
-            let mac = CGDisplayCopyDisplayMode(source).map(Self.modeText) ?? "mode tidak diketahui"
-            return "Mirror, tablet menampilkan salinan layar Mac (\(mac)); ukuran Mac tidak diubah"
+            let mac = CGDisplayCopyDisplayMode(source).map(Self.modeText) ?? "unknown mode"
+            return "Mirror, tablet shows Mac screen copy (\(mac)); Mac size unchanged"
         case .macMirrorsTablet:
-            return "Mirror dengan tablet sebagai sumber; layar Mac ikut \(own)"
+            return "Mirror with tablet as source; Mac screen follows \(own)"
         }
     }
 
@@ -354,19 +354,19 @@ public final class VirtualDisplayManager {
                   $0.pixelWidth == width && $0.pixelHeight == height && $0.width * 2 == width && $0.isUsableForDesktopGUI()
               })
         else {
-            Log.warn("Mode HiDPI \(width / 2)x\(height / 2) tidak ditawarkan macOS; tetap memakai 1x.")
+            Log.warn("HiDPI \(width / 2) mode x \(height / 2) does not offer macOS; still uses 1x.")
             return
         }
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success else { return }
         CGConfigureDisplayWithDisplayMode(config, displayID, retina, nil)
         if CGCompleteDisplayConfiguration(config, .forSession) != .success {
-            Log.warn("Gagal mengaktifkan mode HiDPI; tetap memakai 1x.")
+            Log.warn("Failed to activate HiDPI mode; still using 1x.")
         }
     }
 
     private func handleTermination() {
-        Log.warn("macOS menghentikan layar virtual.")
+        Log.warn("macOS stopped the virtual screen.")
         display = nil
         displayID = nil
         onTerminated?()

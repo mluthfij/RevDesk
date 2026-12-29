@@ -184,20 +184,20 @@ final class PopoverViewController: NSViewController {
         let statusText: String
         if snapshot.lastError != nil && !running {
             dotColor = .systemRed
-            statusText = "Perlu perhatian"
+            statusText = "Needs attention"
         } else if !running {
             dotColor = .tertiaryLabelColor
-            statusText = "Berhenti"
+            statusText = "Stopped"
         } else if connected {
             let mode = snapshot.host.transport == .tcp ? "TCP" : "UDP"
             dotColor = .systemGreen
-            statusText = "Tersambung · \(mode)"
+            statusText = "Connected · \(mode)"
         } else if !snapshot.host.displayOnline {
             dotColor = .systemOrange
-            statusText = "Menunggu Extend di macOS"
+            statusText = "Waiting for Extend in macOS"
         } else {
             dotColor = .systemOrange
-            statusText = "Menunggu tablet"
+            statusText = "Waiting for tablet"
         }
         statusDot.contentTintColor = dotColor
         statusLabel.stringValue = statusText
@@ -217,7 +217,7 @@ final class PopoverViewController: NSViewController {
             pinValueLabel.stringValue = formatPin(snapshot.pin)
         } else if snapshot.isCustomSecret {
             pinValueLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-            pinValueLabel.stringValue = "Passphrase kustom aktif"
+            pinValueLabel.stringValue = "Custom passphrase active"
         } else {
             pinValueLabel.font = .monospacedSystemFont(ofSize: 14, weight: .semibold)
             pinValueLabel.stringValue = snapshot.pin
@@ -225,7 +225,7 @@ final class PopoverViewController: NSViewController {
         if let first = snapshot.addresses.first {
             addressValueLabel.stringValue = "\(first.address):\(snapshot.port)"
         } else {
-            addressValueLabel.stringValue = "Tidak ada Wi-Fi aktif"
+            addressValueLabel.stringValue = "No active Wi-Fi"
         }
         if let vpn = snapshot.vpnAddresses.first {
             vpnRow.isHidden = false
@@ -258,20 +258,20 @@ final class PopoverViewController: NSViewController {
             usbRow.isHidden = true
         case .waitingDevice:
             usbRow.isHidden = false
-            usbValueLabel.stringValue = "Menunggu kabel USB tablet…"
+            usbValueLabel.stringValue = "Waiting for tablet USB cable…"
             usbValueLabel.textColor = .systemOrange
         case .unauthorized:
             usbRow.isHidden = false
-            usbValueLabel.stringValue = "Izinkan USB debugging di tablet"
+            usbValueLabel.stringValue = "Allow USB debugging on the tablet"
             usbValueLabel.textColor = .systemOrange
         case .multipleDevices:
             usbRow.isHidden = false
-            usbValueLabel.stringValue = "Lebih dari 1 perangkat adb"
+            usbValueLabel.stringValue = "Multiple adb devices detected"
             usbValueLabel.textColor = .systemOrange
         case .ready(let serial, let model):
             usbRow.isHidden = false
             let label = model?.replacingOccurrences(of: "_", with: "-") ?? serial
-            usbValueLabel.stringValue = "Siap · \(label) (127.0.0.1:\(snapshot.port))"
+            usbValueLabel.stringValue = "Ready · \(label) (127.0.0.1:\(snapshot.port))"
             usbValueLabel.textColor = .systemGreen
         case .failed(let message):
             usbRow.isHidden = false
@@ -282,7 +282,7 @@ final class PopoverViewController: NSViewController {
             displayValueLabel.stringValue = compactDisplay(snapshot.host.displayDescription)
             openDisplayButton.isHidden = true
         } else {
-            displayValueLabel.stringValue = "Pilih Extend di macOS"
+            displayValueLabel.stringValue = "Choose Extend in macOS"
             openDisplayButton.isHidden = false
         }
 
@@ -293,23 +293,23 @@ final class PopoverViewController: NSViewController {
                     format: "%@ · %d fps · %.1f Mbps", ip, snapshot.host.actualFps, Double(snapshot.host.actualKbps) / 1_000.0
                 )
             } else {
-                streamValueLabel.stringValue = "\(ip) · layar diam"
+                streamValueLabel.stringValue = "\(ip) · screen idle"
             }
         } else {
             streamRow.isHidden = true
         }
 
         if !snapshot.inputEnabled {
-            touchStatusLabel.stringValue = "Mati (hanya tampilan)"
+            touchStatusLabel.stringValue = "Off (view only)"
             touchStatusLabel.textColor = .secondaryLabelColor
         } else if !snapshot.hasAccessibility {
-            touchStatusLabel.stringValue = "Perlu izin Accessibility"
+            touchStatusLabel.stringValue = "Accessibility permission required"
             touchStatusLabel.textColor = .systemOrange
         } else if connected {
-            touchStatusLabel.stringValue = "Aktif (klik, scroll, swipe 3 jari)"
+            touchStatusLabel.stringValue = "On (click, scroll, three-finger swipe)"
             touchStatusLabel.textColor = .systemGreen
         } else {
-            touchStatusLabel.stringValue = "Siap"
+            touchStatusLabel.stringValue = "Ready"
             touchStatusLabel.textColor = .secondaryLabelColor
         }
 
@@ -318,17 +318,17 @@ final class PopoverViewController: NSViewController {
             lockRow.isHidden = true
         case .unlocked:
             lockRow.isHidden = false
-            lockStatusLabel.stringValue = "Tidak terkunci (atur dari tablet)"
+            lockStatusLabel.stringValue = "Unlocked (controlled from tablet)"
             lockStatusLabel.textColor = .secondaryLabelColor
             unlockButton.isHidden = true
         case .locked:
             lockRow.isHidden = false
-            lockStatusLabel.stringValue = "Keyboard & trackpad terkunci · Ctrl+C"
+            lockStatusLabel.stringValue = "Keyboard & trackpad locked · Ctrl+C"
             lockStatusLabel.textColor = .systemOrange
             unlockButton.isHidden = false
         case .lockedKeyboardOpen:
             lockRow.isHidden = false
-            lockStatusLabel.stringValue = "Trackpad terkunci · keyboard lolos (Secure Input)"
+            lockStatusLabel.stringValue = "Trackpad locked · keyboard available (Secure Input)"
             lockStatusLabel.textColor = .systemOrange
             unlockButton.isHidden = false
         }
@@ -339,7 +339,7 @@ final class PopoverViewController: NSViewController {
         // Settings
         touchSwitch.state = snapshot.inputEnabled ? .on : .off
         touchSwitch.isEnabled = !running
-        touchSwitch.toolTip = running ? "Matikan host dulu untuk mengubah kontrol sentuh." : nil
+        touchSwitch.toolTip = running ? "Stop the host before changing touch control." : nil
         hidpiSwitch.state = snapshot.hiDPI ? .on : .off
         hidpiSwitch.isEnabled = !running
         mirrorSwitch.state = snapshot.mirrorByDefault ? .on : .off
@@ -401,7 +401,7 @@ final class PopoverViewController: NSViewController {
         powerSwitch.controlSize = .small
         powerSwitch.target = self
         powerSwitch.action = #selector(onTogglePower)
-        powerSwitch.setAccessibilityLabel("Aktifkan atau matikan RevDesk")
+        powerSwitch.setAccessibilityLabel("Turn RevDesk on or off")
 
         let row = NSStackView(views: [appIcon, titles, NSView(), powerSwitch])
         row.orientation = .horizontal
@@ -435,9 +435,9 @@ final class PopoverViewController: NSViewController {
         pinValueLabel.textColor = .labelColor
         pinValueLabel.isSelectable = true
 
-        configureIconButton(copyPinButton, icon: "doc.on.doc", label: "Salin PIN", action: #selector(onCopyPin))
-        configureIconButton(refreshPinButton, icon: "arrow.clockwise", label: "Buat PIN baru", action: #selector(onRefreshPin))
-        configureIconButton(qrToggleButton, icon: "qrcode", label: "Tampilkan QR pairing", action: #selector(onToggleQr))
+        configureIconButton(copyPinButton, icon: "doc.on.doc", label: "Copy PIN", action: #selector(onCopyPin))
+        configureIconButton(refreshPinButton, icon: "arrow.clockwise", label: "Generate New PIN", action: #selector(onRefreshPin))
+        configureIconButton(qrToggleButton, icon: "qrcode", label: "Show pairing QR code", action: #selector(onToggleQr))
 
         let pinValueRow = NSStackView(views: [pinValueLabel, NSView(), qrToggleButton, copyPinButton, refreshPinButton])
         pinValueRow.orientation = .horizontal
@@ -465,7 +465,7 @@ final class PopoverViewController: NSViewController {
         qrCaptionLabel.maximumNumberOfLines = 4
         qrCaptionLabel.preferredMaxLayoutWidth = 230
 
-        let qrWarning = NSTextField(labelWithString: "Jangan bagikan QR ini — memuat kunci aktif.")
+        let qrWarning = NSTextField(labelWithString: "This QR code contains the active pairing key. Keep it private.")
         qrWarning.font = .systemFont(ofSize: 9.5)
         qrWarning.textColor = .gray
         qrWarning.alignment = .center
@@ -487,14 +487,14 @@ final class PopoverViewController: NSViewController {
             ])
         }
 
-        configureIconButton(copyAddrButton, icon: "doc.on.doc", label: "Salin alamat Mac", action: #selector(onCopyAddress))
+        configureIconButton(copyAddrButton, icon: "doc.on.doc", label: "Copy Mac address", action: #selector(onCopyAddress))
         addressValueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         addressValueLabel.textColor = .labelColor
         addressValueLabel.isSelectable = true
 
         let addrRow = makeInfoRow(label: "LAN", valueView: addressValueLabel, trailing: copyAddrButton)
 
-        configureIconButton(copyVpnButton, icon: "doc.on.doc", label: "Salin alamat VPN", action: #selector(onCopyVpnAddress))
+        configureIconButton(copyVpnButton, icon: "doc.on.doc", label: "Copy VPN address", action: #selector(onCopyVpnAddress))
         vpnValueLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         vpnValueLabel.textColor = .controlAccentColor
         vpnValueLabel.lineBreakMode = .byTruncatingMiddle
@@ -504,7 +504,7 @@ final class PopoverViewController: NSViewController {
         vpnRow.addArrangedSubview(vRow)
         vRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        configureIconButton(copyWssButton, icon: "doc.on.doc", label: "Salin URL WSS", action: #selector(onCopyWssUrl))
+        configureIconButton(copyWssButton, icon: "doc.on.doc", label: "Copy WSS URL", action: #selector(onCopyWssUrl))
         wssValueLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         wssValueLabel.lineBreakMode = .byTruncatingMiddle
         wssValueLabel.isSelectable = true
@@ -529,7 +529,7 @@ final class PopoverViewController: NSViewController {
         openDisplayButton.contentTintColor = .controlAccentColor
         openDisplayButton.target = self
         openDisplayButton.action = #selector(onOpenDisplays)
-        let displayRow = makeInfoRow(label: "Layar", valueView: displayValueLabel, trailing: openDisplayButton)
+        let displayRow = makeInfoRow(label: "Display", valueView: displayValueLabel, trailing: openDisplayButton)
 
         streamValueLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         streamValueLabel.textColor = .labelColor
@@ -539,18 +539,18 @@ final class PopoverViewController: NSViewController {
         sRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         touchStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
-        let touchRow = makeInfoRow(label: "Sentuh", valueView: touchStatusLabel, trailing: nil)
+        let touchRow = makeInfoRow(label: "Touch", valueView: touchStatusLabel, trailing: nil)
 
         lockStatusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         lockStatusLabel.lineBreakMode = .byTruncatingTail
-        unlockButton.title = "Buka"
+        unlockButton.title = "Open"
         unlockButton.isBordered = false
         unlockButton.font = .systemFont(ofSize: 11, weight: .semibold)
         unlockButton.contentTintColor = .controlAccentColor
         unlockButton.target = self
         unlockButton.action = #selector(onUnlockLocalInput)
-        unlockButton.toolTip = "Buka kunci keyboard dan trackpad Mac"
-        let lRow = makeInfoRow(label: "Kunci", valueView: lockStatusLabel, trailing: unlockButton)
+        unlockButton.toolTip = "Unlock the Mac keyboard and trackpad"
+        let lRow = makeInfoRow(label: "Lock", valueView: lockStatusLabel, trailing: unlockButton)
         lockRow.orientation = .horizontal
         lockRow.addArrangedSubview(lRow)
         lRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -587,23 +587,23 @@ final class PopoverViewController: NSViewController {
         }
         clipboardSwitch.target = self
         clipboardSwitch.action = #selector(onToggleClipboard)
-        clipboardSwitch.setAccessibilityLabel("Clipboard tablet ke Mac")
+        clipboardSwitch.setAccessibilityLabel("Tablet clipboard to Mac")
         clipboardChip.setAction(self, #selector(onNoop))
         remoteAccessSwitch.target = self
         remoteAccessSwitch.action = #selector(onToggleRemoteAccess)
-        remoteAccessSwitch.setAccessibilityLabel("Izinkan file dan terminal dari tablet")
+        remoteAccessSwitch.setAccessibilityLabel("Allow files and terminal access from tablet")
         touchSwitch.target = self
         touchSwitch.action = #selector(onToggleTouch)
-        touchSwitch.setAccessibilityLabel("Kontrol sentuh")
+        touchSwitch.setAccessibilityLabel("Touch control")
         systemAudioSwitch.target = self
         systemAudioSwitch.action = #selector(onToggleSystemAudio)
-        systemAudioSwitch.setAccessibilityLabel("Suara Mac ke tablet")
+        systemAudioSwitch.setAccessibilityLabel("Mac audio to tablet")
         micSwitch.target = self
         micSwitch.action = #selector(onToggleMic)
-        micSwitch.setAccessibilityLabel("Mic tablet ke Mac")
+        micSwitch.setAccessibilityLabel("Tablet mic to Mac")
         cameraSwitch.target = self
         cameraSwitch.action = #selector(onToggleCamera)
-        cameraSwitch.setAccessibilityLabel("Kamera tablet ke Mac")
+        cameraSwitch.setAccessibilityLabel("Tablet camera to Mac")
         tabletCameraChip.setAction(self, #selector(onShowCameraWindow))
         cameraFacingChip.setAction(self, #selector(onSwitchCameraFacing))
         webcamChip.setAction(self, #selector(onWebcamChip))
@@ -621,20 +621,20 @@ final class PopoverViewController: NSViewController {
         displayServiceStatus.textColor = .secondaryLabelColor
 
         let stack = NSStackView(views: [
-            makeCaption("LAYANAN"),
-            makeServiceRow(icon: "display", title: "Layar kedua", trailing: displayServiceStatus,
+            makeCaption("SERVICES"),
+            makeServiceRow(icon: "display", title: "Second screen", trailing: displayServiceStatus,
                            chips: [screenChip, localNetChip]),
-            makeServiceRow(icon: "hand.tap", title: "Kontrol sentuh & keyboard", trailing: touchSwitch,
+            makeServiceRow(icon: "hand.tap", title: "Touch & keyboard control", trailing: touchSwitch,
                            chips: [accessChip]),
-            makeServiceRow(icon: "speaker.wave.2", title: "Suara Mac ke tablet", trailing: systemAudioSwitch,
+            makeServiceRow(icon: "speaker.wave.2", title: "Mac audio to tablet", trailing: systemAudioSwitch,
                            chips: [audioScreenChip, audioActiveChip]),
-            makeServiceRow(icon: "mic", title: "Mic tablet ke Mac", trailing: micSwitch,
+            makeServiceRow(icon: "mic", title: "Tablet mic to Mac", trailing: micSwitch,
                            chips: [micDriverChip, tabletMicChip, micInputChip]),
-            makeServiceRow(icon: "camera", title: "Kamera tablet ke Mac", trailing: cameraSwitch,
+            makeServiceRow(icon: "camera", title: "Tablet camera to Mac", trailing: cameraSwitch,
                            chips: [tabletCameraChip, cameraFacingChip, webcamChip]),
-            makeServiceRow(icon: "doc.on.clipboard", title: "Clipboard tablet ke Mac", trailing: clipboardSwitch,
+            makeServiceRow(icon: "doc.on.clipboard", title: "Tablet clipboard to Mac", trailing: clipboardSwitch,
                            chips: [clipboardChip]),
-            makeServiceRow(icon: "folder", title: "Izinkan file & terminal dari tablet", trailing: remoteAccessSwitch,
+            makeServiceRow(icon: "folder", title: "Allow tablet files & terminal", trailing: remoteAccessSwitch,
                            chips: []),
             makeSeparator(),
         ])
@@ -710,15 +710,15 @@ final class PopoverViewController: NSViewController {
 
         screenChip.show(snapshot.hasScreenRecording ? .ok : .missing, "Screen Recording")
         localNetChip.isHidden = !snapshot.host.localNetworkBlocked
-        localNetChip.show(.missing, "Local Network (buka pengaturan)")
+        localNetChip.show(.missing, "Local Network (open settings)")
         if !running {
-            displayServiceStatus.stringValue = "Host mati"
+            displayServiceStatus.stringValue = "Host stopped"
             displayServiceStatus.textColor = .secondaryLabelColor
         } else if connected {
-            displayServiceStatus.stringValue = "Dipakai tablet"
+            displayServiceStatus.stringValue = "In use by tablet"
             displayServiceStatus.textColor = .systemGreen
         } else {
-            displayServiceStatus.stringValue = "Siap"
+            displayServiceStatus.stringValue = "Ready"
             displayServiceStatus.textColor = .secondaryLabelColor
         }
 
@@ -728,7 +728,7 @@ final class PopoverViewController: NSViewController {
         remoteAccessSwitch.state = snapshot.remoteAccessEnabled ? .on : .off
         audioScreenChip.show(snapshot.hasScreenRecording ? .ok : .missing, "Screen Recording")
         audioActiveChip.isHidden = !(snapshot.systemAudioEnabled && snapshot.host.systemAudioActive)
-        audioActiveChip.show(.info, "Sedang diputar di tablet")
+        audioActiveChip.show(.info, "Playing on the tablet")
 
         micSwitch.state = snapshot.micEnabled ? .on : .off
         if snapshot.micInstalling {
@@ -736,68 +736,68 @@ final class PopoverViewController: NSViewController {
         } else {
             switch snapshot.micDriver {
             case .ready: micDriverChip.show(.ok, "Driver RevDesk Mic")
-            case .outdated: micDriverChip.show(.missing, "Perbarui driver RevDesk Mic")
-            case .notInstalled: micDriverChip.show(snapshot.micEnabled ? .missing : .neutral, "Pasang driver RevDesk Mic")
+            case .outdated: micDriverChip.show(.missing, "Update RevDesk Mic driver")
+            case .notInstalled: micDriverChip.show(snapshot.micEnabled ? .missing : .neutral, "Install RevDesk Mic driver")
             }
         }
         let micOn = snapshot.micEnabled && snapshot.micDriver != .notInstalled
         tabletMicChip.isHidden = !(micOn && connected)
         switch snapshot.host.tabletMic {
-        case .some(.active): tabletMicChip.show(.ok, "Mic tablet aktif")
-        case .some(.denied): tabletMicChip.show(.missing, "Izinkan mikrofon di tablet")
-        case .some(.unavailable): tabletMicChip.show(.missing, "Mic tablet tidak bisa dibuka")
-        case .some(.off): tabletMicChip.show(.neutral, "Menunggu mic tablet…")
-        case .none: tabletMicChip.show(.neutral, "Perbarui aplikasi RevDesk di tablet")
+        case .some(.active): tabletMicChip.show(.ok, "Tablet mic active")
+        case .some(.denied): tabletMicChip.show(.missing, "Allow microphone access on the tablet")
+        case .some(.unavailable): tabletMicChip.show(.missing, "Could not open tablet mic")
+        case .some(.off): tabletMicChip.show(.neutral, "Waiting for tablet mic…")
+        case .none: tabletMicChip.show(.neutral, "Update RevDesk on the tablet")
         }
         micInputChip.isHidden = !micOn
-        micInputChip.show(.info, "Pilih \u{201C}RevDesk Mic\u{201D} di aplikasi")
+        micInputChip.show(.info, "Select \u{201C}RevDesk Mic\u{201D} in your app")
 
         cameraSwitch.state = snapshot.cameraEnabled ? .on : .off
         tabletCameraChip.isHidden = !(snapshot.cameraEnabled && connected)
         switch snapshot.host.tabletCamera?.state {
-        case .some(.active) where snapshot.revDeskCameraReady: tabletCameraChip.show(.ok, "Kamera tablet aktif · lihat")
-        case .some(.active): tabletCameraChip.show(.ok, "Tampil di jendela \u{201C}Kamera Tablet\u{201D}")
-        case .some(.denied): tabletCameraChip.show(.missing, "Izinkan kamera di tablet")
-        case .some(.unavailable): tabletCameraChip.show(.missing, "Kamera tablet tidak bisa dibuka")
-        case .some(.off): tabletCameraChip.show(.neutral, "Menunggu kamera tablet…")
-        case .none: tabletCameraChip.show(.neutral, "Perbarui aplikasi RevDesk di tablet")
+        case .some(.active) where snapshot.revDeskCameraReady: tabletCameraChip.show(.ok, "Tablet camera active · View")
+        case .some(.active): tabletCameraChip.show(.ok, "Shown in the \u{201C}Tablet Camera\u{201D} window")
+        case .some(.denied): tabletCameraChip.show(.missing, "Allow camera access on the tablet")
+        case .some(.unavailable): tabletCameraChip.show(.missing, "Could not open tablet camera")
+        case .some(.off): tabletCameraChip.show(.neutral, "Waiting for tablet camera…")
+        case .none: tabletCameraChip.show(.neutral, "Update RevDesk on the tablet")
         }
         cameraFacingChip.isHidden = !snapshot.cameraEnabled
         webcamChip.isHidden = !snapshot.cameraEnabled
         switch snapshot.cameraExtension {
-        case .notBundled where snapshot.dalInstalling: webcamChip.show(.neutral, "Memasang RevDesk Camera…")
+        case .notBundled where snapshot.dalInstalling: webcamChip.show(.neutral, "Installing RevDesk Camera…")
         case .notBundled where snapshot.dalPlugin == .notInstalled:
-            webcamChip.show(.missing, "Pasang RevDesk Camera")
+            webcamChip.show(.missing, "Install RevDesk Camera")
         case .notBundled where snapshot.dalPlugin == .blocked:
-            webcamChip.show(.missing, "RevDesk Camera: izinkan sekali di Recovery (klik)")
+            webcamChip.show(.missing, "RevDesk Camera: allow once in Recovery (click)")
         case .notBundled:
             if snapshot.host.virtualCamera == .sending {
-                webcamChip.show(.ok, "RevDesk Camera aktif \u{00B7} Zen, CapCut")
+                webcamChip.show(.ok, "RevDesk Camera active \u{00B7} Zen, CapCut")
             } else {
-                webcamChip.show(.info, "RevDesk Camera siap \u{00B7} Zen, CapCut")
+                webcamChip.show(.info, "RevDesk Camera ready \u{00B7} Zen, CapCut")
             }
-        case .notInApplications: webcamChip.show(.missing, "Pindahkan RevDesk ke Applications")
-        case .installing: webcamChip.show(.neutral, "Memasang RevDesk Camera…")
-        case .needsApproval: webcamChip.show(.missing, "Izinkan RevDesk Camera di System Settings")
+        case .notInApplications: webcamChip.show(.missing, "Move RevDesk to Applications")
+        case .installing: webcamChip.show(.neutral, "Installing RevDesk Camera…")
+        case .needsApproval: webcamChip.show(.missing, "Allow RevDesk Camera in System Settings")
         case .failed(let reason): webcamChip.show(.missing, "RevDesk Camera: \(reason)")
         case .idle, .installed:
             switch snapshot.host.virtualCamera {
-            case .sending: webcamChip.show(.ok, "Pilih \u{201C}RevDesk Camera\u{201D} di Discord/Zoom")
-            case .ready: webcamChip.show(.info, "RevDesk Camera siap")
-            case .unavailable: webcamChip.show(.neutral, "Menunggu RevDesk Camera…")
+            case .sending: webcamChip.show(.ok, "Select \u{201C}RevDesk Camera\u{201D} in Discord/Zoom")
+            case .ready: webcamChip.show(.info, "RevDesk Camera ready")
+            case .unavailable: webcamChip.show(.neutral, "Waiting for RevDesk Camera…")
             }
         }
-        cameraFacingChip.show(.info, snapshot.cameraFacing == .front ? "Kamera depan · ganti" : "Kamera belakang · ganti")
+        cameraFacingChip.show(.info, snapshot.cameraFacing == .front ? "Front camera · Switch" : "Rear camera · Switch")
 
         clipboardSwitch.state = snapshot.clipboardFromTabletEnabled ? .on : .off
         let clipboardOn = snapshot.clipboardFromTabletEnabled
         if clipboardOn, connected, snapshot.host.tabletClipboard == false {
-            clipboardChip.show(.neutral, "Perbarui aplikasi RevDesk di tablet")
+            clipboardChip.show(.neutral, "Update RevDesk on the tablet")
         } else if clipboardOn, let last = snapshot.host.lastClipboardFromTablet {
             let time = Self.clipboardTimeFormatter.string(from: last.date)
-            clipboardChip.show(.ok, "Terakhir \(time) \u{00B7} \(last.characters) karakter")
+            clipboardChip.show(.ok, "Last at \(time) \u{00B7} \(last.characters) characters")
         } else if clipboardOn, connected {
-            clipboardChip.show(.info, "Salin di tablet, lalu \u{2318}V di Mac")
+            clipboardChip.show(.info, "Copy on the tablet, then press \u{2318}V on the Mac")
         }
         clipboardChip.isHidden = !clipboardOn || (!connected && snapshot.host.lastClipboardFromTablet == nil)
     }
@@ -814,9 +814,9 @@ final class PopoverViewController: NSViewController {
         autoApproveSwitch.controlSize = .mini
         autoApproveSwitch.target = self
         autoApproveSwitch.action = #selector(onToggleAutoApprove)
-        autoApproveSwitch.setAccessibilityLabel("Simpan otomatis perangkat baru")
+        autoApproveSwitch.setAccessibilityLabel("Save new devices automatically")
 
-        let caption = makeCaption("PERANGKAT TERSIMPAN")
+        let caption = makeCaption("SAVED DEVICES")
         devicesCount.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
         devicesCount.textColor = .tertiaryLabelColor
         let header = NSStackView(views: [caption, NSView(), devicesCount])
@@ -824,9 +824,9 @@ final class PopoverViewController: NSViewController {
 
         let lock = NSImageView(image: symbol("lock", size: 11, weight: .medium) ?? NSImage())
         lock.contentTintColor = .secondaryLabelColor
-        let autoLabel = NSTextField(labelWithString: "Simpan perangkat baru otomatis")
+        let autoLabel = NSTextField(labelWithString: "Save new devices automatically")
         autoLabel.font = .systemFont(ofSize: 12)
-        autoLabel.toolTip = "Tablet yang memasukkan PIN benar disimpan, lalu tersambung tanpa PIN berikutnya."
+        autoLabel.toolTip = "After a tablet connects with the correct PIN, it can reconnect without entering it again."
         autoLabel.lineBreakMode = .byTruncatingTail
         autoLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let autoRow = NSStackView(views: [lock, autoLabel, NSView(), autoApproveSwitch])
@@ -855,7 +855,7 @@ final class PopoverViewController: NSViewController {
         renderedDevicesKey = key
         devicesList.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if snapshot.pairedDevices.isEmpty {
-            let empty = NSTextField(wrappingLabelWithString: "Belum ada. Tablet tersimpan otomatis setelah sekali masuk dengan PIN, lalu bisa tersambung tanpa PIN.")
+            let empty = NSTextField(wrappingLabelWithString: "No saved devices. Tablets are saved after their first PIN connection and can then connect without a PIN.")
             empty.font = .systemFont(ofSize: 10.5)
             empty.textColor = .secondaryLabelColor
             devicesList.addArrangedSubview(empty)
@@ -887,7 +887,7 @@ final class PopoverViewController: NSViewController {
         pill.textColor = online ? .systemGreen : .tertiaryLabelColor
 
         let rename = NSButton(title: "", target: self, action: #selector(onRenameDevice(_:)))
-        configureIconButton(rename, icon: "pencil", label: "Ganti nama \(device.name)", action: #selector(onRenameDevice(_:)))
+        configureIconButton(rename, icon: "pencil", label: "Rename \(device.name)", action: #selector(onRenameDevice(_:)))
         rename.identifier = NSUserInterfaceItemIdentifier(device.id)
 
         let titleRow = NSStackView(views: [name, pill, rename])
@@ -896,9 +896,9 @@ final class PopoverViewController: NSViewController {
         titleRow.spacing = 5
 
         let date = Self.deviceDateFormatter.string(from: device.approvedAt)
-        var detailText = "Disimpan \(date)"
+        var detailText = "Saved \(date)"
         if let connection, !connection.isEmpty {
-            detailText += online ? " · via \(connection)" : " · terakhir via \(connection)"
+            detailText += online ? " · via \(connection)" : " · last used \(connection)"
         }
         let detail = NSTextField(labelWithString: detailText)
         detail.font = .systemFont(ofSize: 10.5)
@@ -912,11 +912,11 @@ final class PopoverViewController: NSViewController {
         texts.alignment = .leading
         texts.spacing = 2
 
-        let remove = NSButton(title: "Hapus", target: self, action: #selector(onRemoveDevice(_:)))
+        let remove = NSButton(title: "Remove", target: self, action: #selector(onRemoveDevice(_:)))
         remove.bezelStyle = .rounded
         remove.controlSize = .small
         remove.identifier = NSUserInterfaceItemIdentifier(device.id)
-        remove.setAccessibilityLabel("Hapus \(device.name)")
+        remove.setAccessibilityLabel("Remove \(device.name)")
 
         let row = NSStackView(views: [icon, texts, NSView(), remove])
         row.orientation = .horizontal
@@ -937,10 +937,10 @@ final class PopoverViewController: NSViewController {
         guard let id = sender.identifier?.rawValue,
               let device = controller.pairedDevices.devices.first(where: { $0.id == id }) else { return }
         let alert = NSAlert()
-        alert.messageText = "Hapus \(device.name)?"
-        alert.informativeText = "Tablet ini harus memasukkan PIN lagi untuk tersambung. Sesi yang sedang berjalan akan diputus."
-        alert.addButton(withTitle: "Hapus")
-        alert.addButton(withTitle: "Batal")
+        alert.messageText = "Remove \(device.name)?"
+        alert.informativeText = "This tablet will need the PIN to connect again. The current session will end."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         controller.removePairedDevice(id: id)
     }
@@ -949,12 +949,12 @@ final class PopoverViewController: NSViewController {
         guard let id = sender.identifier?.rawValue,
               let device = controller.pairedDevices.devices.first(where: { $0.id == id }) else { return }
         let alert = NSAlert()
-        alert.messageText = "Ganti nama perangkat"
+        alert.messageText = "Rename device"
         let field = NSTextField(string: device.name)
         field.frame = NSRect(x: 0, y: 0, width: 220, height: 22)
         alert.accessoryView = field
-        alert.addButton(withTitle: "Simpan")
-        alert.addButton(withTitle: "Batal")
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         controller.renamePairedDevice(id: id, to: field.stringValue)
@@ -964,7 +964,7 @@ final class PopoverViewController: NSViewController {
         touchSwitch.controlSize = .mini
         touchSwitch.target = self
         touchSwitch.action = #selector(onToggleTouch)
-        touchSwitch.setAccessibilityLabel("Kontrol sentuh")
+        touchSwitch.setAccessibilityLabel("Touch control")
 
         hidpiSwitch.controlSize = .mini
         hidpiSwitch.target = self
@@ -974,12 +974,12 @@ final class PopoverViewController: NSViewController {
         mirrorSwitch.controlSize = .mini
         mirrorSwitch.target = self
         mirrorSwitch.action = #selector(onToggleMirror)
-        mirrorSwitch.setAccessibilityLabel("Mirror layar Mac otomatis saat tablet tersambung")
+        mirrorSwitch.setAccessibilityLabel("Automatically mirror the Mac screen when a tablet connects")
 
         remoteSwitch.controlSize = .mini
         remoteSwitch.target = self
         remoteSwitch.action = #selector(onToggleRemote)
-        remoteSwitch.setAccessibilityLabel("Mode Remote lintas jaringan")
+        remoteSwitch.setAccessibilityLabel("Remote mode across networks")
 
         tunnelSwitch.controlSize = .mini
         tunnelSwitch.target = self
@@ -989,21 +989,21 @@ final class PopoverViewController: NSViewController {
         usbSwitch.controlSize = .mini
         usbSwitch.target = self
         usbSwitch.action = #selector(onToggleUsb)
-        usbSwitch.setAccessibilityLabel("Kabel USB adb reverse")
+        usbSwitch.setAccessibilityLabel("USB cable (adb reverse)")
 
         autoStartSwitch.controlSize = .mini
         autoStartSwitch.target = self
         autoStartSwitch.action = #selector(onToggleAutoStart)
-        autoStartSwitch.setAccessibilityLabel("Mulai otomatis saat RevDesk dibuka")
+        autoStartSwitch.setAccessibilityLabel("Start automatically when RevDesk opens")
 
         let stack = NSStackView(views: [
-            makeCaption("PENGATURAN"),
-            makeSettingRow(title: "Mirror layar Mac saat tersambung", toggle: mirrorSwitch),
+            makeCaption("SETTINGS"),
+            makeSettingRow(title: "Mirror Mac screen when connected", toggle: mirrorSwitch),
             makeSettingRow(title: "Mode Retina (HiDPI)", toggle: hidpiSwitch),
-            makeSettingRow(title: "Mode Remote (VPN / lintas jaringan)", toggle: remoteSwitch),
+            makeSettingRow(title: "Remote mode (VPN / across networks)", toggle: remoteSwitch),
             makeSettingRow(title: "Cloudflare Tunnel (WSS :443)", toggle: tunnelSwitch),
-            makeSettingRow(title: "Kabel USB (adb reverse)", toggle: usbSwitch),
-            makeSettingRow(title: "Mulai otomatis saat dibuka", toggle: autoStartSwitch),
+            makeSettingRow(title: "USB cable (adb reverse)", toggle: usbSwitch),
+            makeSettingRow(title: "Start automatically when opened", toggle: autoStartSwitch),
         ])
         stack.orientation = .vertical
         stack.alignment = .width
@@ -1014,10 +1014,10 @@ final class PopoverViewController: NSViewController {
 
     private func buildAwdlTip() -> NSView {
         configureCard(awdlRow, fill: NSColor.quaternaryLabelColor.withAlphaComponent(0.10))
-        let tip = NSTextField(wrappingLabelWithString: "Tip: matikan AWDL (AirDrop) jika terasa lag periodik.")
+        let tip = NSTextField(wrappingLabelWithString: "Tip: Turn off AWDL (AirDrop) if you notice periodic lag.")
         tip.font = .systemFont(ofSize: 10.5)
         tip.textColor = .secondaryLabelColor
-        let copyCmd = NSButton(title: "Salin cmd", target: self, action: #selector(onCopyAwdlCmd))
+        let copyCmd = NSButton(title: "Copy command", target: self, action: #selector(onCopyAwdlCmd))
         copyCmd.bezelStyle = .rounded
         copyCmd.controlSize = .mini
 
@@ -1046,11 +1046,11 @@ final class PopoverViewController: NSViewController {
         logButton.image = symbol("doc.text", size: 11, weight: .regular)
         logButton.imagePosition = .imageLeading
 
-        let customPinButton = NSButton(title: "PIN / Kunci…", target: self, action: #selector(onCustomPin))
+        let customPinButton = NSButton(title: "Pairing Key…", target: self, action: #selector(onCustomPin))
         customPinButton.bezelStyle = .inline
         customPinButton.controlSize = .small
 
-        let quitButton = NSButton(title: "Keluar", target: self, action: #selector(onQuitClicked))
+        let quitButton = NSButton(title: "Quit", target: self, action: #selector(onQuitClicked))
         quitButton.bezelStyle = .inline
         quitButton.controlSize = .small
         quitButton.keyEquivalent = "q"
@@ -1196,7 +1196,7 @@ final class PopoverViewController: NSViewController {
         var labels: [String] = []
         if case .ready(_, let model) = snapshot.host.usbState {
             routes.append(QrPayload.Route(mode: .usb, host: "127.0.0.1", port: snapshot.port))
-            labels.append("USB (\(model?.replacingOccurrences(of: "_", with: "-") ?? "kabel"))")
+            labels.append("USB (\(model?.replacingOccurrences(of: "_", with: "-") ?? "cable"))")
         }
         for lan in snapshot.addresses.prefix(2) {
             routes.append(QrPayload.Route(mode: .lan, host: lan.address, port: snapshot.port))
@@ -1224,7 +1224,7 @@ final class PopoverViewController: NSViewController {
             let modes = ["LAN", "VPN", "WSS"].filter { mode in
                 kept.contains { $0.hasPrefix(mode + " ") }
             }
-            choices.append(("Semua", combined, "Satu QR untuk koneksi " + modes.joined(separator: " · ")))
+            choices.append(("All", combined, "One QR code for all connections " + modes.joined(separator: " · ")))
         }
         qrChoices = choices
         qrToggleButton.isEnabled = snapshot.host.running && !choices.isEmpty
@@ -1317,21 +1317,21 @@ final class PopoverViewController: NSViewController {
     /// macOS loads third-party camera plug-ins only after a one-time override set in Recovery.
     private func showRecoverySteps() {
         let alert = NSAlert()
-        alert.messageText = "Izinkan plug-in kamera (sekali saja)"
+        alert.messageText = "Allow the camera plug-in (one-time setup)"
         alert.informativeText = """
-            macOS baru memuat RevDesk Camera setelah satu pengaturan diubah dari Recovery:
+            Change this setting in macOS Recovery to load RevDesk Camera:
 
-            1. Matikan Mac. Tekan dan tahan tombol power sampai muncul "Loading startup options", pilih Options, lalu Continue.
-            2. Bila diminta, pilih akun admin dan masukkan password-nya.
-            3. Buka menu Utilities → Terminal.
-            4. Ketik perintah di bawah, tekan Return, dan masukkan password bila diminta:
+            1. Shut down the Mac. Hold the power button until you see "Loading startup options". Select Options, then Continue.
+            2. If prompted, select an administrator account and enter its password.
+            3. Open Utilities → Terminal.
+            4. Type the command below and press Return. Enter your password if prompted:
                \(DalCameraPlugin.recoveryCommand)
-            5. Ketik reboot, lalu Return.
+            5. Type reboot and press Return.
 
-            Setelah Mac menyala, buka RevDesk, lalu pilih RevDesk Camera di aplikasinya. Kamera ini hanya bisa dipakai aplikasi yang menerima plug-in (browser berbasis Firefox seperti Zen, CapCut, Microsoft Office), bukan Discord desktop, Chrome, Safari, Zoom, Teams, atau FaceTime. Indikator kamera di menu bar tidak menyala untuk kamera ini.
+            After the Mac restarts, open RevDesk and select RevDesk Camera in your app. The plug-in works with apps that accept it, such as Firefox-based browsers like Zen, CapCut and Microsoft Office. Discord desktop, Chrome, Safari, Zoom, Teams and FaceTime do not support it. The menu bar camera indicator stays off for this plug-in.
             """
-        alert.addButton(withTitle: "Salin perintah")
-        alert.addButton(withTitle: "Tutup")
+        alert.addButton(withTitle: "Copy Command")
+        alert.addButton(withTitle: "Close")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             NSPasteboard.general.clearContents()
@@ -1363,14 +1363,14 @@ final class PopoverViewController: NSViewController {
 
     @objc private func onCustomPin() {
         let alert = NSAlert()
-        alert.messageText = "PIN / Kunci Pairing (hanya di memori)"
-        alert.informativeText = "Masukkan PIN 6 digit (LAN) atau passphrase 12–128 karakter (Remote). Tidak pernah disimpan ke disk."
-        alert.addButton(withTitle: "Pakai")
+        alert.messageText = "Pairing PIN / Key (memory only)"
+        alert.informativeText = "Enter a 6-digit PIN for LAN or a 12–128 character passphrase for remote connections. RevDesk keeps it in memory."
+        alert.addButton(withTitle: "Apply")
         alert.addButton(withTitle: "PIN Acak")
-        alert.addButton(withTitle: "Batal")
+        alert.addButton(withTitle: "Cancel")
 
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
-        field.placeholderString = "PIN 6 digit atau passphrase"
+        field.placeholderString = "6-digit PIN or passphrase"
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
 
@@ -1380,8 +1380,8 @@ final class PopoverViewController: NSViewController {
             if !controller.setCustomPin(field.stringValue) {
                 let err = NSAlert()
                 err.messageText = controller.tunnelEnabled
-                    ? "Saat Cloudflare Tunnel aktif, passphrase harus 12–128 karakter tanpa karakter kontrol (bukan PIN 6 digit)."
-                    : "Harus PIN 6 digit angka atau passphrase 12–128 karakter tanpa karakter kontrol."
+                    ? "Cloudflare Tunnel requires a passphrase of 12–128 characters without control characters."
+                    : "Enter a 6-digit PIN or a passphrase of 12–128 characters without control characters."
                 err.runModal()
             }
         } else if response == .alertSecondButtonReturn {
@@ -1437,7 +1437,7 @@ final class ChipButton: NSButton {
             .foregroundColor: color,
         ])
         isEnabled = kind == .missing || kind == .info || action != nil
-        toolTip = kind == .missing ? "Klik untuk memperbaiki" : nil
+        toolTip = kind == .missing ? "Click to fix" : nil
         updateLayer()
         invalidateIntrinsicContentSize()
     }

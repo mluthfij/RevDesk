@@ -77,7 +77,7 @@ public final class ControlClient {
         default void onRemoteMessage(int type, byte[] payload, int length) {}
 
         /**
-         * Whether the Mac puts what the tablet copies on its clipboard (its "Clipboard tablet ke Mac"
+         * Whether the Mac puts what the tablet copies on its clipboard (its "Tablet clipboard to Mac"
          * switch), on the reader thread. Sent once per session and again on every change; never by a
          * host that predates it. Only with setClipboardSupported(true).
          */
@@ -178,7 +178,7 @@ public final class ControlClient {
             int reqBitrateKbps, boolean preferTcp, boolean touchInput, boolean audioCap, boolean remoteMode, Listener listener) {
         Protocol.Endpoint endpoint = Protocol.parseEndpoint(host, port);
         if (endpoint == null) {
-            throw new IllegalArgumentException("Alamat host atau URL WebSocket tidak valid");
+            throw new IllegalArgumentException("Invalid host address or WebSocket URL");
         }
         connect(endpoint, secret, udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps, preferTcp, touchInput, audioCap, remoteMode, listener);
     }
@@ -199,7 +199,7 @@ public final class ControlClient {
     public void connect(Protocol.Endpoint endpoint, String secret, int udpPort, int reqWidth, int reqHeight, int reqFps,
             int reqBitrateKbps, boolean preferTcp, boolean touchInput, boolean audioCap, boolean remoteMode, Listener listener) {
         if (endpoint == null) {
-            throw new IllegalArgumentException("Endpoint tidak boleh kosong");
+            throw new IllegalArgumentException("The endpoint is required");
         }
         connect(Collections.singletonList(new Route(endpoint, preferTcp, remoteMode)), secret, udpPort, reqWidth,
                 reqHeight, reqFps, reqBitrateKbps, touchInput, audioCap, listener);
@@ -213,7 +213,7 @@ public final class ControlClient {
     public void connect(List<Route> candidates, String secret, int udpPort, int reqWidth, int reqHeight, int reqFps,
             int reqBitrateKbps, boolean touchInput, boolean audioCap, Listener listener) {
         if (candidates == null || candidates.isEmpty()) {
-            throw new IllegalArgumentException("Endpoint tidak boleh kosong");
+            throw new IllegalArgumentException("The endpoint is required");
         }
         boolean keyOnly = pairingKeys != null && (secret == null || secret.isEmpty());
         List<Route> routes = new ArrayList<>();
@@ -229,7 +229,7 @@ public final class ControlClient {
         }
         if (routes.isEmpty()) {
             throw new IllegalArgumentException(candidates.get(0).endpoint.useWebSocket
-                    ? "Passphrase tunnel harus 12-128 karakter tanpa karakter kontrol"
+                    ? "Tunnel passphrases must contain 12–128 characters without control characters"
                     : "Secret must be a 6-digit PIN or 12-128 char passphrase");
         }
         disconnect();
@@ -541,7 +541,7 @@ public final class ControlClient {
                 boolean wasAuthenticated = false;
                 try {
                     wasAuthenticated = session();
-                    reason = "koneksi berakhir";
+                    reason = "connection ended";
                 } catch (FatalAuthException e) {
                     stopped = true;
                     if (!userStopped) listener.onFatalError(e.reason, e.getMessage());
@@ -567,21 +567,21 @@ public final class ControlClient {
                     int next = (routeIndex + 1) % routes.size();
                     useRoute(next);
                     if (next != roundStart) {
-                        notifyState(STATE_RECONNECTING, reason + " — mencoba " + routeLabel(routes.get(next)) + "…");
+                        notifyState(STATE_RECONNECTING, reason + " — trying " + routeLabel(routes.get(next)) + "…");
                         continue;
                     }
                 }
                 long[] backoff = remoteMode ? REMOTE_BACKOFF_MS : BACKOFF_MS;
                 long delay = backoff[Math.min(failures, backoff.length - 1)];
                 failures++;
-                notifyState(STATE_RECONNECTING, reason + " — sambung ulang dalam " + delay / 1000 + " dtk");
+                notifyState(STATE_RECONNECTING, reason + " — reconnecting in " + delay / 1000 + " s");
                 try {
                     Thread.sleep(delay);
                 } catch (InterruptedException e) {
                     break;
                 }
             }
-            if (!userStopped) listener.onStateChanged(STATE_STOPPED, "berhenti");
+            if (!userStopped) listener.onStateChanged(STATE_STOPPED, "stopped");
         }
 
         /** One TCP or WebSocket connection. Returns true if it got as far as AUTH_OK. */
@@ -601,12 +601,12 @@ public final class ControlClient {
             InputStream inStream;
             InetAddress peerAddress;
             if (endpoint.useWebSocket) {
-                if (stopped) throw new IOException("dihentikan");
+                if (stopped) throw new IOException("stopped");
                 WebSocketStream ws = WebSocketStream.connect(endpoint, connectTimeout, READ_TICK_MS);
                 transportResource = ws;
                 if (stopped) {
                     closeSocket();
-                    throw new IOException("dihentikan");
+                    throw new IOException("stopped");
                 }
                 inStream = ws.getInputStream();
                 out = ws.getOutputStream();
@@ -614,7 +614,7 @@ public final class ControlClient {
             } else {
                 Socket s = new Socket();
                 transportResource = s;
-                if (stopped) throw new IOException("dihentikan");
+                if (stopped) throw new IOException("stopped");
                 s.setTcpNoDelay(true);
                 try {
                     s.setTrafficClass(0xB8);
@@ -629,7 +629,7 @@ public final class ControlClient {
             }
             Protocol.ControlFrameReader frames = new Protocol.ControlFrameReader(inStream);
 
-            notifyState(STATE_AUTHENTICATING, endpoint.useWebSocket ? "memverifikasi passphrase" : "memverifikasi PIN");
+            notifyState(STATE_AUTHENTICATING, endpoint.useWebSocket ? "memverifikasi passphrase" : "verifying PIN");
             PairingKeys keys = (capabilities & DevicePairing.CAP_PAIRING) != 0 ? pairingKeys : null;
             byte[] hello = Protocol.encodeHello(udpPort, reqWidth, reqHeight, reqFps, reqBitrateKbps,
                     preferTcp ? Protocol.TRANSPORT_TCP : Protocol.TRANSPORT_UDP, capabilities);
@@ -664,8 +664,8 @@ public final class ControlClient {
                 if (challenge != null && storedKey != null) keys.onForgotten(challenge.hostId); // removed on the Mac
                 if (pin.isEmpty()) {
                     throw new FatalAuthException(Protocol.AUTH_FAIL_BAD_PIN, storedKey != null
-                            ? "Mac ini sudah menghapus tablet dari daftar perangkat. Masukkan PIN untuk memasangkan ulang."
-                            : "Tablet belum terpasang dengan Mac ini. Masukkan PIN sekali untuk memasangkan.");
+                            ? "This Mac removed the tablet from its saved devices. Enter the PIN to pair again."
+                            : "This tablet is not paired with the Mac. Enter the PIN once to pair.");
                 }
                 proof = Protocol.computeAuthProof(pin, nonce);
             }
@@ -677,7 +677,7 @@ public final class ControlClient {
                         && ((FatalAuthException) failure).reason == Protocol.AUTH_FAIL_BAD_PIN) {
                     keys.onForgotten(challenge.hostId);
                     throw new FatalAuthException(Protocol.AUTH_FAIL_BAD_PIN,
-                            "Kunci pairing tidak cocok lagi. Masukkan PIN untuk memasangkan ulang.");
+                            "The pairing key no longer matches. Enter the PIN to pair again.");
                 }
                 throw failure;
             }
@@ -720,7 +720,7 @@ public final class ControlClient {
                         type = frames.read();
                     } catch (SocketTimeoutException tick) {
                         if (System.nanoTime() - lastInbound > deadAfter) {
-                            throw new IOException("host tidak menjawab " + (deadAfter / 1_000_000_000L) + " detik");
+                            throw new IOException("host has not responded for " + (deadAfter / 1_000_000_000L) + " seconds");
                         }
                         continue;
                     }
@@ -799,7 +799,7 @@ public final class ControlClient {
                     if (!stopped && clipboardCap) listener.onClipboardStatus(fromTablet);
                     return true;
                 case Protocol.MSG_DISCONNECT:
-                    throw new EOFException("host berhenti");
+                    throw new EOFException("host stopped");
                 default:
                     return true; // nothing else is expected after AUTH_OK; ignore
             }
@@ -916,8 +916,8 @@ public final class ControlClient {
                 try {
                     return frames.read();
                 } catch (SocketTimeoutException tick) {
-                    if (stopped) throw new IOException("dihentikan");
-                    if (System.nanoTime() > deadline) throw new SocketTimeoutException("host tidak menjawab handshake");
+                    if (stopped) throw new IOException("stopped");
+                    if (System.nanoTime() > deadline) throw new SocketTimeoutException("host did not respond to the handshake");
                 }
             }
         }
@@ -926,15 +926,15 @@ public final class ControlClient {
             int reason = Protocol.decodeAuthFail(frames.payload(), frames.payloadLength());
             switch (reason) {
                 case Protocol.AUTH_FAIL_BUSY:
-                    return new IOException("Mac sedang dipakai tablet lain");
+                    return new IOException("Another tablet is using this Mac");
                 case Protocol.AUTH_FAIL_BAD_PIN:
-                    return new FatalAuthException(reason, "PIN salah. Cek PIN terbaru di menu RevDesk di Mac (PIN berganti setiap host dimulai).");
+                    return new FatalAuthException(reason, "Incorrect PIN. Check the current PIN in the RevDesk menu on the Mac. It changes each time the host starts.");
                 case Protocol.AUTH_FAIL_BAD_VERSION:
-                    return new FatalAuthException(reason, "Versi protokol beda. Perbarui aplikasi dan revdesk-host.");
+                    return new FatalAuthException(reason, "Protocol version mismatch. Update the app and revdesk-host.");
                 case Protocol.AUTH_FAIL_RATE_LIMITED:
-                    return new FatalAuthException(reason, "Terlalu banyak PIN salah. Tunggu 30 detik.");
+                    return new FatalAuthException(reason, "Too many incorrect PIN attempts. Wait 30 seconds.");
                 default:
-                    return new FatalAuthException(reason, "Ditolak host (" + Protocol.authFailName(reason) + ")");
+                    return new FatalAuthException(reason, "Host rejected the connection (" + Protocol.authFailName(reason) + ")");
             }
         }
 
@@ -990,7 +990,7 @@ public final class ControlClient {
     static String routeLabel(Route r) {
         Protocol.Endpoint e = r.endpoint;
         if (e.useWebSocket) return "WSS " + e.displayHost();
-        if (Protocol.isLoopbackHost(e.host)) return "Kabel USB";
+        if (Protocol.isLoopbackHost(e.host)) return "USB cable";
         return (r.remote ? "VPN " : "LAN ") + e.displayHost() + ":" + e.port;
     }
 
@@ -1003,18 +1003,18 @@ public final class ControlClient {
         if (e instanceof ConnectException) {
             String detail = e.getMessage() == null ? "" : e.getMessage();
             if (detail.contains("ENETUNREACH") || detail.contains("Network is unreachable")) {
-                return "jaringan tablet tidak tersambung (Wi-Fi mati?). Nyalakan Wi-Fi, atau pakai Kabel USB";
+                return "Tablet network is unavailable. Turn on Wi-Fi or use USB cable mode";
             }
             if (usbCable) {
-                return "Kabel USB belum siap: nyalakan switch Kabel USB di menu RevDesk Mac dan pastikan kabel/USB debugging tersambung";
+                return "USB is not ready. Turn on USB cable mode in RevDesk on the Mac, connect the cable and enable USB debugging";
             }
-            return "Mac menolak koneksi (host RevDesk belum jalan?)";
+            return "The Mac refused the connection. Check that the RevDesk host is running";
         }
-        if (e instanceof NoRouteToHostException) return "Mac tidak terjangkau di Wi-Fi ini";
-        if (e instanceof UnknownHostException) return "alamat Mac tidak dikenal";
-        if (e instanceof SocketTimeoutException) return "Mac tidak menjawab";
-        if (e instanceof Protocol.WireFormatException) return "pesan tidak valid dari host";
-        if (e instanceof EOFException) return e.getMessage() == null ? "koneksi ditutup host" : e.getMessage();
+        if (e instanceof NoRouteToHostException) return "The Mac is unreachable on this Wi-Fi network";
+        if (e instanceof UnknownHostException) return "Unknown Mac address";
+        if (e instanceof SocketTimeoutException) return "The Mac did not respond";
+        if (e instanceof Protocol.WireFormatException) return "Invalid message from the host";
+        if (e instanceof EOFException) return e.getMessage() == null ? "The host closed the connection" : e.getMessage();
         String message = e.getMessage();
         return message == null ? e.getClass().getSimpleName() : message;
     }

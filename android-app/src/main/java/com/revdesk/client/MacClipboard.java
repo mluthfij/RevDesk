@@ -9,7 +9,7 @@ import android.widget.Toast;
 
 /**
  * Text copied on the tablet, onto the Mac's clipboard. Watches Android's clipboard for MainActivity
- * and sends through ClipboardSync; "Salin ke Mac" (SendToMacActivity) reaches the live session through
+ * * and sents through ClipboardSync; "Copy to Mac" (SendToMacActivity) reaches the live session through
  * {@link #active}. UI thread only.
  */
 final class MacClipboard {
@@ -124,7 +124,7 @@ final class MacClipboard {
         return text == null ? null : text.toString();
     }
 
-    /** "Salin ke Mac" for text another app handed over. Returns what to tell the user. */
+    /**"Copy to Mac" for text another app handed over. */
     static String sendFromMenu(String text) {
         MacClipboard live = active;
         return message(live == null ? ClipboardSync.NOT_READY : live.sync.sendNow(text));
@@ -133,17 +133,17 @@ final class MacClipboard {
     private static String message(int result) {
         switch (result) {
             case ClipboardSync.SENT:
-                return "Disalin ke Mac";
+                return "Copied to Mac";
             case ClipboardSync.NOT_READY:
-                return "RevDesk belum tersambung ke Mac.";
+                return "RevDesk is not connected to the Mac.";
             case ClipboardSync.OLD_HOST:
-                return "RevDesk di Mac belum bisa menerima clipboard. Perbarui RevDesk di Mac.";
+                return "This version of RevDesk on the Mac cannot receive clipboard text. Update it and try again.";
             case ClipboardSync.SWITCHED_OFF:
-                return "Nyalakan \"Clipboard tablet ke Mac\" di menu RevDesk di Mac.";
+                return "Turn on \"Tablet clipboard to Mac\" in the RevDesk menu on the Mac.";
             case ClipboardSync.TOO_LONG:
-                return "Teks terlalu panjang untuk clipboard Mac (maks 64 KB).";
+                return "Text exceeds the Mac clipboard limit (64 KB).";
             default:
-                return "Tidak ada teks untuk disalin.";
+                return "There is no text to copy.";
         }
     }
 }

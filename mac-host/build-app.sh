@@ -55,9 +55,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>RevDesk membutuhkan akses jaringan lokal untuk mengirim video layar kedua ke tablet SM-T285 lewat Wi-Fi.</string>
+  <string>RevDesk needs local network access to stream the second display to your SM-T285 tablet over Wi-Fi.</string>
   <key>NSCameraUsageDescription</key>
-  <string>RevDesk mengirim kamera tablet ke "RevDesk Camera" agar bisa dipakai sebagai webcam di Discord, Zoom, dan FaceTime.</string>
+  <string>RevDesk sends the tablet camera feed to RevDesk Camera so it can be used as a webcam in Discord, Zoom and FaceTime.</string>
   <key>NSBonjourServices</key>
   <array>
     <string>_revdesk._tcp</string>
@@ -80,7 +80,7 @@ Drivers/RevDeskCamera/build-plugin.sh "$PWD/$APP_BUNDLE/Contents/Resources"
 echo "[3c/4] RevDesk Camera (camera extension; needs a paid Apple Developer Program team)"
 # A system extension is signed with a provisioning profile that Personal Teams cannot get. The
 # first paid team Xcode knows is used (override with REVDESK_TEAM); without one RevDesk is built
-# without the extension and the tablet camera only shows in its "Kamera Tablet" window.
+# without the extension and the tablet camera only shows in its "Tablet Camera" window.
 APP_ENTITLEMENTS=""
 TEAM="${REVDESK_TEAM:-$(defaults export com.apple.dt.Xcode - 2>/dev/null | python3 -c '
 import plistlib, sys
@@ -90,9 +90,9 @@ print(paid[0] if paid else "")' 2>/dev/null || true)}"
 if [[ "${REVDESK_CAMERA:-1}" == "0" ]]; then
   echo "  dilewati (REVDESK_CAMERA=0)"
 elif [[ -z "$TEAM" ]]; then
-  echo "  dilewati: Xcode belum punya tim Apple Developer Program berbayar (Personal Team tidak boleh System Extension)"
+  echo "  skipped: Xcode has no paid Apple Developer Program team (Personal Teams cannot use System Extensions)"
 elif ! command -v xcodegen >/dev/null; then
-  echo "  dilewati: xcodegen tidak ada (brew install xcodegen)"
+  echo "  skipped: no xcodegen (brew install xcodegen)"
 else
   CAMERA_DD="$OUT_DIR/camera-dd"
   (cd CameraExtension && xcodegen generate -q)
@@ -108,10 +108,10 @@ else
     codesign -d --entitlements - --xml "$HOST_APP" >"$APP_ENTITLEMENTS" 2>/dev/null
     # Sign RevDesk with the identity that matches the profile Xcode fetched.
     SIGN_IDENTITY="${SIGN_IDENTITY:-$(codesign -dvv "$HOST_APP" 2>&1 | sed -n 's/^Authority=\(Apple Development:.*\)$/\1/p' | head -n 1)}"
-    echo "  disertakan (tim $TEAM)"
+    echo "  included (team $TEAM)"
   else
-    grep -m 1 "error:" "$OUT_DIR/camera-build.log" | sed 's/^.*error: /  gagal: /' || true
-    echo "  RevDesk dibangun tanpa RevDesk Camera; log: mac-host/$OUT_DIR/camera-build.log"
+    grep -m 1 "error:" "$OUT_DIR/camera-build.log" | sed 's/^.*error: /  failed: /' || true
+    echo "  RevDesk was built without the Camera Extension. Log: mac-host/$OUT_DIR/camera-build.log"
   fi
 fi
 
@@ -130,6 +130,6 @@ fi
 codesign --verify --verbose "$APP_BUNDLE"
 
 echo ""
-echo "App siap: mac-host/$APP_BUNDLE"
-echo "Buka:     open mac-host/$APP_BUNDLE"
-echo "Pasang:   cp -R mac-host/$APP_BUNDLE /Applications/   (RevDesk Camera hanya terpasang dari /Applications)"
+echo "App ready: mac-host/$APP_BUNDLE"
+echo "Open:     open mac-host/$APP_BUNDLE"
+echo "Install:  cp -R mac-host/$APP_BUNDLE /Applications/   (RevDesk Camera is installed only from /Applications)"

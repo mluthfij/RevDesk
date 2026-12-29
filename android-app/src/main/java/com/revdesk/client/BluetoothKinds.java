@@ -83,9 +83,9 @@ public final class BluetoothKinds {
             case KIND_KEYBOARD: return "Keyboard";
             case KIND_MOUSE: return "Mouse";
             case KIND_KEYBOARD_MOUSE: return "Keyboard + mouse";
-            case KIND_OTHER_INPUT: return "Perangkat input lain";
-            case KIND_UNKNOWN: return "Jenis tidak diketahui";
-            default: return "Bukan keyboard/mouse";
+            case KIND_OTHER_INPUT: return "Other input device";
+            case KIND_UNKNOWN: return "Unknown type";
+            default: return "Not a keyboard or mouse";
         }
     }
 

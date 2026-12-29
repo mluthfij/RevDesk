@@ -23,12 +23,12 @@ TOKEN="$(read_field token)"
 if [[ "${1:-}" == "--remove" ]]; then
   [[ -n "$NAME" ]] && "${WRANGLER[@]}" delete --name "$NAME" --force || true
   rm -f "$CONFIG"
-  echo "Relay dihapus. RevDesk kembali memakai URL Quick Tunnel biasa."
+  echo "Relay deleted. RevDesk will use the regular Quick Tunnel URL."
   exit 0
 fi
 
 if ! "${WRANGLER[@]}" whoami 2>/dev/null | grep -q "associated with"; then
-  echo "Belum login Cloudflare. Jalankan dulu: npx wrangler login" >&2
+  echo "Sign in to Cloudflare first: npx wrangler login" >&2
   exit 1
 fi
 
@@ -39,7 +39,7 @@ OUT="$("${WRANGLER[@]}" deploy --name "$NAME" 2>&1)" || { echo "$OUT" >&2; exit 
 HTTPS_URL="$(grep -Eo "https://$NAME\.[a-z0-9-]+\.workers\.dev" <<<"$OUT" | head -n 1)"
 if [[ -z "$HTTPS_URL" ]]; then
   echo "$OUT" >&2
-  echo "Alamat workers.dev tidak ditemukan. Pilih subdomain workers.dev sekali di dashboard Cloudflare (Workers & Pages), lalu ulangi." >&2
+  echo "No workers.dev address found. Set a workers.dev subdomain in the Cloudflare dashboard (Workers & Pages), then try again." >&2
   exit 1
 fi
 printf '%s' "$TOKEN" | "${WRANGLER[@]}" secret put REGISTER_TOKEN --name "$NAME" >/dev/null
@@ -57,6 +57,6 @@ EOF
 mv "$CONFIG.tmp" "$CONFIG"
 chmod 600 "$CONFIG"
 
-echo "Relay siap: $WSS_URL"
-echo "Cek: curl $HTTPS_URL/_revdesk/health"
-echo "Mulai ulang RevDesk di Mac (dengan Cloudflare Tunnel aktif), lalu scan QR WSS sekali di tablet."
+echo "Relay ready: $WSS_URL"
+echo "Check: curl $HTTPS_URL/_revdesk/health"
+echo "Restart RevDesk on the Mac with Cloudflare Tunnel enabled, then scan the WSS QR code once on the tablet."

@@ -16,8 +16,8 @@ enum LockTest {
         let seconds = min(max(requested, 5), maxSeconds)
         guard LocalInputLock.isPermitted else {
             print("""
-                Uji kunci butuh izin Accessibility untuk aplikasi terminal ini.
-                Buka System Settings → Privacy & Security → Accessibility, aktifkan Terminal (atau iTerm), lalu jalankan lagi.
+                Key test requires Accessibility clearance for this terminal application.
+                Open System Settings → Privacy & Security → Accessibility, enable Terminal (or iTerm), and then restart.
                 """)
             exit(1)
         }
@@ -25,7 +25,7 @@ enum LockTest {
         // Fail-safe on top of the lock's own timer: whatever happens, this process (and with it the
         // event tap) is gone a few seconds after the limit.
         DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(seconds + 8)) {
-            print("\nBatas keras tercapai: proses dihentikan (event tap ikut hilang).")
+            print("\n Hard Limit reached: process terminated (eternal tap missing).")
             exit(3)
         }
 
@@ -41,12 +41,12 @@ enum LockTest {
             states.append(state)
             switch state {
             case .locked:
-                print("🔒 TERKUNCI. Coba sekarang: ketik, gerakkan trackpad, klik, scroll, tombol volume. Semuanya harus diam.")
-                print("   Kursor bergeser sendiri tiap detik = input 'tablet' tetap lolos.")
-                print("   Buka dengan Ctrl+C, atau klik trackpad 5x cepat. Terbuka otomatis dalam \(seconds) detik.")
+                print("Try now: type, move trackpad, click, scroll, volume button.")
+                print("   Cursor shifts on its own every second = input 'tablet' still escapes.")
+                print("   Open with Ctrl+C, or click trackpad 5x fast. Auto-open in \(seconds) seconds.")
             case .lockedKeyboardOpen:
-                print("⚠️  Secure Input aktif (kolom password / Secure Keyboard Entry): keyboard lolos, Ctrl+C tidak terbaca. "
-                    + "Trackpad tetap terkunci; pakai 5 klik cepat.")
+                print("⚠ Secure Input is active (password field or Secure Keyboard Entry). The keyboard remains unlocked and Ctrl+C cannot unlock the Mac. "
+                    + "Trackpad stays locked; use 5 quick clicks.")
             case .unlocked:
                 nudgeTimer?.cancel()
                 report(lock.currentStats, reason: reason, nudges: nudges, sawSecureInput: states.contains(.lockedKeyboardOpen))
@@ -60,18 +60,18 @@ enum LockTest {
         let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         sigint.setEventHandler {
             // Only reachable while unlocked or under Secure Input: a locked Ctrl+C never reaches Terminal.
-            print("\nCtrl+C sampai ke Terminal (belum terkunci, atau Secure Keyboard Entry Terminal aktif). Uji dihentikan.")
+            print("\n Ctrl+C to Terminal (unlocked, or Secure Keyboard Terminal Entry). Test terminated.")
             exit(130)
         }
         sigint.resume()
 
         print("""
-            Uji kunci Mac (\(seconds) detik, batas keras \(maxSeconds) detik).
-            Mengunci dalam 3 detik. Lepaskan semua tombol dan jari dari trackpad.
+            Mac key test (\(seconds) seconds, hard limit \(maxSeconds) seconds).
+            Lock in three seconds, remove all buttons and fingers from the trackpad.
             """)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             guard lock.engage() else {
-                print("❌ macOS menolak event tap. Kunci tidak bisa dipakai di Mac ini dengan izin sekarang.")
+                print("macOS rejects the tap event. The key cannot be used on this Mac with permission now.")
                 exit(2)
             }
             let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -93,16 +93,16 @@ enum LockTest {
     private static func report(_ stats: LocalInputLock.Stats, reason: InputLockReason, nudges: Int, sawSecureInput: Bool) {
         print("""
 
-            🔓 Terbuka: \(LocalInputLock.describe(reason)).
-            Diblokir dari Mac : \(stats.keys) tombol, \(stats.pointer) gerakan/klik, \(stats.scroll) scroll, \(stats.gestures) gestur, \(stats.system) tombol media (\(stats.other) lain-lain)
-            Input "tablet"    : \(nudges) geseran kursor dikirim, \(stats.fromTablet) event bertanda terlihat oleh tap
-            Secure Input      : \(sawSecureInput ? "sempat aktif" : "tidak aktif")
+            \(LocalInputLock.describe(reason)).
+            Blocked from Mac: \(stats.keys) button, \(stats.pointer) motion/click, \(stats.scroll) scroll, \(stats.gestures) gestur, \(stats.system) media button (\(stats.other) lain-lain)
+            Input "tablet": \(nudges) shift cursor sent, \(stats.fromTablet) event marked by tap
+            Secure Input      : \(sawSecureInput ? "Could be active" : "disabled")
 
-            Cek mandiri:
-              1. Saat terkunci, keyboard, trackpad, klik dan scroll Mac tidak berfungsi?
-              2. Kursor tetap bergeser sendiri tiap detik?
-              3. Ctrl+C (atau 5 klik) langsung membuka kunci, dan Mac normal lagi?
-            Kalau ketiganya ya, kunci aman dipakai di Mac ini.
+            Self-check:
+              1. When locked, keyboard, trackpad, click and scroll Mac doesn't work?
+              2. Cursor keeps shifting itself every second?
+              3. Ctrl+C (or 5 clicks) unlocks immediately, and Mac is normal again?
+            All three of them, they're safe here on the Mac.
             """)
     }
 }

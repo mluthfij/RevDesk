@@ -74,19 +74,19 @@ public final class LocalInputLock: @unchecked Sendable {
         stateLock.unlock()
 
         if simulated {
-            Log.info("Kunci Mac (mode uji): tidak ada event tap; keyboard dan trackpad Mac tidak benar-benar dikunci.")
+            Log.info("Mac lock (test mode): no event tap. The Mac keyboard and trackpad remain unlocked.")
         } else {
             guard startTap() else {
                 stateLock.lock()
                 engaged = false
                 stateLock.unlock()
-                Log.warn("Kunci Mac gagal: macOS menolak event tap. Pastikan RevDesk (atau Terminal) diizinkan di "
+                Log.warn("Could not lock the Mac because macOS rejected the event tap. Make sure RevDesk (or Terminal) is allowed in "
                     + "System Settings → Privacy & Security → Accessibility.")
                 return false
             }
             startWatchdog()
-            Log.info("Mac dikunci (\(tapLevel)): keyboard, trackpad dan mouse Mac diblokir; tablet tetap bisa mengontrol. "
-                + "Buka dengan Ctrl+C di keyboard Mac, klik trackpad 5x cepat, atau tombol gembok di tablet.")
+            Log.info("Mac is locked (\(tapLevel)): keyboard, trackpad and Mac mouse are blocked; the tablet can still control. "
+                + "Unlock with Ctrl+C on the Mac keyboard, five quick trackpad clicks, or the tablet lock button.")
         }
         state = .locked
         if !simulated, IsSecureEventInputEnabled() { state = .lockedKeyboardOpen }
@@ -95,7 +95,7 @@ public final class LocalInputLock: @unchecked Sendable {
         return true
     }
 
-    /// Unlocks. `note` replaces the reason in the log line (e.g. "tablet terputus").
+    /// Unlocks. `note` replaces the reason in the log line (e.g. "tablet disconnected").
     public func release(_ reason: InputLockReason, note: String? = nil) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard state.isLocked else { return }
@@ -107,7 +107,7 @@ public final class LocalInputLock: @unchecked Sendable {
         stateLock.unlock()
         let seconds = Int(ProcessInfo.processInfo.systemUptime - engagedAt)
         // Counts only: what was typed is never looked at beyond the unlock shortcut.
-        Log.info("Kunci Mac dibuka (\(note ?? Self.describe(reason))) setelah \(seconds) detik. Diblokir: \(summary.keys) tombol, "
+        Log.info("Mac unlocked (\(note ?? Self.describe(reason))) after \(seconds) seconds. Blocked: \(summary.keys) keystrokes, "
             + "\(summary.pointer) gerakan/klik, \(summary.scroll) scroll, \(summary.gestures) gestur, \(summary.system) tombol media.")
         state = .unlocked
         isSimulated = false
@@ -123,14 +123,14 @@ public final class LocalInputLock: @unchecked Sendable {
 
     public static func describe(_ reason: InputLockReason) -> String {
         switch reason {
-        case .none: return "tanpa alasan"
-        case .tablet: return "dari tablet"
-        case .macShortcut: return "Ctrl+C di keyboard Mac"
-        case .macClicks: return "5 klik cepat di trackpad Mac"
-        case .menuBar: return "dari menu bar RevDesk"
-        case .tapFailed: return "event tap dimatikan macOS atau izin Accessibility dicabut"
-        case .inputUnavailable: return "sentuhan tablet tidak lagi mengontrol Mac"
-        case .timeLimit: return "batas waktu uji"
+        case .none: return "No reason."
+        case .tablet: return "from the tablet"
+        case .macShortcut: return "Ctrl+C on the Mac keyboard"
+        case .macClicks: return "5 quick clicks on Mac trackpad"
+        case .menuBar: return "from the RevDesk menu bar"
+        case .tapFailed: return "macOS disabled the event tap or Accessibility permission was revoked"
+        case .inputUnavailable: return "The touch tablet no longer controls the Mac."
+        case .timeLimit: return "test time limit"
         }
     }
 
@@ -148,7 +148,7 @@ public final class LocalInputLock: @unchecked Sendable {
                 eventsOfInterest: mask, callback: localInputLockCallback, userInfo: info)
             if port == nil {
                 // Session level still blocks keys, clicks and scrolls; the cursor itself may still move.
-                level = "sesi"
+                level = "session"
                 port = CGEvent.tapCreate(
                     tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                     eventsOfInterest: mask, callback: localInputLockCallback, userInfo: info)
@@ -164,7 +164,7 @@ public final class LocalInputLock: @unchecked Sendable {
             tap = port
             runLoop = loop
             stateLock.unlock()
-            tapLevel = level == "HID" ? "event tap HID" : "event tap sesi, kursor mungkin masih bergerak"
+            tapLevel = level == "HID" ? "event tap HID" : "session tap event, cursor may still be moving"
             created = true
             ready.signal()
             CFRunLoopRun()
@@ -266,7 +266,7 @@ public final class LocalInputLock: @unchecked Sendable {
     private func checkHealth() {
         guard state.isLocked, !isSimulated else { return }
         guard Self.isPermitted else {
-            release(.tapFailed, note: "izin Accessibility dicabut")
+            release(.tapFailed, note: "Accessibility permission revoked")
             return
         }
         stateLock.lock()
@@ -279,7 +279,7 @@ public final class LocalInputLock: @unchecked Sendable {
         if !CGEvent.tapIsEnabled(tap: port) {
             CGEvent.tapEnable(tap: port, enable: true)
             if CGEvent.tapIsEnabled(tap: port) {
-                Log.warn("Event tap kunci Mac sempat dimatikan macOS dan sudah dinyalakan lagi.")
+                Log.warn("macOS briefly disabled the Mac lock event tap. The event tap was reenabled.")
                 reenableFailures = 0
             } else {
                 reenableFailures += 1
@@ -296,14 +296,14 @@ public final class LocalInputLock: @unchecked Sendable {
             if next == .lockedKeyboardOpen {
                 logSecureInput()
             } else {
-                Log.info("Secure Input selesai: keyboard Mac terkunci lagi.")
+                Log.info("Secure Input ended. The Mac keyboard is locked again.")
             }
         }
     }
 
     private func logSecureInput() {
-        Log.warn("Secure Input macOS aktif (kolom password atau Secure Keyboard Entry): keyboard Mac tidak terkunci dan "
-            + "Ctrl+C tidak terbaca. Trackpad tetap terkunci; buka dengan 5 klik cepat atau dari tablet.")
+        Log.warn("macOS Secure Input is active (password field or Secure Keyboard Entry). The Mac keyboard is unlocked, and "
+            + "Ctrl+C cannot unlock the Mac. The trackpad stays locked. Unlock with five quick clicks or from the tablet.")
     }
 
     // MARK: - Held keys at lock time

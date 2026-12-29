@@ -26,11 +26,11 @@ KEY_PASS="${KEY_PASS:-android}"
 ZXING_JAR="libs/zxing-core-3.5.4.jar"
 
 for tool in aapt2 zipalign apksigner; do
-  [[ -x "$BUILD_TOOLS/$tool" ]] || { echo "Tidak ditemukan: $BUILD_TOOLS/$tool" >&2; exit 1; }
+  [[ -x "$BUILD_TOOLS/$tool" ]] || { echo "Not found: $BUILD_TOOLS/$tool" >&2; exit 1; }
 done
-[[ -f "$ANDROID_JAR" ]] || { echo "Tidak ditemukan: $ANDROID_JAR" >&2; exit 1; }
-[[ -f "$ZXING_JAR" ]] || { echo "Tidak ditemukan: $ZXING_JAR" >&2; exit 1; }
-command -v javac >/dev/null || { echo "javac tidak ditemukan (set JAVA_HOME)" >&2; exit 1; }
+[[ -f "$ANDROID_JAR" ]] || { echo "Not found: $ANDROID_JAR" >&2; exit 1; }
+[[ -f "$ZXING_JAR" ]] || { echo "Not found: $ZXING_JAR" >&2; exit 1; }
+command -v javac >/dev/null || { echo "javac not found (set JAVA_HOME)" >&2; exit 1; }
 if [[ -f "$R8_JAR" ]]; then
   D8=(java -cp "$R8_JAR" com.android.tools.r8.D8)
 else
@@ -42,7 +42,7 @@ APK="$OUT/RevDesk-SM-T285.apk"
 rm -rf "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/unsigned.apk" "$OUT/aligned.apk" "$APK"
 mkdir -p "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
-echo "[1/6] aapt2: resources (versi $VERSION, build $BUILD_NUMBER)"
+echo "[1/6] aapt2: resources (version $VERSION, build $BUILD_NUMBER)"
 "$BUILD_TOOLS/aapt2" compile --dir res -o "$OUT/res/resources.zip"
 "$BUILD_TOOLS/aapt2" link -o "$OUT/unsigned.apk" -I "$ANDROID_JAR" --manifest AndroidManifest.xml \
   --min-sdk-version 23 --target-sdk-version 35 --version-name "$VERSION" --version-code "$BUILD_NUMBER" \
@@ -68,7 +68,7 @@ echo "[5/6] zipalign"
 
 echo "[6/6] apksigner"
 if [[ ! -f "$KEYSTORE" ]]; then
-  echo "Membuat debug keystore di $KEYSTORE"
+  echo "Creating debug keystore at $KEYSTORE"
   mkdir -p "$(dirname "$KEYSTORE")"
   keytool -genkeypair -keystore "$KEYSTORE" -alias "$KEY_ALIAS" -storepass "$KEY_PASS" -keypass "$KEY_PASS" \
     -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000 >/dev/null
@@ -81,5 +81,5 @@ fi
 rm -f "$OUT/unsigned.apk" "$OUT/aligned.apk" "$APK.idsig"
 
 echo
-echo "APK siap: android-app/$APK ($(du -h "$APK" | cut -f1 | tr -d ' '))"
-echo "Pasang:   ~/Library/Android/sdk/platform-tools/adb install -r android-app/$APK"
+echo "APK ready: android-app/$APK ($(du -h "$APK" | cut -f1 | tr -d ' '))"
+echo "Install:  ~/Library/Android/sdk/platform-tools/adb install -r android-app/$APK"

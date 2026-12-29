@@ -7,9 +7,6 @@ RevDesk turns a Samsung Galaxy Tab A 7.0 (SM-T285, LineageOS 14.1 / Android 7.1.
 **second screen (extended display)** for a MacBook Pro M1 Pro, entirely over Wi-Fi. The USB cable
 is only needed once, to install the APK.
 
-The app's interface is in Indonesian. This README quotes its labels exactly as they appear on screen,
-usually followed by an English translation in parentheses.
-
 The project has two parts:
 
 | Part | Contents |
@@ -96,7 +93,7 @@ open mac-host/build/RevDesk.app                   # or open RevDesk from Applica
 
 - The **RevDesk** icon appears at the top right of the menu bar (no Dock icon and no Terminal window).
 - Click the icon → turn on the **RevDesk** switch to start the host, view/copy the **6-digit PIN** and the Mac's address, click the **QR** icon next to the PIN to show the pairing QR code (`LAN`, `VPN`, or `WSS`, matching the active transport), set touch control / HiDPI / start automatically, or open the **Log** window when needed.
-- Use **PIN kustom…** (custom PIN) if you want a temporarily fixed PIN (kept only in memory, never written to disk).
+- Use **Pairing Key…** if you want a temporarily fixed PIN (kept only in memory, never written to disk).
 - The `build-app.sh` script automatically uses a local **Apple Development** certificate if one is available (so that macOS remembers the Screen Recording, Local Network, and Accessibility permissions across rebuilds).
 
 ### Alternative: the `revdesk-host` CLI in Terminal
@@ -119,7 +116,7 @@ press Ctrl+C: the virtual display is released and windows go back to the MacBook
    - Without this permission, macOS blocks UDP video to the tablet. The host log then contains `No route to host` together with a warning that lists the steps.
    - The tablet keeps working over TCP, but TCP stutters more easily when the Wi-Fi loses packets.
 3. **How to use the "RevDesk SM-T285" display.** macOS keeps every new display switched off until a mode is chosen.
-   - **Default: automatic mirroring.** As soon as the tablet connects, the host makes the tablet a copy of the Mac's screen (the Mac's resolution is not changed), without waiting for a choice in Control Center. The **Mirror layar Mac saat tersambung** (mirror the Mac's screen while connected) switch in the RevDesk menu controls this (on by default; CLI: `--mirror`). Extend can still be chosen at any time through Control Center → Screen Mirroring or System Settings → Displays. If macOS refuses automatic mirroring within 20 seconds, the host goes back to waiting for a choice as described below.
+   - **Default: automatic mirroring.** As soon as the tablet connects, the host makes the tablet a copy of the Mac's screen (the Mac's resolution is not changed), without waiting for a choice in Control Center. The **Mirror Mac screen when connected** switch in the RevDesk menu controls this (on by default; CLI: `--mirror`). Extend can still be chosen at any time through Control Center → Screen Mirroring or System Settings → Displays. If macOS refuses automatic mirroring within 20 seconds, the host goes back to waiting for a choice as described below.
    - With that switch off, macOS asks for the mode as usual:
    - **Extend:** the tablet becomes an extra display with its own desktop. This is the usual way to use it.
    - **Share entire screen (mirror):** the tablet shows a copy of the whole Mac screen. The Mac stays at its own resolution. Because the screens have different shapes, the Mac's picture is stretched slightly to fill the tablet without black bars: a 1512×982 screen appears about 4% wider.
@@ -130,7 +127,7 @@ press Ctrl+C: the virtual display is released and windows go back to the MacBook
 4. **Accessibility**, for touch control, also for the same terminal app: System Settings → Privacy & Security → Accessibility.
    - When a tablet that asks for touch control connects for the first time, macOS shows this permission request by itself.
    - The host checks the permission every second, so touch usually works as soon as it is granted, without reconnecting. If it still does not, restart the host.
-   - Without this permission, the tablet still shows the screen, and the HUD shows `sentuh: menunggu izin Accessibility di Mac` (touch: waiting for the Accessibility permission on the Mac).
+   - Without this permission, the tablet still shows the screen, and the HUD shows `touch: waiting for Accessibility permission on the Mac`.
    - Don't need touch control? Run the host with `--no-input`, and this permission is not requested.
 
 ## 2. Install the APK on the tablet
@@ -148,26 +145,26 @@ Once it is installed, the USB cable can be unplugged.
 ## 3. Connecting
 
 1. Open **RevDesk** on the tablet. The quickest way: click the **QR** icon in the Mac's `RevDesk.app` popover (pick the `LAN`, `VPN`, or `WSS` tab when available), then tap **Scan QR** on the tablet and allow **Camera** access (only once). The mode, address, port, preset, and key are filled in and it connects automatically.
-   - The manual way: a Mac running the host appears in the "Mac di jaringan ini" (Macs on this network) list; tap it to fill in the IP and port. If the router blocks mDNS, enter the IP and port by hand.
-2. To connect manually, enter the **PIN** (or the tunnel/remote passphrase) from the Mac, then tap **Hubungkan** (connect) or the Done key on the keyboard.
+   - The manual way: a Mac running the host appears in the "Macs on this network" list; tap it to fill in the IP and port. If the router blocks mDNS, enter the IP and port by hand.
+2. To connect manually, enter the **PIN** (or the tunnel/remote passphrase) from the Mac, then tap **Connect** or the Done key on the keyboard.
 3. The available options:
    - the **UDP** transport (default, lowest latency) or **TCP** (fallback);
    - **15 / 30 / 60 fps** (60 fps recommended on a LAN; 15–30 fps in Remote/WAN mode);
-   - bitrate **0,5 / 1 / 1,5 / 2,5 / 4 Mbps**;
-   - **Mode Remote (VPN / lintas jaringan)** (Remote mode: VPN / across networks) — looser timeouts (12 s), a 30 fps / 1 Mbps / TCP / audio-off preset, and support for passphrases of 12–128 characters;
-   - **Host tersimpan** (saved hosts) — tap **Simpan host ini** (save this host) to save a label + IP/hostname + port (the PIN/passphrase is never saved); long-press a row to delete it;
-   - the decoder (Otomatis = hardware first);
-   - **Sentuh layar mengontrol Mac** (touching the screen controls the Mac; on by default).
-   - **Putar audio Mac di tablet** (play the Mac's audio on the tablet; off by default; it can also be turned on/off live with the **Audio: Aktif / Mati** button in the 3-finger HUD).
+   - bitrate **0.5 / 1 / 1.5 / 2.5 / 4 Mbps**;
+   - **Remote mode (VPN / across networks)** — looser timeouts (12 s), a 30 fps / 1 Mbps / TCP / audio-off preset, and support for passphrases of 12–128 characters;
+   - **Saved hosts** — tap **Save this host** to save a label + IP/hostname + port (the PIN/passphrase is never saved); long-press a row to delete it;
+   - the **Automatic (hardware first)** decoder option;
+   - **Touch the screen to control the Mac** (on by default).
+   - **Play Mac audio on the tablet** (off by default; it can also be turned on/off live with the **Audio: On / Off** button in the 3-finger HUD).
 4. While streaming:
-   - the HUD and the **Putuskan** (disconnect) button appear with a **three-finger tap** when touch is on, or a **double tap** when touch is off;
+   - the HUD and the **Disconnect** button appear with a **three-finger tap** when touch is on, or a **double tap** when touch is off;
    - the Back button also disconnects;
    - sending RevDesk to the background (Home, switching apps, screen off) **does not end the session**: the Mac stops
      sending video and audio, the connection stays logged in, and the virtual display on the Mac stays. When RevDesk is opened
      again, the Mac's screen shows up right away, without PIN verification or reconnecting;
-   - meanwhile the **Tersambung ke …** (connected to …) notification is shown: tap it to go back, or **Putuskan** to disconnect
+   - meanwhile the **Connected to …** notification is shown: tap it to go back, or **Disconnect** to disconnect
      (Android 13+ shows it only if RevDesk's notifications are allowed in Settings; the session keeps running without it);
-   - the session ends when RevDesk is **closed from Recents** (swipe its card away), through **Putuskan**, or with the Back button.
+   - the session ends when RevDesk is **closed from Recents** (swipe its card away), through **Disconnect**, or with the Back button.
 
 Settings are saved on the tablet, but **the PIN is never saved**: it only exists in memory while
 the app is open.
@@ -177,52 +174,52 @@ the app is open.
 | Part | Meaning |
 |---|---|
 | `UDP`/`TCP` | The transport in use |
-| `fps diminta` (fps requested), `Mbps` | The frame rate the tablet requested and the bitrate actually received |
+| `fps requested`, `Mbps` | The frame rate the tablet requested and the bitrate actually received |
 | `RTT` | The PING round-trip time to the Mac |
 | `decode … ms (tahan N)` | The average time from a frame entering the decoder to leaving it. N (`tahan`, held) = how many new frames went in while that frame was in the decoder (~3.5 is normal on the SM-T285 at 60 fps) |
-| `tampil` (shown) | Frames per second actually rendered |
-| `hilang` (lost) | Gaps in the UDP packets. This is the Wi-Fi, not the app |
-| `lewati` (skipped) | Stale frames skipped in favour of the newest frame |
-| `input penuh` (input full) | The decoder had no room to accept a frame. If it happens 3 times within 5 seconds, the app drops to 30 fps by itself and says so |
-| `sentuh` (touch) | `aktif` (on); `menunggu izin Accessibility di Mac` (waiting for the Accessibility permission on the Mac); `mode uji` (test mode: host `--test-pattern`, touches are only written to the host log); `tidak didukung host` (not supported by the host: an older host or `--no-input`); `mati` (turned off on the tablet) |
-| `audio` | `aktif` (IMA-ADPCM 48 kHz stereo); `mati` (turned off on the tablet); `tidak didukung host` (an older host, `--test-pattern`, or the *Suara Mac ke tablet* service is turned off on the Mac) |
-| `mic` | `aktif` (the tablet mic is sent to RevDesk Mic); `menunggu` (waiting); `izin ditolak` (permission denied); `tidak bisa dibuka` (cannot be opened); `mati` (the Mac does not request the mic) |
+| `display` (shown) | Frames per second actually rendered |
+| `lost` | Gaps in the UDP packets. This is the Wi-Fi, not the app |
+| `lewati` | Stale frames skipped in favour of the newest frame |
+| `input full` | The decoder had no room to accept a frame. If it happens 3 times within 5 seconds, the app drops to 30 fps by itself and says so |
+| `touch` | `on`; `waiting for Accessibility permission on the Mac`; `test mode` (host `--test-pattern`, touches are only written to the host log); `not supported by host` (an older host or `--no-input`); `off` (turned off on the tablet) |
+| `audio` | `on` (IMA-ADPCM 48 kHz stereo); `off` (turned off on the tablet); `not supported by host` (an older host, `--test-pattern`, or the *Mac audio to tablet* service is turned off on the Mac) |
+| `mic` | `on` (the tablet mic is sent to RevDesk Mic); `waiting`; `permission denied`; `could not open`; `off` (the Mac does not request the mic) |
 
 ### Saved devices (no PIN after the first time)
 
-- After the tablet signs in **once** with the PIN (typed or via QR scan), the Mac and the tablet both save the pairing. From then on the tablet connects **without a PIN**, and opening the app connects automatically to the last Mac (tick *Sambung otomatis…* in the **Mac terpasang** (paired Macs) section).
-- Mac: the **PERANGKAT TERSIMPAN** (saved devices) section in the RevDesk menu lists each tablet: Online/Offline, the current or last connection (e.g. `USB · TCP`, `LAN · UDP`, `VPN`, `WSS`), the date it was saved, rename (pencil icon), and **Hapus** (remove; a running session is disconnected too). The *Simpan otomatis perangkat baru* (save new devices automatically) switch decides whether a correct PIN saves the tablet right away. The data lives in `~/Library/Application Support/RevDesk/paired-devices.json` (mode 0600, at most 8 devices, shared by `RevDesk.app` and the CLI).
-- Tablet: the **Mac terpasang** section lists each Mac with its last connection type, a **Sambung** (connect) button, and **Hapus**. If the Mac has removed the tablet, the pairing on the tablet is deleted too and the tablet asks for the PIN again.
-- **A changed Mac IP (DHCP) is not a problem:** the Mac announces its pairing ID over Bonjour (TXT `id`). **Sambung** (and auto-connect) for a Mac last reached over the LAN looks for that Mac first, for up to 3 seconds, then connects to its current address. If it is not visible yet, the tablet tries the saved address; as soon as the Mac appears at another address (for example when RevDesk on the Mac has just been turned on), the tablet switches by itself. The same applies when the connection drops and the Mac comes back at a new address. Macs reached over USB, VPN, and WSS use the saved address directly. Older hosts without `id` are matched by their Bonjour name.
-- So that the tablet can connect right after RevDesk on the Mac is reopened, turn on **Mulai otomatis** (start automatically) in the RevDesk menu. Without it, the host only runs once the main switch is turned on.
+- After the tablet signs in **once** with the PIN (typed or via QR scan), the Mac and the tablet both save the pairing. From then on the tablet connects **without a PIN**, and opening the app connects automatically to the last Mac (tick *Connect automatically…* in the **Paired Macs** section).
+- Mac: the **SAVED DEVICES** section in the RevDesk menu lists each tablet: Online/Offline, the current or last connection (e.g. `USB · TCP`, `LAN · UDP`, `VPN`, `WSS`), the date it was saved, rename (pencil icon), and **Remove** (this also disconnects a running session). The *Save new devices automatically* switch decides whether a correct PIN saves the tablet right away. The data lives in `~/Library/Application Support/RevDesk/paired-devices.json` (mode 0600, at most 8 devices, shared by `RevDesk.app` and the CLI).
+- Tablet: the **Paired Macs** section lists each Mac with its last connection type, a **Connect** button, and **Remove**. If the Mac has removed the tablet, the pairing on the tablet is deleted too and the tablet asks for the PIN again.
+- **A changed Mac IP (DHCP) is not a problem:** the Mac announces its pairing ID over Bonjour (TXT `id`). **Connect** (and auto-connect) for a Mac last reached over the LAN looks for that Mac first, for up to 3 seconds, then connects to its current address. If it is not visible yet, the tablet tries the saved address; as soon as the Mac appears at another address (for example when RevDesk on the Mac has just been turned on), the tablet switches by itself. The same applies when the connection drops and the Mac comes back at a new address. Macs reached over USB, VPN, and WSS use the saved address directly. Older hosts without `id` are matched by their Bonjour name.
+- So that the tablet can connect right after RevDesk on the Mac is reopened, turn on **Start automatically** in the RevDesk menu. Without it, the host only runs once the main switch is turned on.
 - Security: the device key is derived on both sides from the PIN + the handshake nonce (HMAC-SHA256), so no new secret is sent over the network. It is as strong as the PIN/passphrase used for pairing. Older tablets/hosts keep using the PIN as usual.
 
 ### Services: screen, touch, sound, and the tablet's mic
 
-The **LAYANAN** (services) section in the RevDesk menu shows each service with its requirements as chips: a green ✓ means ready, orange means action is needed (click the chip to open the right setting or install the driver).
+The **SERVICES** section in the RevDesk menu shows each service with its requirements as chips: a green ✓ means ready, orange means action is needed (click the chip to open the right setting or install the driver).
 
 | Service | Switch | Requirements |
 |---|---|---|
-| **Layar kedua** (second screen) | the main switch at the top | Screen Recording (+ Local Network if blocked) |
-| **Kontrol sentuh & keyboard** (touch & keyboard control) | yes (change it while the host is off) | Accessibility |
-| **Suara Mac ke tablet** (Mac sound to the tablet) | yes, live | Screen Recording. The tablet keeps its own **Audio** button; this switch only allows or forbids it. |
-| **Mic tablet ke Mac** (tablet mic to the Mac) | yes, live | The **RevDesk Mic** driver (installed once; macOS asks for an admin password) + microphone permission on the tablet |
-| **Kamera tablet ke Mac** (tablet camera to the Mac) | yes, live | Camera permission on the tablet. Shown in the **Kamera Tablet** (tablet camera) window, and as the **RevDesk Camera** webcam: in every app if RevDesk is signed by a paid Apple Developer team, or through the DAL plug-in (one step in Recovery) only in apps that accept plug-ins, such as Zen and CapCut (not Discord desktop) |
-| **Clipboard tablet ke Mac** (tablet clipboard to the Mac) | yes, live (on by default) | No extra permission. Text copied on the tablet can be pasted on the Mac with ⌘V. Needs the new RevDesk app on both the tablet and the Mac |
+| **Second screen** | the main switch at the top | Screen Recording (+ Local Network if blocked) |
+| **Touch & keyboard control** | yes (change it while the host is off) | Accessibility |
+| **Mac audio to tablet** | yes, live | Screen Recording. The tablet keeps its own **Audio** button; this switch only allows or forbids it. |
+| **Tablet mic to Mac** | yes, live | The **RevDesk Mic** driver (installed once; macOS asks for an admin password) + microphone permission on the tablet |
+| **Tablet camera to Mac** | yes, live | Camera permission on the tablet. Shown in the **Tablet Camera** window, and as the **RevDesk Camera** webcam: in every app if RevDesk is signed by a paid Apple Developer team, or through the DAL plug-in (one step in Recovery) only in apps that accept plug-ins, such as Zen and CapCut (not Discord desktop) |
+| **Tablet clipboard to Mac** | yes, live (on by default) | No extra permission. Text copied on the tablet can be pasted on the Mac with ⌘V. Needs the new RevDesk app on both the tablet and the Mac |
 
-**Mic tablet ke Mac:**
-- Turn on the **Mic tablet ke Mac** switch. If the driver is not there yet, RevDesk installs it to `/Library/Audio/Plug-Ins/HAL/RevDeskMic.driver` and restarts Core Audio (the Mac's sound drops out for a moment).
+**Tablet mic to Mac:**
+- Turn on the **Tablet mic to Mac** switch. If the driver is not there yet, RevDesk installs it to `/Library/Audio/Plug-Ins/HAL/RevDeskMic.driver` and restarts Core Audio (the Mac's sound drops out for a moment).
 - In Zoom, Meet, Discord, QuickTime, and other apps, choose the **RevDesk Mic** microphone. The driver also has a hidden device, "RevDesk Mic Feed", where RevDesk plays the tablet's sound. That device does not appear in the output list.
 - When the tablet connects, the Mac asks for the tablet's mic. The first time, Android asks for microphone permission. Sound is sent as 16 kHz mono IMA-ADPCM (~70 kbps) over the control channel, so it works equally well over LAN, USB, VPN, and Cloudflare (WSS).
-- The **Mic tablet aktif** (tablet mic active) chip means sound is coming in. **Izinkan mikrofon di tablet** (allow the microphone on the tablet) means the permission was denied on the tablet: enable it in Settings → Apps → RevDesk → Permissions, then reconnect.
-- The tablet uses the voice-call audio source (with an echo canceller if the device has one). If the Mac's sound is also played on the tablet's speaker, echo may still be heard; use earphones or turn off **Suara Mac ke tablet** during calls.
+- The **Tablet mic active** chip means sound is coming in. **Allow microphone access on the tablet** means the permission was denied on the tablet: enable it in Settings → Apps → RevDesk → Permissions, then reconnect.
+- The tablet uses the voice-call audio source (with an echo canceller if the device has one). If the Mac's sound is also played on the tablet's speaker, echo may still be heard; use earphones or turn off **Mac audio to tablet** during calls.
 - CLI: `revdesk-host --mic` (the driver must already be installed). Removing the driver: `sudo rm -rf /Library/Audio/Plug-Ins/HAL/RevDeskMic.driver && sudo killall coreaudiod`.
 
-**Kamera tablet ke Mac:**
-- Turn on the **Kamera tablet ke Mac** switch. The first time, Android asks for camera permission. That switch is the only on/off control for the camera.
-- The **Kamera depan · ganti** (front camera · switch) chip switches to the rear camera and back. The front camera is shown mirrored.
-- The **Kamera Tablet** window shows the live picture:
-  - When RevDesk Camera can be used by other apps (the DAL plug-in is allowed or the Camera Extension is installed), the window is only a preview, as with a webcam. It does not appear by itself; open it with the **Kamera tablet aktif · lihat** (tablet camera active · view) chip in the popover. Closing it does not turn the camera off.
+**Tablet camera to Mac:**
+- Turn on the **Tablet camera to Mac** switch. The first time, Android asks for camera permission. That switch is the only on/off control for the camera.
+- The **Front camera · Switch** chip switches to the rear camera and back. The front camera is shown mirrored.
+- The **Tablet Camera** window shows the live picture:
+  - When RevDesk Camera can be used by other apps (the DAL plug-in is allowed or the Camera Extension is installed), the window is only a preview, as with a webcam. It does not appear by itself; open it with the **Tablet camera active · View** chip in the popover. Closing it does not turn the camera off.
   - Without RevDesk Camera, the window is the only place the camera is shown. It appears by itself when the camera is on, and closing it turns the switch off.
   - When the tablet disconnects, the window is hidden.
 - The tablet sends H.264 1280×720 at up to 30 fps (~2.5 Mbps) over the control channel, so it works over LAN, USB, VPN, and Cloudflare (WSS). If the network stutters, the tablet drops frames and starts again from a keyframe.
@@ -231,11 +228,11 @@ The **LAYANAN** (services) section in the RevDesk menu shows each service with i
   1. The Apple ID in Xcode must be a member of the paid **Apple Developer Program**. Sign in at Xcode → Settings → Accounts.
   2. Run `mac-host/build-app.sh`. The script uses the first paid team Xcode knows (or `REVDESK_TEAM=<team id>`), and Xcode creates its signing profile. Step `[3c/4]` must print `disertakan` (included).
   3. Copy `mac-host/build/RevDesk.app` to `/Applications` and open it from there. macOS only installs extensions from that folder.
-  4. Turn on **Kamera tablet ke Mac**. When the chip says **Izinkan RevDesk Camera di System Settings** (allow RevDesk Camera in System Settings), click the chip, then enable RevDesk Camera in General → Login Items & Extensions → Camera Extensions.
+  4. Turn on **Tablet camera to Mac**. When the chip says **Allow RevDesk Camera in System Settings**, click the chip, then enable RevDesk Camera in General → Login Items & Extensions → Camera Extensions.
   5. In Discord (Settings → Voice & Video → Camera) or another app, choose **RevDesk Camera**.
 - Only RevDesk (signing ID `com.revdesk.host`) may send pictures to RevDesk Camera; other apps are refused.
 - **Without a paid account: the DAL plug-in.** `build-app.sh` also builds `RevDeskCamera.plugin` (`mac-host/Drivers/RevDeskCamera/`), an old-style camera plug-in that does not need to be signed by a paid team. When the camera switch is turned on, RevDesk installs it to `/Library/CoreMediaIO/Plug-Ins/DAL` through an admin prompt.
-  - macOS only loads third-party plug-ins after one override is changed from Recovery (only once; SIP stays on). The **RevDesk Camera: izinkan sekali di Recovery (klik)** (allow once in Recovery, click) chip in the popover shows these steps and can copy the commands:
+  - macOS only loads third-party plug-ins after one override is changed from Recovery (only once; SIP stays on). The **RevDesk Camera: allow once in Recovery (click)** chip in the popover shows these steps and can copy the commands:
     1. Shut down the Mac. Hold the power button until "Loading startup options" appears, then choose Options → Continue.
     2. If asked, choose an admin account and enter its password.
     3. Open Utilities → Terminal, run `system-override legacy-camera-plugins-without-sw-camera-indication=on`, then `reboot`.
@@ -247,27 +244,27 @@ The **LAYANAN** (services) section in the RevDesk menu shows each service with i
       - The web version of Discord (discord.com/app) in Zen has not been tested yet, because it needs a Discord account.
     - **Discord desktop does not work.** Its call camera list is built in the renderer process (which loads `discord_voice.node`), and that process uses library validation. The plug-in does load in Discord's VideoCaptureService process, but the call camera menu does not use that process.
     - Does not work: Chrome (all its helpers use library validation), Safari, the Zoom app, Microsoft Teams, WhatsApp, Telegram, FaceTime, Photo Booth, QuickTime.
-    - For those apps, share the **Kamera Tablet** window as a screen share, or use the Camera Extension above (the only way that covers every app).
+    - For those apps, share the **Tablet Camera** window as a screen share, or use the Camera Extension above (the only way that covers every app).
   - Consequence of the override: the camera indicator in the menu bar does not light up while RevDesk Camera is in use.
   - RevDesk writes 1280×720 BGRA frames to `/tmp/com.revdesk.camera.<uid>` (mode 0600), and the plug-in inside the app using it reads them at 30 fps. Without new frames, the camera shows a dark screen.
   - Checking that the plug-in loaded: `log show --last 10m --predicate 'subsystem == "com.revdesk.camera.dal"'` prints `RevDesk Camera loaded in …`, then `started in …` when an app turns the camera on.
   - Removing it: `sudo rm -rf /Library/CoreMediaIO/Plug-Ins/DAL/RevDeskCamera.plugin`.
-- **Izinkan kamera di tablet** (allow the camera on the tablet) means the permission was denied: enable it in Settings → Apps → RevDesk → Permissions, then reconnect. **Kamera tablet tidak bisa dibuka** (the tablet camera cannot be opened) usually means another app on the tablet is using the camera.
+- **Allow camera access on the tablet** means the permission was denied: enable it in Settings → Apps → RevDesk → Permissions, then reconnect. **Could not open tablet camera** usually means another app on the tablet is using the camera.
 - A tablet with an older RevDesk app does not announce a camera, so the Mac does not request it.
 
-**Clipboard tablet ke Mac:**
+**Tablet clipboard to Mac:**
 - Text copied on the tablet goes into the Mac's clipboard; paste it on the Mac with ⌘V (from the Mac's keyboard, the Mac key row on the tablet, or a Bluetooth keyboard). Only tablet → Mac, and only text (not images or files), up to 64 KB.
-- The **Clipboard tablet ke Mac** switch in the RevDesk menu is on by default. Turning it off stops sends from the tablet immediately. CLI: `revdesk-host --no-clipboard`.
+- The **Tablet clipboard to Mac** switch in the RevDesk menu is on by default. Turning it off stops sends from the tablet immediately. CLI: `revdesk-host --no-clipboard`.
 - When text is sent:
-  - **Automatically.** On Android 10 and later, an app may only read the clipboard while it is in the foreground. So text copied in another app (for example Chrome on the tablet) is sent as soon as RevDesk is opened again. Copies made inside RevDesk itself, for example **Salin layar** (copy screen) in the terminal, are sent immediately. On Android 7–9, every copy is sent immediately, also while RevDesk is in the background.
-  - **Salin ke Mac** (copy to Mac). Select text in an app (Chrome and most other apps), then choose **Salin ke Mac** in the text menu (if it is not visible, it is under ⋮), or share the text through **Share → Salin ke Mac**. This does not open RevDesk and always sends, even text identical to the previous one. If it is not sent, a toast explains why (not connected, the switch on the Mac is off, an older RevDesk on the Mac, or the text is too long).
-- The **Disalin ke Mac** (copied to Mac) toast appears on the tablet every time text reaches the Mac's clipboard. Android 12 and later may also show a short system notice that RevDesk read the clipboard, each time RevDesk picks up newly copied text. That is normal.
+  - **Automatically.** On Android 10 and later, an app may only read the clipboard while it is in the foreground. So text copied in another app (for example Chrome on the tablet) is sent as soon as RevDesk is opened again. Copies made inside RevDesk itself, for example **Copy Screen** in the terminal, are sent immediately. On Android 7–9, every copy is sent immediately, also while RevDesk is in the background.
+  - **Copy to Mac**. Select text in an app (Chrome and most other apps), then choose **Copy to Mac** in the text menu (if it is not visible, it is under ⋮), or share the text through **Share → Copy to Mac**. This does not open RevDesk and always sends, even text identical to the previous one. If it is not sent, a toast explains why (not connected, the switch on the Mac is off, an older RevDesk on the Mac, or the text is too long).
+- The **Copied to Mac** toast appears on the tablet every time text reaches the Mac's clipboard. Android 12 and later may also show a short system notice that RevDesk read the clipboard, each time RevDesk picks up newly copied text. That is normal.
 - On connecting, whatever is already in the tablet's clipboard is not sent, so the Mac's clipboard is not overwritten with an old copy. The same text is not sent twice automatically either.
-- The chip in the RevDesk menu says **Terakhir HH:mm · N karakter** (last at HH:mm · N characters) after text arrives. **Perbarui aplikasi RevDesk di tablet** (update the RevDesk app on the tablet) means the app on the tablet does not support the clipboard yet. The host log only records the number of characters, never the content.
+- The chip in the RevDesk menu says **Last at HH:mm · N characters** after text arrives. **Update RevDesk on the tablet** means the app on the tablet does not support the clipboard yet. The host log only records the number of characters, never the content.
 
 ## Touch control
 
-| Gesture on the tablet | Trackpad mode (default) | Touch mode (*Sentuh*) |
+| Gesture on the tablet | Trackpad mode (default) | Touch mode (*Touch*) |
 |---|---|---|
 | 1-finger slide | Moves the cursor **relatively**, from anywhere (the cursor does not jump to the touch point; it can also cross over to the MacBook screen) | Left-button drag right at the touch point |
 | 1-finger tap | Left click at the current cursor position | Left click at the touch point |
@@ -275,10 +272,10 @@ The **LAYANAN** (services) section in the RevDesk menu shows each service with i
 | Tap then slide right away (tap-drag) | Left-button drag from the current cursor position | — (slide 1 finger directly instead) |
 | Hold still (~0.5 s) / 2-finger tap | Right click at the current cursor position | Right click at the touch point / between the fingers |
 | 2-finger slide | Scroll at the current cursor position (without moving the cursor) | Scroll under the two fingers |
-| 2-finger pinch | **Local zoom** of the tablet screen (`1,0×–4,0×`) & moving around the zoomed area (*pan*) without disturbing the Mac; can be turned off in the connect panel / HUD | Same |
+| 2-finger pinch | **Local zoom** of the tablet screen (`1.0×–4.0×`) & moving around the zoomed area (*pan*) without disturbing the Mac; can be turned off in the connect panel / HUD | Same |
 | 3-finger swipe up / down | **Mission Control** / **App Exposé**, opening along with the fingers | Same |
 | 3-finger swipe left / right | Move to the Space on the right / left; the Space slides along with the fingers | Same |
-| 3-finger tap | Show/hide the HUD & the **Mode: Trackpad / Sentuh** toggle button | Same |
+| 3-finger tap | Show/hide the HUD & the **Mode: Trackpad / Touch** toggle button | Same |
 
 - The Mac's cursor jumps to the touched point. A click is only sent when the finger lifts, and a drag only starts once the finger has moved a few pixels. That way, a second finger arriving a moment later never leaves a stray click.
 - Touch positions are mapped to the "RevDesk SM-T285" display.
@@ -286,25 +283,25 @@ The **LAYANAN** (services) section in the RevDesk menu shows each service with i
 - Touch samples are sent as soon as they come from the touch panel, without waiting for the next screen frame.
 - **3-finger swipes follow the fingers (macOS 27):** as on a Mac trackpad, Spaces and Mission Control move along with the fingers instead of jumping once. The direction is locked at the start (horizontal or vertical). When the fingers lift, the swipe **completes** if it has moved ≥ 30% of the screen width/height or was *flicked* in that direction, and **springs back** if it is released halfway or pulled back. Swipes apply to the RevDesk screen, because the cursor is moved there at the start of the swipe. A host on an older macOS, or an older host version, keeps the previous behaviour: `Ctrl+↑/↓/←/→` once per swipe. The *dock swipe* events used are not documented by Apple, so they may change in a later macOS version.
 - Not supported yet: middle click.
-- **Local zoom (`1,0×–4,0×`):** turn it on/off with the **Aktifkan zoom cubit (di layar tablet)** (enable pinch zoom, on the tablet screen) checkbox in the connect panel, or on the 2nd row of the 3-finger HUD (**`Zoom: Aktif / Mati`**, **`−`**, **`1,0×`** to reset, **`+`**). Turning zoom off returns the screen to `1,0×` automatically. (Note: the pinch gesture works while touch control is on; the `−` / `1,0×` / `+` buttons in the HUD can still be used.)
-- **Virtual keyboard (on the tablet screen):** turn it on/off with the **Keyboard: Aktif / Mati** button in the HUD (3-finger tap) or the checkbox in the connect panel. While it is on, **clicking a text field on the Mac** (detected through *Accessibility* without reading the text) **automatically brings up** the *compose bar* + keyboard on the tablet — there is also a **`⌨`** button in the bottom-right corner to open it by hand. Type in the preview box above the keyboard → tap **Kirim** (send) to type the text into the active field on the Mac (there are also `⌫` and `↵` buttons). The text is cleared right after it is sent or when the bar is closed.
-- **Mac keys above the virtual keyboard:** the row `⌃ ⌥ ⇧ ⌘ · esc tab · ← ↑ ↓ → · ⌘C ⌘V ⌘Z ⌘A · Ketik langsung` appears above the typing box (it needs a host that accepts physical keyboard keys; on older hosts the row is hidden).
+- **Local zoom (`1.0×–4.0×`):** turn it on/off with the **Enable pinch to zoom on the tablet** checkbox in the connect panel, or on the 2nd row of the 3-finger HUD (**`Zoom: On / Off`**, **`−`**, **`1.0×`** to reset, **`+`**). Turning zoom off returns the screen to `1.0×` automatically. (Note: the pinch gesture works while touch control is on; the `−` / `1.0×` / `+` buttons in the HUD can still be used.)
+- **Virtual keyboard (on the tablet screen):** turn it on/off with the **Keyboard: On / Off** button in the HUD (3-finger tap) or the checkbox in the connect panel. While it is on, **clicking a text field on the Mac** (detected through *Accessibility* without reading the text) **automatically brings up** the *compose bar* + keyboard on the tablet — there is also a **`⌨`** button in the bottom-right corner to open it by hand. Type in the preview box above the keyboard → tap **Send** to type the text into the active field on the Mac (there are also `⌫` and `↵` buttons). The text is cleared right after it is sent or when the bar is closed.
+- **Mac keys above the virtual keyboard:** the row `⌃ ⌥ ⇧ ⌘ · esc tab · ← ↑ ↓ → · ⌘C ⌘V ⌘Z ⌘A · Type directly` appears above the typing box (it needs a host that accepts physical keyboard keys; on older hosts the row is hidden).
   - **Sticky ⌃ ⌥ ⇧ ⌘:** tap once (blue) for the next key only, tap again (dark blue, underlined) to lock, and tap a third time to release. Examples: ⌘ then the letter `c` on the tablet keyboard = ⌘C on the Mac, ⌘ ⇧ then `z` = ⌘⇧Z, ⌥ then ← = jump one word. Letters are sent as keys of the Mac's ABC (US) layout.
   - **esc, tab, the arrows,** and the **⌘C ⌘V ⌘Z ⌘A** shortcut keys are sent as real keys, so they combine with whatever modifiers are active (⇧ then → selects text). ⌫ and ↵ in the typing box do too.
-  - **Ketik langsung** (type directly; green when on, remembered): every letter goes straight to the Mac without **Kirim**, and ⌫ on the tablet keyboard deletes on the Mac. Good for Terminal, search fields, and apps without a text field. The tablet keyboard's suggestions and autocorrect are turned off in this mode.
+  - **Type directly** (green when on, remembered): every letter goes straight to the Mac without **Send**, and ⌫ on the tablet keyboard deletes on the Mac. Good for Terminal, search fields, and apps without a text field. The tablet keyboard's suggestions and autocorrect are turned off in this mode.
 - **Seeing the screen behind the keyboard:** while the keyboard is open, **slide two fingers** up to raise the Mac picture until the part covered by the keyboard is visible, and down to lower it again. Once the picture reaches its limit, the rest of the slide scrolls the Mac as usual. In Touch mode, the last tapped point (for example a text field at the bottom of the screen) is raised above the keyboard automatically when the keyboard appears. Taps still land exactly on the part of the picture you touch, and the picture goes back to its place when the keyboard closes.
-- Turning touch control off: untick **Sentuh layar mengontrol Mac** on the tablet, or run the host with `--no-input`.
+- Turning touch control off: untick **Touch the screen to control the Mac** on the tablet, or run the host with `--no-input`.
 
 ### Mac lock (the Mac's keyboard and trackpad are locked, the tablet keeps control)
 
 While the tablet controls the Mac, the Mac's keyboard, trackpad, mouse and media keys can be locked,
 so that accidental touches on the MacBook do not get in the way.
 
-- **Locking from the tablet:** 3-finger tap, then **Kunci Mac** (lock Mac). An orange **🔒 Mac terkunci** (Mac locked) badge appears at the top right of the screen.
-  Tap that badge (or **Buka Kunci Mac** (unlock Mac) in the HUD) to unlock.
+- **Locking from the tablet:** 3-finger tap, then **Lock Mac** (lock Mac). An orange **🔒 Mac terkunci** (Mac locked) badge appears at the top right of the screen.
+  Tap that badge (or **Unlock Mac** in the HUD) to unlock.
 - **Unlocking from the Mac:** press **Ctrl+C** on the Mac's keyboard, or **click the trackpad 5 times quickly** (within 2 seconds).
   A Ctrl+C sent from the tablet stays an ordinary copy and does not unlock.
-- **Unlocking from the menu bar:** the **Kunci** (lock) row in the RevDesk popover has a **Buka** (unlock) button (it can be clicked from the tablet). The menu bar icon turns into an orange padlock while locked.
+- **Unlocking from the menu bar:** the **Lock** row in the RevDesk popover has a **Open** button (it can be clicked from the tablet). The menu bar icon turns into an orange padlock while locked.
 - The lock button only appears when the tablet's touches really control the Mac (Accessibility permission granted). Otherwise nothing could control the Mac while it is locked.
 
 The lock opens by itself when:
@@ -327,9 +324,9 @@ Limitations:
 A Bluetooth mouse and keyboard can be paired directly to the tablet. While streaming, they
 control the Mac on the RevDesk screen, just like touch.
 
-- **Pairing:** in the connect panel, tap **Mouse & keyboard Bluetooth…**. This screen lists the devices that are already paired, with their status (**Tersambung / Tidak tersambung**, connected / not connected) and **Hubungkan** (connect), **Putuskan** (disconnect) and **Lupakan** (forget) buttons. For a new device: put the mouse/keyboard in pairing mode, tap **Cari perangkat** (search for devices), then **Pasangkan** (pair). If the keyboard asks for a code, type the code shown and press Enter. Once paired, RevDesk connects its HID profile right away.
+- **Pairing:** in the connect panel, tap **Bluetooth mouse & keyboard…**. This screen lists the devices that are already paired, with their status (**Connected / Disconnected**) and **Connect**, **Disconnect** and **Forget** buttons. For a new device: put the mouse/keyboard in pairing mode, tap **Search for devices**, then **Pair**. If the keyboard asks for a code, type the code shown and press Enter. Once paired, RevDesk connects its HID profile right away.
 - Android 7 only gives Bluetooth scan results to apps that have the **Location** permission. RevDesk asks for it the first time it scans, but does not read the location. Android 12+ asks for the **Nearby devices** permission.
-- By default the list only shows keyboards, mice, and devices without a type that have a name (most Bluetooth LE mice). Tick **Tampilkan semua jenis perangkat Bluetooth** (show all kinds of Bluetooth devices) to see everything.
+- By default the list only shows keyboards, mice, and devices without a type that have a name (most Bluetooth LE mice). Tick **Show all types of Bluetooth devices** to see everything.
 - Pairing only works from the connect panel, not while streaming: Android's pairing dialog pauses the app, and a paused app stops the stream.
 
 | Device | What happens on the Mac |
@@ -344,7 +341,7 @@ control the Mac on the RevDesk screen, just like touch.
 - Clicks on the HUD, the `⌨` button, or the lock badge still work on the tablet. A right mouse click is never treated as the Back button, so it does not end the stream.
 - The keyboard needs a new host (the `INPUT_HARDWARE_KEY` message). Older hosts do not advertise this feature, so the tablet does not send them keys and does not break the connection. The mouse still works on older hosts because it uses the existing pointer and scroll messages.
 - **SM-T285 ROM bug (unofficial LineageOS 14.1 `gtexslte`, build 2021-06-11):** `/dev/uhid` is owned by the `net_bt_stack` group, but the Bluetooth service is not in that group. As a result *every* Bluetooth mouse/keyboard is disconnected immediately (`bta_hh_co_open: failed to open uhid, err:Permission denied` in logcat), also from Android's Settings. After several failed attempts, Android also runs out of HID slots (`exceeded the maximum supported HID device number 8`) until Bluetooth is turned off and on again. RevDesk now recognises this instant rejection and explains it. The fix on the tablet (once, needs **Developer options → Root access → ADB only**): `adb root`, then `chown system:bluetooth /dev/uhid`, plus a `/system/etc/init/revdesk-uhid.rc` script that repeats it on every boot (installed 2026-12-25).
-- If **Hubungkan** is not available on a particular Android version (the hidden API changed), RevDesk offers to open Android's Bluetooth settings (**Pengaturan Bluetooth Android**).
+- If **Connect** is not available on a particular Android version (the hidden API changed), RevDesk offers to open Android's Bluetooth settings (**Android Bluetooth settings**).
 
 ### Full Mac control (the Bluetooth mouse & keyboard control the whole Mac)
 
@@ -361,7 +358,7 @@ the tablet screen and the MacBook screen.
   The script also reinstalls the `/dev/uhid` fix above.
 - **How it works:** the daemon reads Bluetooth and USB mice/keyboards from `/dev/input`. Only while RevDesk is streaming and in the foreground does the daemon *take over* those devices (`EVIOCGRAB`): the Android pointer disappears and Android does not receive their keys. Relative motion is sent to the host (`INPUT_MOUSE_REL`), and the host moves the macOS cursor from its current position with macOS-style acceleration, kept within all the displays. As soon as streaming stops, the app goes to the background, or Full control is turned off, the devices go straight back to being the tablet's mouse/keyboard and any keys still held down are released.
 - The daemon runs as `system:input`, not root, and only accepts connections from the RevDesk app's uid (abstract socket `@revdesk-input`).
-- **Settings** on the **Mouse & keyboard Bluetooth…** screen → the **Kontrol penuh Mac** (full Mac control) section: the daemon status and the detected devices, the **Mouse & keyboard Bluetooth mengontrol seluruh Mac** (the Bluetooth mouse & keyboard control the whole Mac; on by default) checkbox, and **Tukar Ctrl ↔ ⌘ di mode ini** (swap Ctrl ↔ ⌘ in this mode; off by default). Android no longer sees the keys, so ⌘C and the like reach the Mac directly without swapping; turn the swap on only for a PC keyboard whose Ctrl key you want to use as ⌘. The HUD shows `BT: Mac penuh (n)` (full Mac) while it is active.
+- **Settings** on the **Bluetooth mouse & keyboard…** screen → the **Full Mac control** section: the daemon status and the detected devices, the **Bluetooth mouse & keyboard control the entire Mac** (on by default) checkbox, and **Swap Ctrl ↔ ⌘ in this mode** (off by default). Android no longer sees the keys, so ⌘C and the like reach the Mac directly without swapping; turn the swap on only for a PC keyboard whose Ctrl key you want to use as ⌘. The HUD shows `BT: Full Mac control (n)` while it is active.
 - Left/right/middle click, the mouse's Back/Forward buttons, vertical and horizontal wheels (following the Mac's *natural scrolling* setting), and all keyboard keys including modifier combinations are forwarded. Caps Lock becomes a modifier state.
 - Needs a new host (the `mouseRelative` feature). On an older host or without the daemon, RevDesk falls back to the mode above automatically (the mouse is limited to the RevDesk screen).
 - **Limitations:** while the devices are taken over, the Bluetooth keyboard's volume and media keys do not reach the tablet, and the physical keyboard cannot type into the virtual keyboard's *compose bar*. The volume buttons on the tablet itself still work. Over Wi-Fi, cursor motion follows the network latency (usually a few ms on a LAN).
@@ -370,33 +367,32 @@ the tablet screen and the MacBook screen.
 
 While streaming, **tap with three fingers** to open the menu, then choose **File & Terminal**. The Mac screen is replaced by
 a page with a file manager for the Mac's Home folder and a terminal connected to a Mac shell. While this page
-is open, video is paused to save battery and bandwidth, but the connection stays alive. **← Layar Mac** (back to the Mac screen)
+is open, video is paused to save battery and bandwidth, but the connection stays alive. **← Mac Screen**
 or the Back button brings the Mac screen back.
 
-- **Permission on the Mac:** this feature is **off by default**. Turn on **Izinkan file & terminal dari tablet** (allow files & terminal
-  from the tablet) in the RevDesk menu (CLI: `revdesk-host --remote-access`). Only tablets **saved on the Mac** (already paired) are served,
+- **Permission on the Mac:** this feature is **off by default**. Turn on **Allow tablet files & terminal** in the RevDesk menu (CLI: `revdesk-host --remote-access`). Only tablets **saved on the Mac** (already paired) are served,
   over every path (LAN, Remote, WSS). Turning the switch off closes running transfers and shells immediately.
-- **Files:** browse Home (folders first, then by name; tick **Tersembunyi** (hidden) for dotfiles), download to the tablet
-  (**Unduh ke tablet**, then choose where to save), upload one or more files from the tablet (**Unggah**; existing names are not
-  overwritten, so you get `name 2.ext`), new folder (**Folder baru**), rename (**Ganti nama**), delete (**Pindahkan ke Trash**:
-  it goes to the Mac's Trash and can be restored), and open on the Mac (**Buka di Mac**, which opens the file with the Mac's default app).
+- **Files:** browse Home (folders first, then by name; tick **Hidden** (hidden) for dotfiles), download to the tablet
+  (**Download to Tablet**, then choose where to save), upload one or more files from the tablet (**Upload**; existing names are not
+  overwritten, so you get `name 2.ext`), new folder (**New Folder**), rename (**Rename**), delete (**Move to Trash**:
+  it goes to the Mac's Trash and can be restored), and open on the Mac (**Open on Mac**, which opens the file with the Mac's default app).
   Hold an item for its full menu.
   - Everything is confined to the Home folder. `..` paths, absolute paths, and symlinks pointing outside Home are refused,
     and such symlinks are not shown.
   - Transfers run in 48 KiB chunks with a window of 8 chunks and can be cancelled. Uploads are written to a temporary file
     and moved into place when finished, so an interrupted upload never leaves a half-written file.
 - **Terminal:** a full `zsh` login shell in a *pty* (Termux emulator), so `vim`, `htop`, `less`, `ssh`, and colours
-  work. There is a key row with ESC, TAB, CTRL, ALT, arrows, HOME/END, PGUP/PGDN, ^C, symbols, **Tempel** (paste), **Salin layar**
-  (copy screen), font size A−/A+, ⌨ (keyboard), and **Shell baru** (new shell). A Bluetooth keyboard types straight into the terminal.
+  work. There is a key row with ESC, TAB, CTRL, ALT, arrows, HOME/END, PGUP/PGDN, ^C, symbols, **Paste**, **Copy Screen**
+ , font size A−/A+, ⌨ (keyboard), and **New Shell**. A Bluetooth keyboard types straight into the terminal.
   - **Windows and splits** as in iTerm2. The tabs above the terminal are windows: **+** opens a new window, tap a tab
-    to switch, hold a tab to close the window and its shells. **Split kanan** (split right) and **Split bawah** (split down)
-    divide the active pane, and the divider can be dragged. **Tutup panel** (close pane) closes the active pane and its shell;
+    to switch, hold a tab to close the window and its shells. **Split Right** (split right) and **Split Down** (split down)
+    divide the active pane, and the divider can be dragged. **Close Pane** closes the active pane and its shell;
     `exit` also closes its pane. The active pane has a green outline, and tapping another pane moves the keyboard there. Tab
     titles follow the shell's working folder, and `·2` means that window holds 2 panes.
   - Each pane is its own shell on the Mac, at most **16** per tablet. A Mac still running an older RevDesk only
     serves one pane: the other panes are closed on connecting, and the split buttons ask for RevDesk on the Mac to be updated.
   - Bluetooth keyboard shortcuts: **⌘** or **Ctrl+Alt** plus D (split right), ⇧D (split down), T (new window),
-    W (close pane), `[` `]` (previous/next pane), ⇧`[` ⇧`]` (previous/next window), 1–9
+    W, `[` `]` (previous/next pane), ⇧`[` ⇧`]` (previous/next window), 1–9
     (the n-th window). Newer Android versions keep ⌘+letter for themselves, so use Ctrl+Alt there.
   - On Android 11 and later, the page stops above the on-screen keyboard, so all panes and the key row stay visible.
     On older Android versions, the on-screen keyboard still covers the bottom of the terminal.
@@ -424,14 +420,14 @@ or the Back button brings the Mac screen back.
   - Uses a synthetic stream from `revdesk-host --selftest-encode`.
   - Result on the SM-T285: frame N only comes out after frame N+1 goes in, whatever the SPS contains (level, `max_dec_frame_buffering`, and POC type 2 were tried).
 - **Touch testing without touching macOS:** run `revdesk-host --test-pattern`, then connect the tablet.
-  - In this mode touches are only written to the host log (`Sentuhan (uji, tidak dikirim ke macOS): …`, i.e. touch (test, not sent to macOS)), so the Accessibility permission is not needed.
+  - In this mode touches are only written to the host log (`Touch (test, not sent to macOS): …`), so the Accessibility permission is not needed.
   - `bash android-app/tools/touch-probe.sh [dtap|tap2|tap3|scroll|flick|pinch|swipe3u|swipe3d|swipe3l|swipe3r|swipe3|all|tap:X,Y|scroll:Y,DY|swipe3:DX,DY,MS,HOLD|wheel:X,Y,N|rclick:X,Y|combo]` plays one- to three-finger gestures as real touchscreen events. `adb shell input` only has one finger. `wheel`, `rclick` and `combo` imitate a Bluetooth mouse and keyboard (mouse wheel, right click, Ctrl+C and Ctrl+Shift+← with the modifiers held); with a `--test-pattern` host the result shows up as `keyboard fisik …` (physical keyboard) lines in the host log, without what was typed.
   - `bash android-app/tools/fake-bt-input.sh` (needs adb root) creates a fake Bluetooth mouse + keyboard through `uinput` and plays a fixed script: movement, left/right/middle click, Back, wheel, Meta+C, Ctrl+Shift+←. With a `--test-pattern` host and Full control on, the host log shows `mouse fisik …`, `roda mouse fisik …` and `keyboard fisik …` lines, without moving the Mac.
 - **USB cable (no Wi-Fi / the most stable latency):**
   1. Turn on **USB debugging** on the SM-T285 and plug the USB cable into the Mac (make sure `adb` is installed, from the Android SDK / Homebrew).
-  2. In `RevDesk.app`, turn on the **Kabel USB (adb reverse)** (USB cable) switch (before pressing the main switch) — or via the CLI: `revdesk-host --usb` (add `--usb-serial <serial>` if more than 1 adb device is connected).
-  3. The **USB** status changes to `Siap · SM-T285 (127.0.0.1:47910)` (ready) and the **`USB`** QR segment becomes available automatically.
-  4. On the tablet, tap the **Kabel USB** button and enter the PIN (or tap **Scan QR** and point it at the `USB` tab). The transport is locked to **TCP** automatically, directly over `adb reverse` (`~1 ms`), while the `LAN`, `VPN`, and `WSS` modes keep working as usual.
+  2. In `RevDesk.app`, turn on the **USB cable (adb reverse)** (USB cable) switch (before pressing the main switch) — or via the CLI: `revdesk-host --usb` (add `--usb-serial <serial>` if more than 1 adb device is connected).
+  3. The **USB** status changes to `Ready · SM-T285 (127.0.0.1:47910)` (ready) and the **`USB`** QR segment becomes available automatically.
+  4. On the tablet, tap the **USB cable** button and enter the PIN (or tap **Scan QR** and point it at the `USB` tab). The transport is locked to **TCP** automatically, directly over `adb reverse` (`~1 ms`), while the `LAN`, `VPN`, and `WSS` modes keep working as usual.
 - **Unit tests:**
   - `cd mac-host && swift test` (142 tests, including 4 camera protocol tests, 4 USB cable mode tests, 13 Mac lock filter tests, 3 finger-following swipe tests, and 4 sliding-Space detector tests);
   - `bash android-app/test.sh` (117 tests): 29 protocol/reassembler tests, 1 camera protocol test, 9 client loopback tests (including the WebSocket session), 52 touch gesture recogniser tests (including 10 pinch zoom & scroll anti-conflict tests and 5 finger-following swipe tests), 3 IMA-ADPCM decoder tests, 5 saved host tests, 7 RFC 6455 WebSocket tests, 2 QR payload tests (`lan`, `remote`, `wss`, `usb`), 6 device pairing tests, and 3 tests for sliding the screen behind the keyboard.
@@ -450,20 +446,20 @@ The SM-T285 only supports **2.4 GHz** Wi-Fi (802.11 b/g/n). After the decoder, t
    - enable **WMM**, because the host marks video with DSCP EF;
    - turn off *AP isolation*.
 4. Keep the tablet close to the router, and turn off the tablet's Bluetooth when it is not in use (it shares the 2.4 GHz radio).
-5. **Stay at 60 fps.** The decoder holds one frame, so at 60 fps that hold is 16.7 ms, while at 30 fps it is 33 ms. Lower the bitrate if `hilang` (lost) keeps rising.
-6. If the decoder is overwhelmed (`input penuh` rises, `tampil` < 60), try a smaller resolution, for example `--width 1024 --height 640`. The picture is scaled up to the tablet screen and looks slightly softer. This option has not been tested on a device yet.
+5. **Stay at 60 fps.** The decoder holds one frame, so at 60 fps that hold is 16.7 ms, while at 30 fps it is 33 ms. Lower the bitrate if `lost` keeps rising.
+6. If the decoder is overwhelmed (`input full` rises, `display` < 60), try a smaller resolution, for example `--width 1024 --height 640`. The picture is scaled up to the tablet screen and looks slightly softer. This option has not been tested on a device yet.
 
 ## Using it from a different network (remote / across countries)
 
 RevDesk itself sends video, audio, touches, and keystrokes **without encryption**, to stay light on the SM-T285. Therefore:
-- **Across subnets / local VLANs:** no VPN needed. Enter the Mac's IP by hand (or pick it from **Host tersimpan**). If the router blocks UDP between subnets, the tablet switches to TCP by itself.
+- **Across subnets / local VLANs:** no VPN needed. Enter the Mac's IP by hand (or pick it from **Saved hosts**). If the router blocks UDP between subnets, the tablet switches to TCP by itself.
 - **Over the internet / across countries (no VPS):** use **ZeroTier Personal** (free for up to 10 personal devices, 1 network, automatic *NAT traversal* + built-in E2EE):
   1. Create a free account at `my.zerotier.com` and create 1 network (note the 16-digit **Network ID**).
   2. On the Mac: install ZeroTier, join the Network ID, then approve it (*Authorize*) in the dashboard. The ZeroTier IP address appears automatically on the **VPN** row in `RevDesk.app` and in the `revdesk-host` CLI banner.
   3. On the **SM-T285 (Android 7.1.2 / API 25):** install **ZeroTier One v1.12.x** (the latest releases, v1.14+/v1.16+, require Android 8.0 / API 26+). Join the same Network ID, then *Authorize* it in the dashboard.
      - *Security note:* `v1.12.x` is an old release that no longer gets the latest security updates.
-  4. Run the host with `--remote` (and optionally `REVDESK_SECRET="long-passphrase-12+-characters"` or the **PIN / Kunci…** (PIN / key) button in `RevDesk.app`).
-  5. On the tablet, tick **Mode Remote (VPN / lintas jaringan)**, enter the Mac's ZeroTier IP, save it to **Host tersimpan**, enter the secret, then connect.
+  4. Run the host with `--remote` (and optionally `REVDESK_SECRET="long-passphrase-12+-characters"` or the **PIN / Key…** (PIN / key) button in `RevDesk.app`).
+  5. On the tablet, tick **Remote mode (VPN / across networks)**, enter the Mac's ZeroTier IP, save it to **Saved hosts**, enter the secret, then connect.
 - **A newer alternative (if you have a public IP/IPv6 at home or a small VPS):** use the **official WireGuard** app, because it still fully supports **Android 7.0 (API 24+)** and keeps getting security updates. *(The official Tailscale & NetBird apps currently require Android 8.0 / API 26+.)*
 - **Cloudflare Tunnel (`WSS :443`, for strict public Wi-Fi that blocks VPN/UDP, such as `STARBUCKS WIFI`):**
   1. Install `cloudflared` on the Mac: `brew install cloudflared`. *(The SM-T285 tablet does not need any VPN app.)*
@@ -476,7 +472,7 @@ RevDesk itself sends video, audio, touches, and keystrokes **without encryption*
      - On the tablet, scan the **WSS** QR (or enter the relay address) **once**. After that the Mac may quit, restart, or change networks: the saved tablet reconnects through the same address, without scanning again. The passphrase does not need to be entered again either, because the tablet is already saved as a device.
      - The relay only forwards WebSocket. RevDesk's pairing (a passphrase of ≥ 12 characters or the device key) still protects the session. One relay serves one Mac. If the relay cannot be reached, the host tries 4 times and then shows the plain trycloudflare URL as a fallback.
      - Check: `curl https://<relay-address>/_revdesk/health`. Change the token: `deploy.sh --new-token`. Remove: `deploy.sh --remove`.
-  3. **Named Tunnel** (your own domain on Cloudflare; a fixed URL for *Host tersimpan*):
+  3. **Named Tunnel** (your own domain on Cloudflare; a fixed URL for *Saved hosts*):
      - Via a token: `export CLOUDFLARED_TUNNEL_TOKEN="..."` then run `revdesk-host --tunnel-token-env` (or open `RevDesk.app` with that env). The token is passed to the child process through the `TUNNEL_TOKEN` env, never through CLI arguments or `UserDefaults`.
      - Via a local config (`~/.cloudflared/config.yml`): `revdesk-host --tunnel-name <tunnel-name>`.
      - Via a separate `cloudflared` you run yourself: `revdesk-host --tunnel-url wss://revdesk.yourdomain.com`.
@@ -492,7 +488,7 @@ RevDesk itself sends video, audio, touches, and keystrokes **without encryption*
   - When done, switch back to Extend.
 - [ ] **Typing on a still screen** (for example in TextEdit on the tablet screen): every letter appears right away, without waiting for the next movement.
 - [ ] **Swiping on the laptop:** switch Spaces on the MacBook screen, including to a Space that has not been opened for a while. The tablet screen stays still and no black blocks appear, either while sliding or afterwards.
-- [ ] **30-minute test:** drag windows and scroll text. Watch `adb logcat -s RevDesk` (`tampil`, `hilang`, `input penuh`) and the tablet's temperature.
+- [ ] **30-minute test:** drag windows and scroll text. Watch `adb logcat -s RevDesk` (`display`, `lost`, `input full`) and the tablet's temperature.
 - [ ] **Fallback:**
   - choose TCP in the app, the picture keeps running;
   - without the Local Network permission, the tablet switches to TCP within ~3 seconds;
@@ -504,19 +500,19 @@ RevDesk itself sends video, audio, touches, and keystrokes **without encryption*
   - Home or switch apps, then open RevDesk again → the Mac screen shows right away, without "memverifikasi PIN" (verifying PIN) and without reconnecting (the session port on the Mac stays the same);
   - turn the tablet screen off briefly, then on → same;
   - close RevDesk from Recents → the session ends within ~1 second and the notification disappears;
-  - **Putuskan** in the notification → the session ends and the notification disappears; opening RevDesk shows the connect screen.
-- [ ] **Bluetooth mouse & keyboard:** pair through **Mouse & keyboard Bluetooth…**, the status becomes **Tersambung**. While streaming: the mouse moves the Mac's cursor, left/right click and the wheel work; in TextEdit, typing appears, Ctrl+C / Ctrl+V copy and paste, Shift+arrow selects text, Esc closes dialogs.
-- [ ] **Full Mac control** (after `install-inputd.sh`, with a new `RevDesk.app`): the Bluetooth screen shows the daemon running and the mouse/keyboard detected; while streaming the HUD shows `BT: Mac penuh`, the Android pointer disappears, the Mac's cursor can move to the MacBook screen, the Mac's trackpad moves the same cursor (still one cursor), the wheel direction matches the trackpad, ⌘C from the keyboard copies on the Mac without opening Contacts; press Home → the mouse goes back to being the tablet's mouse.
+  - **Disconnect** in the notification → the session ends and the notification disappears; opening RevDesk shows the connect screen.
+- [ ] **Bluetooth mouse & keyboard:** pair through **Bluetooth mouse & keyboard…**, the status becomes **Connected**. While streaming: the mouse moves the Mac's cursor, left/right click and the wheel work; in TextEdit, typing appears, Ctrl+C / Ctrl+V copy and paste, Shift+arrow selects text, Esc closes dialogs.
+- [ ] **Full Mac control** (after `install-inputd.sh`, with a new `RevDesk.app`): the Bluetooth screen shows the daemon running and the mouse/keyboard detected; while streaming the HUD shows `BT: Full Mac control`, the Android pointer disappears, the Mac's cursor can move to the MacBook screen, the Mac's trackpad moves the same cursor (still one cursor), the wheel direction matches the trackpad, ⌘C from the keyboard copies on the Mac without opening Contacts; press Home → the mouse goes back to being the tablet's mouse.
 - [ ] **Audio** (new host):
-  - off by default at first; tick **Putar audio Mac di tablet** then play a video/music on the Mac → the sound is heard on the tablet without disturbing the video;
-  - 3-finger tap → the **Audio: Aktif / Mati** button turns audio off and on live without reconnecting;
+  - off by default at first; tick **Play Mac audio on the tablet** then play a video/music on the Mac → the sound is heard on the tablet without disturbing the video;
+  - 3-finger tap → the **Audio: On / Off** button turns audio off and on live without reconnecting;
   - the Mac's speakers may still play (turn them down/mute them on the Mac by hand if you don't want doubled sound);
   - test in the TCP fallback mode and in UDP mode (`RevDesk.app`);
   - press Home then open RevDesk again → audio stops while paused and plays again when reopened.
 - [ ] **Across networks / Remote (ZeroTier or a phone hotspot):**
   - take the SM-T285 off the home Wi-Fi and connect it to a phone's 4G/5G hotspot (both joined to the same ZeroTier network);
   - `RevDesk.app` / the CLI with `--remote` shows the VPN address separately from the LAN one;
-  - the tablet connects through **Host tersimpan** with a passphrase of ≥ 12 characters at `15/30 fps` & `0.5–1 Mbps`, and reconnecting recovers when the tablet's network is turned off and on;
+  - the tablet connects through **Saved hosts** with a passphrase of ≥ 12 characters at `15/30 fps` & `0.5–1 Mbps`, and reconnecting recovers when the tablet's network is turned off and on;
   - entering a bare public IP (e.g. `1.1.1.1`) brings up a yellow warning banner on the tablet;
   - the old LAN mode (mDNS + 6-digit PIN) still works normally, with no regressions.
 - [ ] **Cloudflare Tunnel (`WSS :443`):**
@@ -527,30 +523,30 @@ RevDesk itself sends video, audio, touches, and keystrokes **without encryption*
   - Touch mode: tap a text field at the bottom of the Mac screen, open the keyboard → the field rises above the keyboard and typing goes into it;
   - slide two fingers down/up above the keyboard → the picture moves down/up, and once it reaches its limit the Mac scrolls too;
   - tap something while the picture is raised → the click lands on the touched point; close the keyboard → the picture is full again.
-- [ ] **Mac lock (Kunci Mac):**
+- [ ] **Mac lock (Lock Mac):**
   - `revdesk-host --lock-test`: the Mac's keyboard, trackpad, clicks, scrolling and volume keys do nothing; the cursor still moves by itself; Ctrl+C unlocks;
   - repeat, and unlock with 5 quick clicks on the trackpad;
-  - from the tablet: **Kunci Mac** → the 🔒 badge appears, the tablet's touches still control the Mac, the Mac's trackpad does nothing;
-  - Ctrl+C on the Mac → the toast "dibuka dari Mac (Ctrl+C)" (unlocked from the Mac) on the tablet; Ctrl+C from the tablet's virtual keyboard does not unlock;
+  - from the tablet: **Lock Mac** → the 🔒 badge appears, the tablet's touches still control the Mac, the Mac's trackpad does nothing;
+  - Ctrl+C on the Mac → the toast "unlocked from the Mac (Ctrl+C)" on the tablet; Ctrl+C from the tablet's virtual keyboard does not unlock;
   - lock again then turn off the tablet's Wi-Fi → within ±5 seconds the Mac's trackpad works again;
   - click a password field on the Mac while locked → a Secure Input warning on the tablet and in the menu bar.
 - [ ] **File & Terminal:**
   - switch off → the three-finger menu does not show **File & Terminal**; turn it on → the button appears;
-  - open the page → the Mac video stops, the contents of Home show; **← Layar Mac** → the picture comes back;
+  - open the page → the Mac video stops, the contents of Home show; **← Mac Screen** → the picture comes back;
   - new folder, rename, delete (check that the item is in the Mac's Trash), upload a photo from the tablet, download a file to the tablet, open a file on the Mac;
   - terminal: `ls`, `vim` (ESC/:wq from the key row), `htop`, rotate the tablet (the terminal size follows);
-  - **Split kanan**, **Split bawah**, and **+** → each pane has its own shell (a different `tty`) and `tput cols`
+  - **Split Right**, **Split Down**, and **+** → each pane has its own shell (a different `tty`) and `tput cols`
     matches its width; drag the divider; `exit` in one pane → that pane disappears; hold a tab → the window closes;
   - on-screen keyboard open (Android 11+) → the bottom pane and the key row stay above the keyboard;
   - Bluetooth keyboard: Ctrl+Alt+D, Ctrl+Alt+T, Ctrl+Alt+W, Ctrl+Alt+] and Ctrl+Alt+1 work;
   - the terminal colours match iTerm2 on the Mac (background, text, prompt colours), also in new split panes and after `reset`;
   - turn off the tablet's Wi-Fi briefly → after reconnecting, all windows and panes come back with their screen contents.
-- [ ] **Clipboard tablet ke Mac:**
+- [ ] **Tablet clipboard to Mac:**
   - on connecting, the Mac's clipboard does not change;
-  - copy text in the tablet's browser → the **Disalin ke Mac** toast appears right away on the SM-T285 (Android 7), or as soon as RevDesk is opened again on Android 10+; ⌘V in TextEdit on the Mac pastes that text, and the chip says **Terakhir HH:mm · N karakter**;
-  - select text → **Salin ke Mac** in the text menu, and **Share → Salin ke Mac** → both arrive without opening RevDesk;
+  - copy text in the tablet's browser → the **Copied to Mac** toast appears right away on the SM-T285 (Android 7), or as soon as RevDesk is opened again on Android 10+; ⌘V in TextEdit on the Mac pastes that text, and the chip says **Last at HH:mm · N characters**;
+  - select text → **Copy to Mac** in the text menu, and **Share → Copy to Mac** → both arrive without opening RevDesk;
   - text with emoji and non-Latin letters stays intact; text > 64 KB is refused with a toast;
-  - turn off the switch on the Mac → **Salin ke Mac** answers "Nyalakan \"Clipboard tablet ke Mac\"…" (turn on …) and the Mac's clipboard does not change.
+  - turn off the switch on the Mac → **Copy to Mac** answers **Turn on “Tablet clipboard to Mac”…** and the Mac's clipboard does not change.
 - [ ] **Ctrl+C on the host:** the virtual display disappears and windows go back to the MacBook.
 - [ ] **Touch** (after the Accessibility permission):
   - tap icons/buttons; double-tap a file in Finder to open it;
@@ -559,7 +555,7 @@ RevDesk itself sends video, audio, touches, and keystrokes **without encryption*
   - two-finger scroll in Safari: the page moves in the direction of the fingers, and a quick swipe glides on;
   - three-finger swipe up/down/left/right: Mission Control, App Exposé, and moving to the Space on the right/left, all moving along with the fingers;
   - three-finger swipe halfway, then release without moving: the Space springs back; a short *flick*: the Space switches;
-  - revoke the Accessibility permission: the HUD shows `menunggu izin` (waiting for permission), and the screen keeps showing.
+  - revoke the Accessibility permission: the HUD shows `waiting for permission`, and the screen keeps showing.
 
 ## Security
 
@@ -573,23 +569,23 @@ RevDesk itself sends video, audio, touches, and keystrokes **without encryption*
   - Someone who captures the handshake on the same Wi-Fi can guess the 6-digit PIN offline, then impersonate the tablet.
   - On shared or public Wi-Fi, run the host with `--no-input`, or don't use it at all.
 - **The pairing QR contains the active PIN/passphrase** (`revdesk://connect?mode=<lan|remote|wss>&host=...&port=...&secret=...`). Don't share or screenshot that QR; the QR image is removed from memory automatically when the host stops. On Android, `ScanQrActivity` refuses 6-digit PINs for `wss` as well as non-loopback `ws://`, and never logs or stores the QR's contents, in logs or on disk.
-- The Mac lock (**Kunci Mac**) turns off the Mac's local input, but gives the tablet no new rights: an authenticated tablet can already control the Mac. Ctrl+C and 5 clicks on the Mac always unlock and cannot be disabled from the tablet, so the person at the Mac can always take over. The event tap sees local keystrokes while locked, but only matches Ctrl+C and only counts events; their content is never recorded.
+- The Mac lock (**Lock Mac**) turns off the Mac's local input, but gives the tablet no new rights: an authenticated tablet can already control the Mac. Ctrl+C and 5 clicks on the Mac always unlock and cannot be disabled from the tablet, so the person at the Mac can always take over. The event tap sees local keystrokes while locked, but only matches Ctrl+C and only counts events; their content is never recorded.
 - Only one tablet is active at a time. Other tablets are refused with BUSY while the active tablet has communicated within the last 4 seconds; a tablet with the same IP may take over right away.
 - Logs contain neither the PIN nor screen contents. The app does not store the PIN.
 - **File & Terminal gives the tablet full access to the Home folder and a shell as the Mac user.** That is why this feature is off by default, only for saved (paired) tablets, and can be turned off at any time from the RevDesk menu. File and terminal data go over the same control channel: encrypted over WSS, but **not encrypted over LAN/Remote**. Turn it on only on trusted networks.
-- **Clipboard tablet ke Mac** only writes to the Mac's clipboard; the tablet cannot read the Mac's clipboard. The text goes over the control channel: encrypted over WSS, but **not encrypted over LAN/Remote**. Turn its switch off when you copy passwords or secret data on the tablet while connected over an untrusted network.
+- **Tablet clipboard to Mac** only writes to the Mac's clipboard; the tablet cannot read the Mac's clipboard. The text goes over the control channel: encrypted over WSS, but **not encrypted over LAN/Remote**. Turn its switch off when you copy passwords or secret data on the tablet while connected over an untrusted network.
 
 ## Known limitations
 
 - **RevDesk Camera** needs a paid Apple Developer Program account. macOS 14 and later only accept virtual cameras in the form of a *Camera Extension* (System Extension), and Xcode refuses that capability for a *Personal Team* ("Personal development teams … do not support the System Extension capability"). With a Personal Team, `build-app.sh` skips that extension.
-  - Its replacement, the DAL plug-in, needs one step in Recovery and only loads in apps that accept plug-ins, such as Zen and CapCut. Discord desktop, Chrome, Safari, Zoom, Teams, WhatsApp, Telegram, and FaceTime refuse it (see **Kamera tablet ke Mac**).
+  - Its replacement, the DAL plug-in, needs one step in Recovery and only loads in apps that accept plug-ins, such as Zen and CapCut. Discord desktop, Chrome, Safari, Zoom, Teams, WhatsApp, Telegram, and FaceTime refuse it (see **Tablet camera to Mac**).
   - The MatePad (Android 12) has no USB webcam mode (UVC); its USB functions are only HiSuite, MTP, and mass storage.
 - `CGVirtualDisplay` is a private macOS API and may change in a major macOS update. All of it is isolated in `VirtualDisplayManager.swift`, so it is easy to adapt without touching capture, the encoder, or networking.
 - The Screen Recording, Local Network, and Accessibility permissions must be granted by a person, once.
 - Without automatic mirroring, the Extend or Share entire screen choice must be made by a person every time the host starts, because macOS does not remember it for virtual displays.
 - When Share entire screen is chosen, the Mac's screen drops to the tablet's size for about 2 seconds before the host reverses the mirror.
 - The SM-T285's decoder adds ~45 ms during continuous motion at 60 fps. When you touch, the picture on the tablet lags that far behind your finger.
-- Touch control does not support pinch-zoom and middle click yet. Without `revdesk-inputd`, the Bluetooth mouse does not forward middle click and the side buttons either, and its cursor is limited to the RevDesk screen (Android 7 has no *pointer capture* yet); with Full Mac control (**Kontrol penuh Mac**) both are solved.
+- Touch control does not support pinch-zoom and middle click yet. Without `revdesk-inputd`, the Bluetooth mouse does not forward middle click and the side buttons either, and its cursor is limited to the RevDesk screen (Android 7 has no *pointer capture* yet); with Full Mac control (**Full Mac control**) both are solved.
 - The sliding-Space detector depends on how macOS 27 arranges desktop windows during the animation. If a later macOS version changes that, black blocks may appear again while a Space slides on the laptop. Frames are still sent as usual, so there is no risk of the tablet screen freezing.
 
 ## Releases and CI

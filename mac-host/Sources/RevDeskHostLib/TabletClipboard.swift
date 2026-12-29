@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import RevDeskCore
 
-/// The Mac's side of "Clipboard tablet ke Mac": tells the connected tablet whether the Mac takes its
+/// The Mac's side of "Tablet clipboard to Mac": tells the connected tablet whether the Mac takes its
 /// clipboard, and puts the text the tablet copied on the Mac's clipboard, ready for ⌘V.
 ///
 /// Main queue only (NSPasteboard and the session state live there).
@@ -52,18 +52,18 @@ public final class TabletClipboard {
     func handle(_ payload: Data, now: Date = Date()) -> Received? {
         guard send != nil else { return nil }
         guard enabled else {
-            Log.info("Clipboard dari tablet diabaikan: \"Clipboard tablet ke Mac\" dimatikan di menu RevDesk.")
+            Log.info("Tablet clipboard ignored because \"Tablet clipboard to Mac\" is off.")
             return nil
         }
         let data: ClipboardDataPayload
         do {
             data = try ClipboardDataPayload.decode(payload)
         } catch {
-            Log.warn("Clipboard dari tablet rusak: \(error)")
+            Log.warn("Invalid tablet clipboard payload: \(error)")
             return nil
         }
         guard let text = data.text else {
-            Log.warn("Clipboard dari tablet berjenis \(data.kind) yang belum dikenal Mac ini; dilewati.")
+            Log.warn("The clipboard of the Mac's unrecognized \(data.kind) tablet; skipped.")
             return nil
         }
         guard !text.isEmpty else { return nil }

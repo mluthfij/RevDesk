@@ -59,7 +59,7 @@ public enum MicDriver {
     /// Copies the bundled driver into /Library/Audio/Plug-Ins/HAL and restarts Core Audio, behind
     /// macOS' own administrator prompt. Blocks; call off the main queue. Returns an error message.
     public static func install() -> String? {
-        guard let source = bundledURL else { return "Driver RevDesk Mic tidak ada di dalam RevDesk.app (build ulang dengan build-app.sh)." }
+        guard let source = bundledURL else { return "Driver RevDesk Mic is not in RevDesk.app." }
         let quoted = { (path: String) in "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let target = installedURL.path
         let shell = [
@@ -70,7 +70,7 @@ public enum MicDriver {
             "killall coreaudiod",
         ].joined(separator: " && ")
         let script = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" "
-            + "with prompt \"RevDesk akan memasang mic virtual 'RevDesk Mic' agar suara mic tablet bisa dipakai aplikasi Mac.\" "
+            + "with prompt \"RevDesk will install the virtual RevDesk Mic so Mac apps can use the tablet microphone.\" "
             + "with administrator privileges"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -82,15 +82,15 @@ public enum MicDriver {
         process.waitUntilExit()
         if process.terminationStatus != 0 {
             let message = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            if message.contains("-128") { return "Pemasangan dibatalkan." }
-            return "Driver gagal dipasang: \(message.trimmingCharacters(in: .whitespacesAndNewlines))"
+            if message.contains("-128") { return "Installation cancelled." }
+            return "Driver failed to install: \(message.trimmingCharacters(in: .whitespacesAndNewlines))"
         }
         // coreaudiod comes back within a second or two; wait for the feed device to appear.
         for _ in 0..<40 {
             if device(uid: feedUID) != nil { return nil }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        return "Driver terpasang, tetapi 'RevDesk Mic' belum muncul. Coba mulai ulang Mac."
+        return "Driver installed, but 'RevDesk Mic' has not shown up. Try restarting Mac."
     }
 }
 
@@ -120,13 +120,13 @@ public final class MicFeedPlayer: @unchecked Sendable {
     @discardableResult
     public func start() -> String? {
         if isRunning { return nil }
-        guard let feed = MicDriver.device(uid: MicDriver.feedUID) else { return "Driver RevDesk Mic belum terpasang." }
+        guard let feed = MicDriver.device(uid: MicDriver.feedUID) else { return "Driver RevDesk Mic is not installed." }
         var description = AudioComponentDescription(
             componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput,
             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
-        guard let component = AudioComponentFindNext(nil, &description) else { return "AUHAL tidak tersedia." }
+        guard let component = AudioComponentFindNext(nil, &description) else { return "AUHAL not available." }
         var newUnit: AudioUnit?
-        guard AudioComponentInstanceNew(component, &newUnit) == noErr, let unit = newUnit else { return "AUHAL gagal dibuat." }
+        guard AudioComponentInstanceNew(component, &newUnit) == noErr, let unit = newUnit else { return "AUHAL failed to create." }
         var device = feed
         var format = AudioStreamBasicDescription(
             mSampleRate: Self.rate, mFormatID: kAudioFormatLinearPCM,
@@ -156,7 +156,7 @@ public final class MicFeedPlayer: @unchecked Sendable {
         if status == noErr { status = AudioOutputUnitStart(unit) }
         guard status == noErr else {
             AudioComponentInstanceDispose(unit)
-            return "RevDesk Mic gagal dibuka (OSStatus \(status))."
+            return "RevDesk Mic failed to open (OSStatus \(status))."
         }
         reset()
         self.unit = unit

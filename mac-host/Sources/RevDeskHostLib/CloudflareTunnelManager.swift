@@ -57,7 +57,7 @@ public final class CloudflareTunnelManager {
                 if let endpoint = TunnelConfig.parseTunnelUrl(url) {
                     emit(.ready(url: endpoint.urlString))
                 } else {
-                    emit(.failed(message: "URL tunnel tidak valid (gunakan wss://...)."))
+                    emit(.failed(message: "Invalid tunnel URL (use wss://...)."))
                 }
                 return
             case .quick, .namedToken, .namedConfig:
@@ -65,7 +65,7 @@ public final class CloudflareTunnelManager {
             }
 
             guard let binary = Self.findBinary() else {
-                emit(.failed(message: "cloudflared belum terpasang. Jalankan: brew install cloudflared"))
+                emit(.failed(message: "cloudflared not installed. Run: brew install cloudflared"))
                 return
             }
 
@@ -79,7 +79,7 @@ public final class CloudflareTunnelManager {
                 proc.arguments = ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:\(localPort)"]
             case .namedToken:
                 guard let token = token?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
-                    emit(.failed(message: "CLOUDFLARED_TUNNEL_TOKEN belum diisi untuk Named Tunnel."))
+                    emit(.failed(message: "CLOUDFLARED_TUNNEL_TOKEN is required for a Named Tunnel."))
                     return
                 }
                 env["TUNNEL_TOKEN"] = token
@@ -113,10 +113,10 @@ public final class CloudflareTunnelManager {
             do {
                 try proc.run()
                 emit(.starting)
-                Log.info("cloudflared dijalankan (mode: \(describe(mode)), target: 127.0.0.1:\(localPort)).")
+                Log.info("cloudflared (mode: \(describe(mode)), target: 127.0.0.1: \(localPort) ).")
             } catch {
                 stopLocked()
-                emit(.failed(message: "Gagal menjalankan cloudflared: \(error.localizedDescription)"))
+                emit(.failed(message: "Failed to run cloudflared: \(error.localizedDescription)"))
                 return
             }
 
@@ -124,7 +124,7 @@ public final class CloudflareTunnelManager {
                 guard let self, !self.stopping, !self.reportedReady else { return }
                 if case .quick = mode {
                     self.stopLocked()
-                    self.emit(.failed(message: "Quick Tunnel tidak mengembalikan URL dalam 20 detik. Cek koneksi internet Mac."))
+                    self.emit(.failed(message: "Quick Tunnel did not return a URL within 20 seconds. Check the Mac’s internet connection."))
                 }
             }
             timeoutWork = work
@@ -145,7 +145,7 @@ public final class CloudflareTunnelManager {
         guard (try? reaper.run()) != nil else { return }
         reaper.waitUntilExit()
         if reaper.terminationStatus == 0 {
-            Log.info("Quick Tunnel lama yang tertinggal dari RevDesk sebelumnya dihentikan.")
+            Log.info("Stopped a Quick Tunnel left by a previous RevDesk session.")
         }
     }
 
@@ -185,7 +185,7 @@ public final class CloudflareTunnelManager {
                     reportedReady = true
                     timeoutWork?.cancel()
                     timeoutWork = nil
-                    Log.info("Cloudflare Quick Tunnel siap: \(url)")
+                    Log.info("Cloudflare Quick Tunnel ready: \(url)")
                     emit(.ready(url: url))
                 }
             case .namedToken, .namedConfig:
@@ -193,8 +193,8 @@ public final class CloudflareTunnelManager {
                     reportedReady = true
                     timeoutWork?.cancel()
                     timeoutWork = nil
-                    Log.info("Cloudflare Named Tunnel terhubung ke edge Cloudflare.")
-                    emit(.ready(url: "Named Tunnel aktif"))
+                    Log.info("Cloudflare Named Tunnel connected to the Cloudflare edge.")
+                    emit(.ready(url: "Named Tunnel active"))
                 }
             case .off, .manual:
                 break
@@ -209,7 +209,7 @@ public final class CloudflareTunnelManager {
         pipe?.fileHandleForReading.readabilityHandler = nil
         pipe = nil
         process = nil
-        emit(.failed(message: "cloudflared berhenti (kode \(status)). Pastikan konfigurasi dan jaringan Mac aktif."))
+        emit(.failed(message: "cloudflared stopped (\(status) code). Check the Mac’s network connection and tunnel configuration."))
     }
 
     private func describe(_ mode: TunnelMode) -> String {

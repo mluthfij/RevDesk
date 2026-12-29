@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Menambahkan transport WebSocket terenkripsi (`wss://` di port `443`) dan manajemen otomatis **`cloudflared`** (Quick Tunnel & Named Tunnel) agar **RevDesk** dapat menghubungkan MacBook Pro M1 Pro dan **SM-T285** (`Android 7.1.2`, API 25) melalui Wi-Fi ketat yang memblokir VPN/UDP (seperti `STARBUCKS WIFI`) tanpa aplikasi VPN di tablet.
+**Goal:** Add an encrypted WebSocket transport (`wss://` on port `443`) and automatic management **`cloudflared`** (Quick Tunnel & Named Tunnel) so **RevDesk** can connect the MacBook Pro M1 Pro and **SM-T285** (`Android 7.1.2`, API 25) via strict Wi-Fi which blocks VPN/UDP (like `STARBUCKS WIFI`) without the VPN application on tablet.
 
-**Architecture:** Listener WebSocket kedua di `ControlServer` mengikat strictly ke `127.0.0.1:<wsPort>` menggunakan `NWProtocolWebSocket` bawaan macOS `Network.framework` (tanpa Bonjour, TCP-only, `RemotePolicy.forMode(remote: true)`). `CloudflareTunnelManager` menjalankan `cloudflared` untuk Quick Tunnel atau Named Tunnel dan menghentikannya bersih saat host berhenti. Di Android, `WebSocketStream.java` murni Java (RFC 6455 + inline RFC 4648 Base64 + TLS hostname verification) membungkus `InputStream`/`OutputStream` sehingga `ControlClient` dan seluruh format wire `TM` dipakai ulang tanpa dependensi pihak ketiga.
+**Architecture:** Second WebSocket listener in `ControlServer` binds only to `127.0.0.1:<wsPort>` using `NWProtocolWebSocket` the macOS `Network.framework` API (no Bonjour, TCP-only, `RemotePolicy.forMode(remote: true)`). `CloudflareTunnelManager` run `cloudflared` to Quick Tunnel or Named Tunnel and stop it clean when the hosts stop. `WebSocketStream.java` in pure Java (RFC 6455 + inline RFC 4648 Base64 + TLS hostname verification) wraps `InputStream`/`OutputStream` so `ControlClient` and the existing `TM` wire format can be reused without third-party dependency.
 
 **Tech Stack:** Swift 5 language mode (Apple Swift 6.4.4, `Network.framework`, `Security`, `XCTest`), Java 8 (`javac --release 8 -Xlint:all -Werror`, zero-dep JVM test harness via `android-app/test.sh`), Android SDK command-line tools (`aapt2`/`d8`/`apksigner`, `minSdk 23`, `targetSdk 35`), `cloudflared` (CLI eksternal via Homebrew).
 
@@ -12,22 +12,22 @@
 
 ## Global Constraints
 
-- Nol dependensi pihak ketiga baru di Swift (`Package.swift`) maupun Java (`android-app/build.sh` tanpa Gradle).
-- Kompatibel mundur penuh dengan mode LAN (`TCP 47910` + `UDP`) dan mode ZeroTier eksisting; byte wire protokol `TM` v1 tidak berubah.
-- Android `minSdk 23` dan SM-T285 `API 25`: **dilarang** memakai `java.util.Base64` (API 26+) atau API `android.*` di kelas Java murni yang dijalankan `android-app/test.sh`.
-- Listener WebSocket di Mac **wajib** mengikat `127.0.0.1:<wsPort>` saja (tanpa Bonjour) dan selalu memaksa `transport = .tcp` + `RemotePolicy.forMode(remote: true)`.
-- Jalur tunnel **wajib** memakai passphrase 12–128 karakter tanpa karakter kontrol (PIN 6 digit ditolak); PIN/passphrase dan `CLOUDFLARED_TUNNEL_TOKEN` **tidak pernah** ditulis ke disk, `UserDefaults`, `SharedPreferences`, argumen CLI proses anak, atau log.
-- Android **menolak** `ws://` untuk alamat selain loopback (`127.0.0.1`, `::1`, `localhost`) dan **selalu** memverifikasi sertifikat + hostname pada `wss://`.
-- Batas maksimum satu pesan binary WebSocket: **`2 * 1024 * 1024` byte (2 MB)** di kedua sisi; frame opcode `text` selalu ditolak.
-- Commit atomik & semantik di branch `main` (tanpa push sebelum selesai diverifikasi dan dikonfirmasi user).
+- Zero new third-party dependencies at Swift (`Package.swift`) as well as Java (`android-app/build.sh` without Gradle).
+- The backend is full of lLAN modes (`TCP 47910` + `UDP`) and ZeroTier mode exists; byte wire protocol `TM` v1 hasn't changed.
+- Android `minSdk 23` and SM-T285 `API 25`: avoid `java.util.Base64` (API 26+) and `android.*` APIs in Java-only classes run by `android-app/test.sh`.
+- Listener WebSocket on the Mac **mandatory** binding `127.0.0.1:<wsPort>` just (no Bonjour) and always pushing `transport = .tcp` + `RemotePolicy.forMode(remote: true)`.
+- Tunnel connections require a 12–128 character passphrase without control characters. They reject a 6-digit PIN. Neither the PIN/passphrase nor `CLOUDFLARED_TUNNEL_TOKEN` may be stored on disk, in `UserDefaults`, in `SharedPreferences`, in child-process arguments or in logs.
+- Android **reject** `ws://` for addresses other than loopback (`127.0.0.1`, `::1`, `localhost`) and **always.** verify certificate + hostname on `wss://`.
+- Maximum limit of one binary WebSocket message: **`2 * 1024 * 1024` byte (2 MB)** on both sides; frame opcode `text` always rejected.
+- The atomic & semantic commit at branch `main` (without any push before verification and confirming user).
 
 ## Review Focus
 
-- **Android API 25 tidak memiliki `java.util.Base64`**: encoder Base64 RFC 4648 mini harus menghasilkan padding tepat untuk panjang 0, 1, 2, 3, 16, dan 20 byte — dipin di `WebSocketStreamTest` (Task 5).
-- **Keyframe H.264 melebihi 125 byte dan 65.535 byte serta dapat terfragmentasi**: encoder/decoder RFC 6455 harus menangani panjang 7-bit, 16-bit (`126`), 64-bit (`127`), fragmentasi `continuation` frame, dan control frame `Ping` yang menyelinap di tengah fragment — dipin di `WebSocketStreamTest` (Task 5).
-- **Frame non-binary (`text`) atau pesan > 2 MB dari endpoint bermasalah**: harus langsung ditolak tanpa membengkakkan memori — dipin di `WebSocketStreamTest` (Task 5).
-- **Variasi input URL (`WSS://`, trailing slash, port kustom, path/query, `ws://[::1]:47911`, penolakan `ws://1.2.3.4` dan `ws://example.com`)**: harus di-parse dan divalidasi identik di Swift dan Java — dipin di `TunnelConfigTests` (Task 1) dan `ProtocolAndReassemblerTest` (Task 4).
-- **Log Quick Tunnel `cloudflared` dengan garis kotak `|`, kode ANSI, tanda baca di akhir URL, atau URL terpotong lintas newline**: `parseQuickTunnelUrl` hanya menangkap URL valid `trycloudflare.com` bersih dan mengonversi `https://` → `wss://` — dipin di `TunnelConfigTests` (Task 1).
+- **Android API 25 does not have `java.util.Base64`**: encoder Base64 RFC 4648 mini must produce a proper padding for length 0, 1, 2, 3, 16, and 20 bytes dipin in `WebSocketStreamTest` (Task 5).
+- **Keyframe H.264 exceeds 125 bytes and 65.535 bytes and can be fragmented**: encoder/decoder RFC 6455 must handle 7-bit length, 16-bit (`126`), 64-bit (`127`), fragmentation `continuation` frame, and control frame `Ping` which slipped in the middle of a fragment of as covered in `WebSocketStreamTest` (Task 5).
+- **Frame non-binary (`text`) or message > 2 MB from endpoint problem**: must be immediately rejected without swelling the memory of as covered in `WebSocketStreamTest` (Task 5).
+- **URL input variants (`WSS://`, trailing slash, custom port, path/query, `ws://[::1]:47911`, rejection `ws://1.2.3.4` and `ws://example.com`)**: should be parsed and validated identically at Swift and Java's spun in `TunnelConfigTests` (Task 1) and `ProtocolAndReassemblerTest` (Task 4).
+- **Log Quick Tunnel `cloudflared` with the square line `|`, ANSI code, punctuation at end of URL, or URL truncated newline**: `parseQuickTunnelUrl` only capture valid URLs `trycloudflare.com` clean and converting `https://` → `wss://` as covered in `TunnelConfigTests` (Task 1).
 
 ---
 
@@ -293,7 +293,7 @@ Key exact changes in `mac-host/Sources/RevDeskHostLib/ControlServer.swift`:
 5. In `ClientConnection`: store `let isWebSocket: Bool`, helper `func policy(defaultPolicy: RemotePolicy, tunnelPolicy: RemotePolicy) -> RemotePolicy`, and helper `func rateLimiter(defaultLimiter: AuthRateLimiter, tunnelLimiter: AuthRateLimiter) -> AuthRateLimiter`.
 6. Update `receive(_ client:)` to branch on `client.isWebSocket`:
    - WebSocket uses `client.connection.receiveMessage { data, context, isComplete, error in ... }`.
-   - Extract `NWProtocolWebSocket.Metadata`: if `opcode == .text`, close with `"frame teks tidak didukung"`; if `opcode == .close`, close cleanly; if `opcode == .binary` and `data` non-empty, append to `client.buffer` (guard `client.buffer.count <= TunnelConfig.maxWebSocketMessageBytes`), update `lastInboundNs`, call `process(client)`.
+   - Extract `NWProtocolWebSocket.Metadata`: if `opcode == .text`, close with `"unsupported text frame"`; if `opcode == .close`, close cleanly; if `opcode == .binary` and `data` non-empty, append to `client.buffer` (guard `client.buffer.count <= TunnelConfig.maxWebSocketMessageBytes`), update `lastInboundNs`, call `process(client)`.
 7. Update `sendBytes(_ data: Data, to client:, completion:)` so WebSocket wraps every send in `NWConnection.ContentContext(identifier: "tm", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)])`, while TCP uses `.defaultMessage`. Use this helper in `send(_ frame:)`, `fail(...)`, `sendTcpAudioFrame(...)`, and `sendTcpVideoFrame(...)`.
 8. In `handle(.hello)` and `handle(.authProof)`: pass `client.viaTunnel = client.isWebSocket` in `ClientRequest`, and use `tunnelPolicy` / `tunnelRateLimiter` for WebSocket clients.
 9. In `checkTimeouts()`: check each client against its own `staleAfterNs` / `handshakeTimeoutNs` (`tunnelPolicy` for WS clients, `policy` for TCP clients).
@@ -361,7 +361,7 @@ public final class CloudflareTunnelManager {
                 if let endpoint = TunnelConfig.parseTunnelUrl(url) {
                     emit(.ready(url: endpoint.urlString))
                 } else {
-                    emit(.failed(message: "URL tunnel tidak valid (gunakan wss://...)."))
+                    emit(.failed(message: "Invalid tunnel URL (use wss://...)."))
                 }
                 return
             case .quick, .namedToken, .namedConfig:
@@ -369,7 +369,7 @@ public final class CloudflareTunnelManager {
             }
 
             guard let binary = Self.findBinary() else {
-                emit(.failed(message: "cloudflared belum terpasang. Jalankan: brew install cloudflared"))
+                emit(.failed(message: "cloudflared not installed. Run: brew install cloudflared"))
                 return
             }
 
@@ -382,7 +382,7 @@ public final class CloudflareTunnelManager {
                 proc.arguments = ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:\(localPort)"]
             case .namedToken:
                 guard let token = token?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
-                    emit(.failed(message: "CLOUDFLARED_TUNNEL_TOKEN belum diisi untuk Named Tunnel."))
+                    emit(.failed(message: "CLOUDFLARED_TUNNEL_TOKEN is not charged for Named Tunnel."))
                     return
                 }
                 env["TUNNEL_TOKEN"] = token
@@ -412,10 +412,10 @@ public final class CloudflareTunnelManager {
             do {
                 try proc.run()
                 emit(.starting)
-                Log.info("cloudflared dijalankan (mode: \(describe(mode)), target: 127.0.0.1:\(localPort)).")
+                Log.info("cloudflared (mode: \(describe(mode)), target: 127.0.0.1: \(localPort) ).")
             } catch {
                 stopLocked()
-                emit(.failed(message: "Gagal menjalankan cloudflared: \(error.localizedDescription)"))
+                emit(.failed(message: "Failed to run cloudflared: \(error.localizedDescription)"))
                 return
             }
 
@@ -423,7 +423,7 @@ public final class CloudflareTunnelManager {
                 guard let self, !self.stopping, !self.reportedReady else { return }
                 if case .quick = mode {
                     self.stopLocked()
-                    self.emit(.failed(message: "Quick Tunnel tidak mengembalikan URL dalam 20 detik. Cek koneksi internet Mac."))
+                    self.emit(.failed(message: "Quick Tunnel did not return URLs in 20 seconds. Check Mac Internet connection."))
                 }
             }
             timeoutWork = work
@@ -467,7 +467,7 @@ public final class CloudflareTunnelManager {
                     reportedReady = true
                     timeoutWork?.cancel()
                     timeoutWork = nil
-                    Log.info("Cloudflare Quick Tunnel siap: \(url)")
+                    Log.info("Cloudflare Quick Tunnel ready: \(url)")
                     emit(.ready(url: url))
                 }
             case .namedToken, .namedConfig:
@@ -475,8 +475,8 @@ public final class CloudflareTunnelManager {
                     reportedReady = true
                     timeoutWork?.cancel()
                     timeoutWork = nil
-                    Log.info("Cloudflare Named Tunnel terhubung ke edge Cloudflare.")
-                    emit(.ready(url: "Named Tunnel aktif"))
+                    Log.info("Cloudflare Named Tunnel connected to edge cloud flare.")
+                    emit(.ready(url: "Named Tunnel active"))
                 }
             case .off, .manual:
                 break
@@ -491,7 +491,7 @@ public final class CloudflareTunnelManager {
         pipe?.fileHandleForReading.readabilityHandler = nil
         pipe = nil
         process = nil
-        emit(.failed(message: "cloudflared berhenti (kode \(status)). Pastikan konfigurasi dan jaringan Mac aktif."))
+        emit(.failed(message: "cloudflared stopped (\(status) code). Make sure the Mac network and configuration are enabled."))
     }
 
     private func describe(_ mode: TunnelMode) -> String {
@@ -537,8 +537,8 @@ git commit -m "feat(mac-host): add loopback WebSocket listener and CloudflareTun
 - Produces:
   - `HostConfiguration.tunnelMode: TunnelMode`, `tunnelPort: UInt16`, `tunnelToken: String?`
   - `HostStatus.tunnelState: CloudflareTunnelManager.State`
-  - CLI flags: `--tunnel`, `--tunnel-name NAMA`, `--tunnel-token-env`, `--tunnel-port N`, `--tunnel-url wss://...`
-  - `RevDesk.app`: toggle `Cloudflare Tunnel (WSS :443)`, baris `WSS` + tombol `Salin URL`
+  - CLI flags: `--tunnel`, `--tunnel-name NAME`, `--tunnel-token-env`, `--tunnel-port N`, `--tunnel-url wss://...`
+  - `RevDesk.app`: toggle `Cloudflare Tunnel (WSS :443)`, `WSS` row with a `Copy WSS URL` button
 
 - [ ] **Step 1: Update `HostSession.swift`**
 
@@ -553,10 +553,10 @@ git commit -m "feat(mac-host): add loopback WebSocket listener and CloudflareTun
 - [ ] **Step 2: Update `RevDeskHost/main.swift` CLI flags**
 
 1. Add `tunnelMode: TunnelMode = .off`, `tunnelPort: UInt16?`, `tunnelUrl: String?` to `CLIOptions` and `usage`.
-2. Parse `--tunnel` (Quick Tunnel), `--tunnel-name NAMA`, `--tunnel-token-env` (reads `CLOUDFLARED_TUNNEL_TOKEN`), `--tunnel-port N` (`1024...65535`), `--tunnel-url URL` (validates via `TunnelConfig.parseTunnelUrl`). Reject combining multiple tunnel modes.
+2. Parse `--tunnel` (Quick Tunnel), `--tunnel-name NAME`, `--tunnel-token-env` (reads `CLOUDFLARED_TUNNEL_TOKEN`), `--tunnel-port N` (`1024...65535`), `--tunnel-url URL` (validates via `TunnelConfig.parseTunnelUrl`). Reject combining multiple tunnel modes.
 3. When `options.tunnelMode != .off`:
    - Force `options.remoteMode = true` (default `30 fps`, `1000 kbps`).
-   - Reject `--pin` (6-digit PIN) with clear error: `"--pin 6 digit tidak boleh dipakai bersama tunnel; gunakan --secret / REVDESK_SECRET >= 12 karakter atau biarkan dibuat otomatis."`
+   - Reject `--pin` (6-digit PIN) with clear error: `"A 6-digit --pin is unavailable in tunnel mode. Use --secret or REVDESK_SECRET with at least 12 characters, or let RevDesk generate a passphrase."`
    - If no `--secret` / `REVDESK_SECRET`, generate `TunnelConfig.generateTunnelPassphrase()` and print it in the startup banner (never log to file).
    - Print tunnel mode / local WS port (`127.0.0.1:<wsPort>`).
 
@@ -571,7 +571,7 @@ git commit -m "feat(mac-host): add loopback WebSocket listener and CloudflareTun
 3. In `PopoverViewController.swift`:
    - Add `tunnelSwitch` row `"Cloudflare Tunnel (WSS :443)"` (enabled only when `!running`).
    - Add `wssRow` inside `connectionCard` showing `"Memulai tunnel…"` / `"wss://….trycloudflare.com"` / error text + `copyWssButton`.
-   - When `pin` is a passphrase (not 6-digit), still allow `copyPinButton` to copy it and display `"Passphrase aktif"` (or masked hint).
+   - When `pin` is a passphrase (not 6-digit), still allow `copyPinButton` to copy it and display `"Passphrase active"` (or masked hint).
 
 - [ ] **Step 4: Build CLI, rebuild `RevDesk.app`, and run CLI flag smoke tests**
 
@@ -581,7 +581,7 @@ cd mac-host && swift test && swift build -c release && bash build-app.sh
 .build/release/revdesk-host --tunnel --pin 123456 2>&1 || true
 .build/release/revdesk-host --tunnel --tunnel-name foo 2>&1 || true
 ```
-Expected: Both invalid flag combinations exit non-zero (code 64) with clear Indonesian error messages; `RevDesk.app` builds and signs cleanly.
+Expected: Both invalid flag combinations exit non-zero (code 64) with clear English error messages; `RevDesk.app` builds and signs cleanly.
 
 - [ ] **Step 5: Commit**
 
@@ -753,7 +753,7 @@ git commit -m "feat(android): connect ControlClient over wss WebSocket endpoints
 
 - [ ] **Step 1: Update strings & hints**
 
-Update `host_hint` to `"IP LAN / VPN / wss://..."`, `saved_hosts_empty` to mention `wss://`, add `pin_label_tunnel` (`"Passphrase Tunnel"`), `pin_hint_tunnel` (`"Minimal 12 karakter dari RevDesk Mac"`), and `tunnel_transport_note` (`"WSS :443 otomatis memakai TCP + TLS"`).
+Update `host_hint` to `"IP LAN / VPN / wss://..."`, note `wss://` in `saved_hosts_empty`, and add `pin_label_tunnel` ("Tunnel passphrase"), `pin_hint_tunnel` ("At least 12 characters from RevDesk on your Mac") and `tunnel_transport_note` ("WSS mode on port 443 uses TCP with TLS automatically").
 
 - [ ] **Step 2: Update `MainActivity.java`**
 
@@ -792,11 +792,11 @@ git commit -m "feat(android): support wss Cloudflare Tunnel URLs in connect UI"
 
 Document:
 - Instalasi `brew install cloudflared`.
-- Quick Tunnel (`revdesk-host --tunnel` atau switch **Cloudflare Tunnel** di `RevDesk.app`).
-- Named Tunnel (token via `CLOUDFLARED_TUNNEL_TOKEN` atau `--tunnel-name NAMA` dengan `~/.cloudflared/config.yml`).
-- Cara sambung dari SM-T285 (`wss://...`, passphrase ≥ 12 karakter, `15–30 fps`, `0,5–1 Mbps`, tanpa perlu ZeroTier).
-- Batasan *fair use* Cloudflare & kepatuhan kebijakan Wi-Fi.
-- Jumlah test Swift & Java terbaru.
+- Quick Tunnel (`revdesk-host --tunnel` or switch **Cloudflare Tunnel** in `RevDesk.app`).
+- Named Tunnel (token via `CLOUDFLARED_TUNNEL_TOKEN` or `--tunnel-name NAME` with `~/.cloudflared/config.yml`).
+- How to connect from the SM-T285 (`wss://...`, a passphrase of at least 12 characters, `15–30 fps`, `0.5–1 Mbps`, no ZeroTier required).
+- Boundaries of Cloudflare & Wi-Fi policy.
+- The current number of Swift & Java tests.
 
 - [ ] **Step 2: Commit docs**
 

@@ -51,7 +51,7 @@ public enum DalCameraPlugin {
     /// prompt. Blocks; call off the main queue. Returns an error message.
     public static func install() -> String? {
         guard let source = bundledURL else {
-            return "Plug-in RevDesk Camera tidak ada di dalam RevDesk.app (build ulang dengan build-app.sh)."
+            return "Plug-in RevDesk Camera is not in RevDesk.app."
         }
         let quoted = { (path: String) in "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let shell = [
@@ -61,7 +61,7 @@ public enum DalCameraPlugin {
             "chown -R root:wheel \(quoted(installedPath))",
         ].joined(separator: " && ")
         let script = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" "
-            + "with prompt \"RevDesk akan memasang kamera 'RevDesk Camera' agar kamera tablet bisa dipakai di aplikasi Mac yang menerimanya.\" "
+            + "with prompt \"RevDesk will install the RevDesk Camera plug-in so Mac apps that support it can use the tablet camera.\" "
             + "with administrator privileges"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -73,8 +73,8 @@ public enum DalCameraPlugin {
         process.waitUntilExit()
         guard process.terminationStatus != 0 else { return nil }
         let message = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        if message.contains("-128") { return "Pemasangan dibatalkan." }
-        return "Plug-in gagal dipasang: \(message.trimmingCharacters(in: .whitespacesAndNewlines))"
+        if message.contains("-128") { return "Installation cancelled." }
+        return "Plug-in failed to install: \(message.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
 }
 

@@ -20,4 +20,4 @@ if [[ -z "${SIGN_IDENTITY:-}" ]]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
 fi
 codesign --force --sign "${SIGN_IDENTITY:--}" "$BUNDLE"
-echo "Plug-in siap: $BUNDLE"
+echo "Plug-in ready: $BUNDLE"

@@ -82,12 +82,12 @@ final class MicCapture {
                     record.startRecording();
                     if (record.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
                         attachEffects(record.getAudioSessionId());
-                        Log.i(TAG, "mic: merekam 16 kHz mono (source " + source + ")");
+                        Log.i(TAG, "mic: recording at 16 kHz mono (source " + source + ")");
                         return record;
                     }
                 }
             } catch (RuntimeException e) {
-                Log.w(TAG, "mic: source " + source + " gagal: " + e.getMessage());
+                Log.w(TAG, "mic: source " + source + " failed: " + e.getMessage());
             }
             if (record != null) record.release();
         }
@@ -105,7 +105,7 @@ final class MicCapture {
                 if (ns != null) ns.setEnabled(true);
             }
         } catch (RuntimeException e) {
-            Log.w(TAG, "mic: efek audio tidak tersedia: " + e.getMessage());
+            Log.w(TAG, "mic: audio effects unavailable: " + e.getMessage());
         }
     }
 
@@ -121,7 +121,7 @@ final class MicCapture {
                 while (running && filled < pcm.length) {
                     int n = record.read(pcm, filled, pcm.length - filled);
                     if (n < 0) {
-                        Log.w(TAG, "mic: read gagal " + n);
+                        Log.w(TAG, "mic: read failed: " + n);
                         failed = true;
                         running = false;
                         break;

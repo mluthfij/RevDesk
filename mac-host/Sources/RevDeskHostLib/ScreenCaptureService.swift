@@ -14,11 +14,11 @@ public enum ScreenCaptureError: Error, LocalizedError {
         switch self {
         case .permissionDenied:
             return """
-                Izin Screen Recording belum aktif. Buka System Settings → Privacy & Security → Screen & System Audio Recording, \
-                aktifkan untuk aplikasi RevDesk atau Terminal yang menjalankan host, lalu jalankan ulang.
+                Screen Recording permissions are not active. Open System Settings → Privacy & Security → Screen & System Audio Recording, \
+                enable for RevDesk or Terminal running host, then restart.
                 """
         case .displayNotFound(let id):
-            return "ScreenCaptureKit tidak menemukan layar \(id). Pastikan layar RevDesk sudah dipilih sebagai Extend atau Share entire screen di macOS."
+            return "ScreenCaptureKit could not find display \(id). Choose Extend or Share entire screen for the RevDesk display in macOS."
         }
     }
 }
@@ -116,8 +116,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
         try await stream.startCapture()
         self.stream = stream
         observeSpaceChanges()
-        let shape = stretched ? " (layar \(display.width)x\(display.height) pt diregang penuh)" : ""
-        Log.info("Capture layar \(displayID) berjalan: \(width)x\(height) NV12 @ \(fps) fps\(shape) (audio: \(capturesAudio ? "aktif" : "mati"))")
+        let shape = stretched ? " (\(display.width) screen x \(display.height) pt fully stretched)" : ""
+        Log.info("Capture started for display \(displayID): \(width)x\(height) NV12 @ \(fps) fps\(shape) (audio: \(capturesAudio ? "on" : "off"))")
     }
 
     func updateFps(_ fps: Int) async throws {
@@ -136,9 +136,9 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
                 audioOutputAdded = true
             }
             try await stream.updateConfiguration(makeConfiguration())
-            Log.info("Capture audio \(enabled ? "diaktifkan" : "dimatikan")")
+            Log.info("Audio capture \(enabled ? "enabled" : "disabled")")
         } catch {
-            Log.warn("Toggle audio live gagal (\(error.localizedDescription)); memulai ulang capture…")
+            Log.warn("Toggle live audio failed (\(error.localizedDescription)); restarting capture…")
             await stop()
             do {
                 try await start()
@@ -245,7 +245,7 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
                 try await stream.updateConfiguration(normal)
             } catch {
                 queue.async { self.redrawPending = false }
-                Log.warn("Gambar ulang capture setelah pindah Space gagal: \(error.localizedDescription)")
+                Log.warn("Redrawing capture after Space move failed: \(error.localizedDescription)")
             }
         }
     }
@@ -408,7 +408,7 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Log.warn("Capture berhenti: \(error.localizedDescription)")
+        Log.warn("Capture stopped: \(error.localizedDescription)")
         self.stream = nil
         queue.async { self.onStopped?(error) }
     }

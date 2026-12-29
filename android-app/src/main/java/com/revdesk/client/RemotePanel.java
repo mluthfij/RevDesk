@@ -71,7 +71,7 @@ final class RemotePanel {
         /** Opens a system file picker; the result comes back through {@link #onActivityResult}. */
         void startPicker(Intent intent, int requestCode);
 
-        /** "← Layar": back to the Mac's screen. */
+        /** "screen": back to the Mac's screen. */
         void closePanel();
     }
 
@@ -205,7 +205,7 @@ final class RemotePanel {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setBackgroundColor(BAR);
         top.setPadding(dp(8), dp(4), dp(8), dp(4));
-        Button back = button("← Layar Mac");
+        Button back = button("← Mac Screen");
         back.setOnClickListener(v -> host.closePanel());
         top.addView(back);
         title = text("File & Terminal", 17, TEXT);
@@ -246,17 +246,17 @@ final class RemotePanel {
         pathText.setPadding(dp(10), 0, dp(10), 0);
         pathBar.addView(pathText, new LinearLayout.LayoutParams(0, -2, 1f));
         hiddenCheck = new CheckBox(c);
-        hiddenCheck.setText("Tersembunyi");
+        hiddenCheck.setText("Hidden");
         hiddenCheck.setTextColor(DIM);
         hiddenCheck.setOnCheckedChangeListener((b, checked) -> load(currentPath));
         pathBar.addView(hiddenCheck);
         Button refresh = button("⟳");
         refresh.setOnClickListener(v -> load(currentPath));
         pathBar.addView(refresh);
-        Button upload = button("Unggah");
+        Button upload = button("Upload");
         upload.setOnClickListener(v -> pickUpload());
         pathBar.addView(upload);
-        Button folder = button("Folder baru");
+        Button folder = button("New Folder");
         folder.setOnClickListener(v -> askNewFolder());
         pathBar.addView(folder);
         files.addView(pathBar, new LinearLayout.LayoutParams(-1, -2));
@@ -286,7 +286,7 @@ final class RemotePanel {
         transferProgress = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
         transferProgress.setMax(1000);
         transferBar.addView(transferProgress, new LinearLayout.LayoutParams(dp(200), -2));
-        Button cancel = button("Batal");
+        Button cancel = button("Cancel");
         cancel.setOnClickListener(v -> cancelTransfers());
         transferBar.addView(cancel);
         transferBar.setVisibility(View.GONE);
@@ -368,7 +368,7 @@ final class RemotePanel {
     /** The connection dropped or the stream ended: transfers stop; the shells keep running on the Mac. */
     void onDisconnected() {
         connected = false;
-        ui.post(() -> failAllTransfers("Koneksi terputus."));
+        ui.post(() -> failAllTransfers("Connection lost."));
     }
 
     /** The user ended the session: forget the shells too (the Mac closes them after a while). */
@@ -402,7 +402,7 @@ final class RemotePanel {
     private void refreshAllowed() {
         boolean on = statusKnown && allowed;
         notAllowed.setVisibility(on ? View.GONE : View.VISIBLE);
-        notAllowed.setText(!statusKnown ? "Menunggu Mac…" : "File & Terminal belum diizinkan.\n\n" + reason);
+        notAllowed.setText(!statusKnown ? "Waiting for the Mac…" : "Files & Terminal access is disabled.\n\n" + reason);
         filesPage.setVisibility(on && !terminalTabActive ? View.VISIBLE : View.GONE);
         terminalPage.setVisibility(on && terminalTabActive ? View.VISIBLE : View.GONE);
     }
@@ -467,7 +467,7 @@ final class RemotePanel {
                     break;
             }
         } catch (Protocol.WireFormatException e) {
-            android.util.Log.w("RevDesk", "pesan file/terminal tidak sah: " + e.getMessage());
+            android.util.Log.w("RevDesk", "Invalid file or terminal message: " + e.getMessage());
         }
     }
 
@@ -486,7 +486,7 @@ final class RemotePanel {
         // Back after a drop: every shell re-attaches and replays its recent output.
         workspace.onStatus(ok, json.optInt("terminals", 0));
         if (!ok) {
-            failAllTransfers(reason.isEmpty() ? "Akses dimatikan di Mac." : reason);
+            failAllTransfers(reason.isEmpty() ? "Access was turned off on the Mac." : reason);
             return;
         }
         if (showing && (!wasAllowed || adapter.getCount() == 0)) load(currentPath);
@@ -513,11 +513,11 @@ final class RemotePanel {
                 download.transferId = json.optInt("transfer");
                 download.size = json.optLong("size");
                 downloads.put(download.transferId, download);
-                ui.post(() -> showTransfer("Mengunduh " + download.name, 0));
+                ui.post(() -> showTransfer("Downloading " + download.name, 0));
             } else {
                 closeQuietly(download.out);
                 deleteDocument(download.uri);
-                ui.post(() -> toast(json.optString("error", "Gagal mengunduh.")));
+                ui.post(() -> toast(json.optString("error", "Download failed.")));
             }
             return;
         }
@@ -533,7 +533,7 @@ final class RemotePanel {
                     upload.done = true;
                 } else {
                     upload.failed = true;
-                    upload.error = json.optString("error", "Gagal mengunggah.");
+                    upload.error = json.optString("error", "Upload failed.");
                 }
                 upload.lock.notifyAll();
             }
@@ -561,7 +561,7 @@ final class RemotePanel {
 
     private void load(String path) {
         if (!allowed) return;
-        emptyText.setText("Memuat…");
+        emptyText.setText("Loading…");
         loadPage(path, 0, ++loadGeneration, new ArrayList<Entry>());
     }
 
@@ -574,7 +574,7 @@ final class RemotePanel {
         request("list", args, (ok, json) -> {
             if (generation != loadGeneration) return;
             if (!ok) {
-                emptyText.setText(json.optString("error", "Gagal memuat folder."));
+                emptyText.setText(json.optString("error", "Failed to load folder."));
                 if (!path.isEmpty() && adapter.getCount() == 0) currentPath = "";
                 return;
             }
@@ -591,7 +591,7 @@ final class RemotePanel {
             }
             int next = json.optInt("next", -1);
             if (next > 0) {
-                emptyText.setText("Memuat… " + entries.size() + " dari " + json.optInt("total"));
+                emptyText.setText("Loading… " + entries.size() + " of " + json.optInt("total"));
                 loadPage(path, next, generation, entries);
                 return;
             }
@@ -599,7 +599,7 @@ final class RemotePanel {
             pathText.setText(currentPath.isEmpty() ? "~" : "~/" + currentPath);
             adapter.set(entries);
             list.setSelection(0);
-            emptyText.setText(entries.isEmpty() ? "Folder kosong" : "");
+            emptyText.setText(entries.isEmpty() ? "Empty folder" : "");
         });
     }
 
@@ -626,23 +626,23 @@ final class RemotePanel {
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         if (entry.dir) {
-            labels.add("Buka folder");
+            labels.add("Open Folder");
             actions.add(() -> load(path));
         } else {
-            labels.add("Unduh ke tablet");
+            labels.add("Download to Tablet");
             actions.add(() -> pickDownload(path, entry.name));
         }
-        labels.add(entry.dir ? "Buka di Finder (Mac)" : "Buka di Mac");
+        labels.add(entry.dir ? "Show in Finder (Mac)" : "Open on Mac");
         actions.add(() -> {
             JSONObject args = new JSONObject();
             put(args, "path", path);
-            request("open", args, (ok, json) -> toast(ok ? "Dibuka di Mac" : json.optString("error", "Gagal membuka.")));
+            request("open", args, (ok, json) -> toast(ok ? "Opened on Mac" : json.optString("error", "Could not open.")));
         });
-        labels.add("Ganti nama");
+        labels.add("Rename");
         actions.add(() -> askRename(path, entry.name));
-        labels.add("Pindahkan ke Trash");
+        labels.add("Move to Trash");
         actions.add(() -> confirmTrash(path, entry.name));
-        labels.add("Salin path");
+        labels.add("Copy Path");
         actions.add(() -> {
             ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
             if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("path", "~/" + path));
@@ -657,20 +657,20 @@ final class RemotePanel {
     private void askNewFolder() {
         final EditText input = new EditText(activity);
         input.setSingleLine(true);
-        input.setHint("Nama folder");
+        input.setHint("Folder name");
         new AlertDialog.Builder(activity)
-                .setTitle("Folder baru di ~/" + currentPath)
+                .setTitle("New Folder in ~/" + currentPath)
                 .setView(input)
-                .setPositiveButton("Buat", (d, w) -> {
+                .setPositiveButton("Create", (d, w) -> {
                     JSONObject args = new JSONObject();
                     put(args, "path", currentPath);
                     put(args, "name", input.getText().toString());
                     request("mkdir", args, (ok, json) -> {
-                        if (!ok) toast(json.optString("error", "Gagal membuat folder."));
+                        if (!ok) toast(json.optString("error", "Could not create the folder."));
                         load(currentPath);
                     });
                 })
-                .setNegativeButton("Batal", null)
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -681,36 +681,36 @@ final class RemotePanel {
         int dot = name.lastIndexOf('.');
         input.setSelection(0, dot > 0 ? dot : name.length());
         new AlertDialog.Builder(activity)
-                .setTitle("Ganti nama")
+                .setTitle("Rename")
                 .setView(input)
-                .setPositiveButton("Simpan", (d, w) -> {
+                .setPositiveButton("Save", (d, w) -> {
                     JSONObject args = new JSONObject();
                     put(args, "path", path);
                     put(args, "name", input.getText().toString());
                     request("rename", args, (ok, json) -> {
-                        if (!ok) toast(json.optString("error", "Gagal mengganti nama."));
+                        if (!ok) toast(json.optString("error", "Could not rename."));
                         load(currentPath);
                     });
                 })
-                .setNegativeButton("Batal", null)
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
     private void confirmTrash(final String path, String name) {
         new AlertDialog.Builder(activity)
-                .setTitle("Pindahkan ke Trash Mac?")
-                .setMessage(name + "\n\nBisa dikembalikan dari Trash di Mac.")
-                .setPositiveButton("Pindahkan", (d, w) -> {
+                .setTitle("Move to the Mac Trash?")
+                .setMessage(name + "\n\nYou can restore it from the Trash on the Mac.")
+                .setPositiveButton("Move", (d, w) -> {
                     JSONObject args = new JSONObject();
                     JSONArray paths = new JSONArray();
                     paths.put(path);
                     put(args, "paths", paths);
                     request("trash", args, (ok, json) -> {
-                        toast(ok ? "Dipindahkan ke Trash" : json.optString("error", "Gagal."));
+                        toast(ok ? "Moved to Trash" : json.optString("error", "Failed."));
                         load(currentPath);
                     });
                 })
-                .setNegativeButton("Batal", null)
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -737,7 +737,7 @@ final class RemotePanel {
             out = null;
         }
         if (out == null) {
-            toast("Tidak bisa menulis di tempat itu.");
+            toast("Could not write to that location.");
             return;
         }
         int id = nextRequest.getAndIncrement();
@@ -758,7 +758,7 @@ final class RemotePanel {
             deleteDocument(d.uri);
             ui.post(() -> {
                 hideTransferIfIdle();
-                toast("Unduhan " + d.name + " terhenti: file di Mac berubah atau tidak bisa dibaca.");
+                toast("Downloads " + d.name + " interrupted: the file on the Mac changed or could not be read.");
             });
             return;
         }
@@ -770,7 +770,7 @@ final class RemotePanel {
             sendCancel(d.transferId);
             ui.post(() -> {
                 hideTransferIfIdle();
-                toast("Penyimpanan tablet penuh atau tidak bisa ditulis.");
+                toast("Tablet storage is full or read-only.");
             });
             return;
         }
@@ -778,7 +778,7 @@ final class RemotePanel {
         host.sendRemote(Protocol.MSG_FILE_ACK, RemoteProtocol.encodeAck(d.transferId, d.stored));
         final long stored = d.stored, size = d.size;
         if (!chunk.last) {
-            ui.post(() -> showTransfer("Mengunduh " + d.name, size > 0 ? (int) (stored * 1000 / size) : 0));
+            ui.post(() -> showTransfer("Downloading " + d.name, size > 0 ? (int) (stored * 1000 / size) : 0));
             return;
         }
         downloads.remove(d.transferId);
@@ -791,19 +791,19 @@ final class RemotePanel {
 
     private void downloadFinished(final Download d) {
         new AlertDialog.Builder(activity)
-                .setTitle("Tersimpan di tablet")
+                .setTitle("Saved on the tablet")
                 .setMessage(d.name + " (" + Formatter.formatShortFileSize(activity, d.stored) + ")")
-                .setPositiveButton("Buka", (dialog, w) -> {
+                .setPositiveButton("Open", (dialog, w) -> {
                     Intent open = new Intent(Intent.ACTION_VIEW);
                     open.setDataAndType(d.uri, mimeType(d.name));
                     open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     try {
                         host.startPicker(Intent.createChooser(open, d.name), 0);
                     } catch (RuntimeException e) {
-                        toast("Tidak ada aplikasi di tablet untuk membuka file ini.");
+                        toast("No app on the tablet can open this file.");
                     }
                 })
-                .setNegativeButton("Tutup", null)
+                .setNegativeButton("Close", null)
                 .show();
     }
 
@@ -851,7 +851,7 @@ final class RemotePanel {
         final int count = done;
         ui.post(() -> {
             hideTransferIfIdle();
-            if (count > 0) toast(count + " file terunggah ke Mac");
+            if (count > 0) toast(count + " File uploaded to Mac");
             if (folder.equals(currentPath)) load(currentPath);
         });
     }
@@ -877,7 +877,7 @@ final class RemotePanel {
                 spool = File.createTempFile("upload", null, activity.getCacheDir());
                 try (InputStream src = activity.getContentResolver().openInputStream(uri);
                      OutputStream dst = new FileOutputStream(spool)) {
-                    if (src == null) return "Tidak bisa membaca " + name;
+                    if (src == null) return "Could not read " + name;
                     copy(src, dst);
                 }
                 size = spool.length();
@@ -885,10 +885,10 @@ final class RemotePanel {
             } else {
                 in = activity.getContentResolver().openInputStream(uri);
             }
-            if (in == null) return "Tidak bisa membaca " + name;
+            if (in == null) return "Could not read " + name;
             return sendUpload(in, folder, name, size);
         } catch (IOException | SecurityException e) {
-            return "Tidak bisa membaca " + name;
+            return "Could not read " + name;
         } finally {
             closeQuietly(in);
             if (spool != null && !spool.delete()) spool.deleteOnExit();
@@ -896,7 +896,7 @@ final class RemotePanel {
     }
 
     private String sendUpload(InputStream in, String folder, String name, long size) throws IOException {
-        if (!connected || !allowed) return "Tidak tersambung ke Mac.";
+        if (!connected || !allowed) return "Not connected to the Mac.";
         final Upload upload = new Upload(name, size);
         int requestId = nextRequest.getAndIncrement();
         uploadRequests.put(requestId, upload);
@@ -911,41 +911,41 @@ final class RemotePanel {
                 long deadline = System.currentTimeMillis() + 20_000;
                 while (!upload.answered && !upload.failed && connected) {
                     long left = deadline - System.currentTimeMillis();
-                    if (left <= 0) return "Mac tidak menjawab.";
+                    if (left <= 0) return "The Mac did not respond.";
                     waitOn(upload.lock, left);
                 }
                 if (upload.failed) return upload.error;
-                if (!connected) return "Koneksi terputus.";
+                if (!connected) return "Connection lost.";
             }
             final int transferId = upload.transferId;
             byte[] buffer = new byte[RemoteProtocol.CHUNK_DATA];
             long sent = 0;
-            ui.post(() -> showTransfer("Mengunggah " + upload.finalName, 0));
+            ui.post(() -> showTransfer("Uploading " + upload.finalName, 0));
             do {
                 synchronized (upload.lock) {
                     while (!RemoteProtocol.windowHasRoom(sent, upload.acked) && !upload.failed && connected) {
                         waitOn(upload.lock, 1000);
                     }
                     if (upload.failed) return upload.error;
-                    if (!connected) return "Koneksi terputus.";
+                    if (!connected) return "Connection lost.";
                 }
                 int n = readFully(in, buffer, (int) Math.min(buffer.length, size - sent));
                 boolean last = sent + n >= size;
                 host.sendRemote(Protocol.MSG_FILE_CHUNK, RemoteProtocol.encodeChunk(transferId, sent, last, buffer, 0, n));
                 sent += n;
                 final long progress = sent;
-                ui.post(() -> showTransfer("Mengunggah " + upload.finalName, size > 0 ? (int) (progress * 1000 / size) : 1000));
-                if (n == 0 && !last) return "File berubah selama diunggah: " + name;
+                ui.post(() -> showTransfer("Uploading " + upload.finalName, size > 0 ? (int) (progress * 1000 / size) : 1000));
+                if (n == 0 && !last) return "File changed during upload: " + name;
             } while (sent < size);
             synchronized (upload.lock) {
                 long deadline = System.currentTimeMillis() + 30_000;
                 while (!upload.done && !upload.failed && connected) {
                     long left = deadline - System.currentTimeMillis();
-                    if (left <= 0) return "Mac tidak mengonfirmasi " + name;
+                    if (left <= 0) return "The Mac did not confirm " + name;
                     waitOn(upload.lock, left);
                 }
                 if (upload.failed) return upload.error;
-                if (!connected) return "Koneksi terputus.";
+                if (!connected) return "Connection lost.";
             }
             return null;
         } finally {
@@ -1007,7 +1007,7 @@ final class RemotePanel {
             if (u.answered) sendCancel(u.transferId);
             synchronized (u.lock) {
                 u.failed = true;
-                u.error = "Dibatalkan";
+                u.error = "Cancelled";
                 u.lock.notifyAll();
             }
         }
@@ -1071,7 +1071,7 @@ final class RemotePanel {
         for (String s : new String[] {"|", "~", "/", "-", "_", "$", "*", "&", ">"}) {
             addKey(row, s, () -> workspace.active().send(s));
         }
-        addKey(row, "Tempel", () -> {
+        addKey(row, "Paste", () -> {
             ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData clip = clipboard != null ? clipboard.getPrimaryClip() : null;
             if (clip != null && clip.getItemCount() > 0) {
@@ -1079,15 +1079,15 @@ final class RemotePanel {
                 if (text != null) workspace.active().paste(text.toString());
             }
         });
-        addKey(row, "Salin layar", () -> {
+        addKey(row, "Copy Screen", () -> {
             ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
             if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("Terminal Mac", workspace.active().screenText()));
-            toast("Isi layar terminal disalin");
+            toast("Terminal screen copied");
         });
         addKey(row, "A−", () -> workspace.setTextSizeSp(Math.max(8, workspace.textSizeSp() - 1)));
         addKey(row, "A+", () -> workspace.setTextSizeSp(Math.min(28, workspace.textSizeSp() + 1)));
         addKey(row, "⌨", () -> workspace.active().showKeyboard());
-        addKey(row, "Shell baru", workspace::restartActive);
+        addKey(row, "New Shell", workspace::restartActive);
         return scroll;
     }
 

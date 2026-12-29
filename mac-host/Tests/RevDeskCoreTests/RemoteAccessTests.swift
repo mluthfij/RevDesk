@@ -29,11 +29,11 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertEqual(decoded.json["path"] as? String, "Documents")
         XCTAssertThrowsError(try RemoteFileRequest.decode(Data([0, 0, 0, 1]) + Data("not json".utf8)))
 
-        let failure = RemoteFileResponse.failure(9, "Tidak ditemukan")
+        let failure = RemoteFileResponse.failure(9, "Not found")
         let back = try RemoteFileResponse.decode(failure.encode())
         XCTAssertEqual(back.requestId, 9)
         XCTAssertFalse(back.ok)
-        XCTAssertEqual(back.json["error"] as? String, "Tidak ditemukan")
+        XCTAssertEqual(back.json["error"] as? String, "Not found")
     }
 
     func testChunkAckAndWindow() throws {

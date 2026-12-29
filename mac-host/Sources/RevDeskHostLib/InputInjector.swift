@@ -169,13 +169,13 @@ public final class InputInjector: @unchecked Sendable {
             pressed = p.button
             movesWhilePressed = 0
             mouse(p.button == .left ? .leftMouseDown : .rightMouseDown, at: point, button: p.button, clicks: pressedClicks,
-                  log: "tekan \(name(p.button))\(p.action == .downDragHere ? " (drag)" : pressedClicks > 1 ? " (klik ke-\(pressedClicks))" : "") di \(describe(point))")
+                  log: "press \(name(p.button))\(p.action == .downDragHere ? " (drag)" : pressedClicks > 1 ? " (click \(pressedClicks))" : "") at \(describe(point))")
         case .up, .upHere:
             guard let held = pressed else { return }
             let wasClick = held == .left && movesWhilePressed == 0
             pressed = nil
             mouse(held == .left ? .leftMouseUp : .rightMouseUp, at: point, button: held, clicks: pressedClicks,
-                  log: "lepas \(name(held)) di \(describe(point))\(movesWhilePressed > 0 ? " setelah \(movesWhilePressed) gerakan (drag)" : "")")
+                  log: "release \(name(held)) at \(describe(point))\(movesWhilePressed > 0 ? " after \(movesWhilePressed) moves (drag)" : "")")
             if wasClick, mode == .post {
                 scheduleTextFocusCheck()
             }
@@ -287,9 +287,9 @@ public final class InputInjector: @unchecked Sendable {
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentumPhase.rawValue))
         var log: String?
         switch phase {
-        case .began, .beganAtCursor: log = "scroll dua jari mulai di \(describe(lastPoint))"
-        case .ended: log = String(format: "scroll selesai: geser %.0f, %.0f pt", scrollTotal.dx, scrollTotal.dy)
-        case .momentumEnded: log = String(format: "momentum selesai: total %.0f, %.0f pt", scrollTotal.dx, scrollTotal.dy)
+        case .began, .beganAtCursor: log = "scroll two fingers starting at \(describe(lastPoint))"
+        case .ended: log = String(format: "scroll completed: slide %.0f, %.0f pt", scrollTotal.dx, scrollTotal.dy)
+        case .momentumEnded: log = String(format: "momentum complete: total %.0f, %.0f pt", scrollTotal.dx, scrollTotal.dy)
         default: break
         }
         deliver(event, log: log)
@@ -307,7 +307,7 @@ public final class InputInjector: @unchecked Sendable {
         let shortcut = InputMapping.swipeShortcut(for: s.direction)
         // Focus the display under the fingers so Mission Control / Spaces acts on it.
         if mode == .post { mouse(.mouseMoved, at: point, button: .left) }
-        postControlArrow(keyCode: CGKeyCode(shortcut.keyCode), label: "swipe 3 jari → \(shortcut.label) di \(describe(point))")
+        postControlArrow(keyCode: CGKeyCode(shortcut.keyCode), label: "three-finger swipe → \(shortcut.label) at \(describe(point))")
     }
 
     /// A swipe streamed as it moves: Spaces / Mission Control follow the fingers through dock
@@ -326,7 +326,7 @@ public final class InputInjector: @unchecked Sendable {
             if mode == .post { mouse(.mouseMoved, at: point, button: .left) }
             trackedSwipe = (t.axis, progress)
             postDockSwipe(t.axis, .began, progress: progress, speed: 0,
-                          log: "swipe 3 jari mulai (\(axisName)) di \(describe(point))")
+                          log: "three-finger swipe start (\(axisName) ) at \(describe(point))")
         case .changed:
             guard let open = trackedSwipe, open.axis == t.axis else { return }
             trackedSwipe = (t.axis, progress)
@@ -336,9 +336,9 @@ public final class InputInjector: @unchecked Sendable {
             trackedSwipe = nil
             let speed = SwipeTracking.speed(axis: t.axis, velocity: t.velocity)
             let complete = t.phase == .ended && SwipeTracking.shouldComplete(progress: progress, speed: speed)
-            let outcome = complete ? "jadi" : "batal"
+            let outcome = complete ? "completed" : "cancelled"
             postDockSwipe(t.axis, complete ? .ended : .cancelled, progress: progress, speed: speed,
-                          log: String(format: "swipe 3 jari selesai (%@): progress %.2f, %.2f layar/detik → %@",
+                          log: String(format: "three-finger swipe completed (%@): progress %.2f, %.2f screen/second → %@",
                                       axisName, progress, speed, outcome))
         }
     }
@@ -350,9 +350,9 @@ public final class InputInjector: @unchecked Sendable {
             if phase == .ended {
                 let direction = SwipeTracking.direction(axis: axis, progress: progress)
                 let shortcut = InputMapping.swipeShortcut(for: direction)
-                postControlArrow(keyCode: CGKeyCode(shortcut.keyCode), label: "swipe 3 jari → \(shortcut.label)")
+                postControlArrow(keyCode: CGKeyCode(shortcut.keyCode), label: "three-finger swipe → \(shortcut.label)")
             } else if mode == .dryRun, let log {
-                Log.info("Sentuhan (uji, tidak dikirim ke macOS): \(log)")
+                Log.info("Touch (test, not sent to macOS): \(log)")
             }
             return
         }
@@ -363,7 +363,7 @@ public final class InputInjector: @unchecked Sendable {
             dock.event(motion: motion, phase: phase, progress: progress, velocity: speed, source: source)?
                 .post(tap: .cgSessionEventTap)
         case .dryRun:
-            if let log { Log.info("Sentuhan (uji, tidak dikirim ke macOS): \(log)") }
+            if let log { Log.info("Touch (test, not sent to macOS): \(log)") }
         case .off:
             break
         }
@@ -393,7 +393,7 @@ public final class InputInjector: @unchecked Sendable {
         guard mode != .off else { return }
         if mode == .dryRun {
             // Privacy: never log typed text contents, only length.
-            Log.info("Sentuhan (uji, tidak dikirim ke macOS): ketik \(payload.text.utf8.count) byte\(payload.submitEnter ? " + Return" : "")")
+            Log.info("Touch (test, not sent to macOS): type \(payload.text.utf8.count) byte\(payload.submitEnter ? " + Return" : "")")
             return
         }
         let segments = InputMapping.splitTextSegments(payload.text)
@@ -447,7 +447,7 @@ public final class InputInjector: @unchecked Sendable {
             postRawMouse(type, at: point, dx: delta.dx, dy: delta.dy, button: MouseButtons.all.first(where: { rawButtons.contains($0) }) ?? .left)
             rawMoves += 1
             if mode == .dryRun, rawMoves % 30 == 0 {
-                Log.info("Sentuhan (uji, tidak dikirim ke macOS): mouse fisik di \(describe(point))")
+                Log.info("Touch (test, not sent to macOS): Physical mouse at \(describe(point))")
             }
         }
         rawCursor = point
@@ -485,7 +485,7 @@ public final class InputInjector: @unchecked Sendable {
         }
         let label = Self.rawButtonName(button)
         postRawMouse(type, at: point, button: button, clicks: rawClicks,
-                     log: "mouse fisik \(down ? "tekan" : "lepas") \(label)\(down && rawClicks > 1 ? " (klik ke-\(rawClicks))" : "") di \(describe(point))")
+                     log: "Physical mouse \(down ? "pressed" : "released") \(label)\(down && rawClicks > 1 ? " (click \(rawClicks))" : "") at \(describe(point))")
     }
 
     private func postRawMouse(
@@ -513,7 +513,7 @@ public final class InputInjector: @unchecked Sendable {
                                   wheel1: lines.v, wheel2: lines.h, wheel3: 0)
         else { return }
         event.location = point
-        deliver(event, log: "roda mouse fisik \(m.wheelV) / \(m.wheelH) takik di \(describe(point))")
+        deliver(event, log: "Physical mouse wheel: \(m.wheelV) / \(m.wheelH) ticks at \(describe(point))")
     }
 
     private func releaseRawButtons() {
@@ -527,9 +527,9 @@ public final class InputInjector: @unchecked Sendable {
 
     private static func rawButtonName(_ b: MouseButtons) -> String {
         switch b {
-        case .left: return "kiri"
-        case .right: return "kanan"
-        case .middle: return "tengah"
+        case .left: return "left"
+        case .right: return "right"
+        case .middle: return "middle"
         case .back: return "Back"
         default: return "Forward"
         }
@@ -554,8 +554,8 @@ public final class InputInjector: @unchecked Sendable {
         if mode == .dryRun {
             // Privacy: never log which character was typed, only keys that type nothing.
             guard !key.isRepeat else { return }
-            let name = key.isCharacterKey ? "karakter" : "kode \(key.keyCode)"
-            Log.info("Sentuhan (uji, tidak dikirim ke macOS): keyboard fisik \(key.down ? "tekan" : "lepas") \(name)\(Self.describe(key.modifiers))")
+            let name = key.isCharacterKey ? "characters" : "key code \(key.keyCode)"
+            Log.info("Touch (test, not sent to macOS): Physical keyboard \(key.down ? "pressed" : "released") \(name)\(Self.describe(key.modifiers))")
             return
         }
         postHardwareKey(key)
@@ -605,13 +605,13 @@ public final class InputInjector: @unchecked Sendable {
         if m.contains(.command) { names.append("⌘") }
         if m.contains(.capsLock) { names.append("⇪") }
         if m.contains(.function) { names.append("fn") }
-        return names.isEmpty ? "" : " dengan " + names.joined()
+        return names.isEmpty ? "" : " with " + names.joined()
     }
 
     private func pressSpecialKey(_ key: SpecialKey) {
         guard mode != .off else { return }
         if mode == .dryRun {
-            Log.info("Sentuhan (uji, tidak dikirim ke macOS): tombol \(key.label)")
+            Log.info("Touch (test, not sent to macOS): \(key.label) key")
             return
         }
         postKey(code: key.macKeyCode)
@@ -683,14 +683,14 @@ public final class InputInjector: @unchecked Sendable {
         if let open = trackedSwipe {
             // Never leave a Space half way across: snap it back.
             trackedSwipe = nil
-            postDockSwipe(open.axis, .cancelled, progress: open.progress, speed: 0, log: "swipe 3 jari dibatalkan")
+            postDockSwipe(open.axis, .cancelled, progress: open.progress, speed: 0, log: "3 finger swipe canceled")
         }
     }
 
     private func deliver(_ event: CGEvent, log: String?) {
         switch mode {
         case .post: event.post(tap: .cghidEventTap)
-        case .dryRun: if let log { Log.info("Sentuhan (uji, tidak dikirim ke macOS): \(log)") }
+        case .dryRun: if let log { Log.info("Touch (test, not sent to macOS): \(log)") }
         case .off: break
         }
     }
@@ -725,7 +725,7 @@ public final class InputInjector: @unchecked Sendable {
         return rects.isEmpty ? [fallback] : rects
     }
 
-    private func name(_ button: PointerButton) -> String { button == .left ? "kiri" : "kanan" }
+    private func name(_ button: PointerButton) -> String { button == .left ? "left" : "right" }
 
     private func describe(_ point: CGPoint) -> String { String(format: "(%.0f, %.0f)", point.x, point.y) }
 }

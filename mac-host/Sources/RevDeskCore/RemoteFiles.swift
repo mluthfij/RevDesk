@@ -46,11 +46,11 @@ public final class RemoteFiles {
         var url = root
         for part in relative.split(separator: "/", omittingEmptySubsequences: true) {
             let name = String(part)
-            guard Self.validComponent(name) else { throw RemoteFileError("Path tidak sah.") }
+            guard Self.validComponent(name) else { throw RemoteFileError("Invalid path.") }
             url.appendPathComponent(name)
         }
         let real = url.resolvingSymlinksInPath().standardizedFileURL
-        guard contains(real) else { throw RemoteFileError("Di luar folder Home: tidak diizinkan.") }
+        guard contains(real) else { throw RemoteFileError("Outside the Home folder: not allowed.") }
         return url
     }
 
@@ -68,7 +68,7 @@ public final class RemoteFiles {
 
     private func existing(_ relative: String) throws -> URL {
         let url = try resolve(relative)
-        guard fileManager.fileExists(atPath: url.path) else { throw RemoteFileError("Tidak ditemukan: \(url.lastPathComponent)") }
+        guard fileManager.fileExists(atPath: url.path) else { throw RemoteFileError("Not found: \(url.lastPathComponent)") }
         return url
     }
 
@@ -88,14 +88,14 @@ public final class RemoteFiles {
     public func list(_ relative: String, showHidden: Bool, from: Int = 0,
                      budget: Int = RemoteFiles.listPageBudget) throws -> [String: Any] {
         let dir = try existing(relative)
-        guard isDirectory(dir) else { throw RemoteFileError("Bukan folder: \(dir.lastPathComponent)") }
+        guard isDirectory(dir) else { throw RemoteFileError("Not a folder: \(dir.lastPathComponent)") }
         let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey, .isPackageKey]
         let items: [URL]
         do {
             items = try fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys,
                                                         options: showHidden ? [] : [.skipsHiddenFiles])
         } catch {
-            throw RemoteFileError("Folder tidak bisa dibaca (izin macOS?): \(dir.lastPathComponent)")
+            throw RemoteFileError("Folder could not be read (macOS permissions ?): \(dir.lastPathComponent)")
         }
         var entries: [[String: Any]] = []
         for item in items {
@@ -139,31 +139,31 @@ public final class RemoteFiles {
     }
 
     public func makeFolder(in parent: String, name rawName: String) throws -> String {
-        guard let name = Self.validName(rawName) else { throw RemoteFileError("Nama folder tidak sah.") }
+        guard let name = Self.validName(rawName) else { throw RemoteFileError("Invalid folder name.") }
         let dir = try existing(parent)
         let target = dir.appendingPathComponent(name)
-        guard !fileManager.fileExists(atPath: target.path) else { throw RemoteFileError("Sudah ada: \(name)") }
+        guard !fileManager.fileExists(atPath: target.path) else { throw RemoteFileError("\(name) already exists") }
         do {
             try fileManager.createDirectory(at: target, withIntermediateDirectories: false)
         } catch {
-            throw RemoteFileError("Folder tidak bisa dibuat: \(error.localizedDescription)")
+            throw RemoteFileError("Folder could not be created: \(error.localizedDescription)")
         }
         return relativePath(of: target)
     }
 
     public func rename(_ relative: String, to rawName: String) throws -> String {
-        guard !relative.isEmpty else { throw RemoteFileError("Folder Home tidak bisa diganti nama.") }
-        guard let name = Self.validName(rawName) else { throw RemoteFileError("Nama tidak sah.") }
+        guard !relative.isEmpty else { throw RemoteFileError("The Home folder cannot be renamed.") }
+        guard let name = Self.validName(rawName) else { throw RemoteFileError("Invalid name.") }
         let item = try existing(relative)
         let target = item.deletingLastPathComponent().appendingPathComponent(name)
         if target.path == item.path { return relative }
         // A change of case only ("a.txt" → "A.txt") is the same file on APFS' default volume.
         let caseOnly = target.path.lowercased() == item.path.lowercased()
-        guard caseOnly || !fileManager.fileExists(atPath: target.path) else { throw RemoteFileError("Sudah ada: \(name)") }
+        guard caseOnly || !fileManager.fileExists(atPath: target.path) else { throw RemoteFileError("\(name) already exists") }
         do {
             try fileManager.moveItem(at: item, to: target)
         } catch {
-            throw RemoteFileError("Tidak bisa diganti nama: \(error.localizedDescription)")
+            throw RemoteFileError("Cannot rename: \(error.localizedDescription)")
         }
         return relativePath(of: target)
     }
@@ -172,13 +172,13 @@ public final class RemoteFiles {
     public func moveToTrash(_ relatives: [String]) throws -> Int {
         var moved = 0
         for relative in relatives {
-            guard !relative.isEmpty else { throw RemoteFileError("Folder Home tidak bisa dihapus.") }
+            guard !relative.isEmpty else { throw RemoteFileError("The Home folder could not be deleted.") }
             let item = try existing(relative)
             do {
                 try trash(item)
                 moved += 1
             } catch {
-                throw RemoteFileError("Tidak bisa dipindah ke Trash: \(item.lastPathComponent)")
+                throw RemoteFileError("Cannot be moved to Trash: \(item.lastPathComponent)")
             }
         }
         return moved
@@ -187,7 +187,7 @@ public final class RemoteFiles {
     /// A file inside the root to read for a download.
     public func fileForDownload(_ relative: String) throws -> (url: URL, size: UInt64) {
         let item = try existing(relative)
-        guard !isDirectory(item) else { throw RemoteFileError("Folder belum bisa diunduh; unduh file-filenya.") }
+        guard !isDirectory(item) else { throw RemoteFileError("The folder could not be downloaded yet; downloading the files.") }
         let size = (try? fileManager.attributesOfItem(atPath: item.path)[.size] as? NSNumber)?.uint64Value ?? 0
         return (item, size)
     }
@@ -195,9 +195,9 @@ public final class RemoteFiles {
     /// Where an upload named `rawName` lands in `parent`: the name itself, or "name 2.ext", "name 3.ext"…
     /// when it is taken (an upload never replaces a file).
     public func uploadTarget(in parent: String, name rawName: String) throws -> URL {
-        guard let name = Self.validName(rawName) else { throw RemoteFileError("Nama file tidak sah.") }
+        guard let name = Self.validName(rawName) else { throw RemoteFileError("Invalid file name.") }
         let dir = try existing(parent)
-        guard isDirectory(dir) else { throw RemoteFileError("Bukan folder: \(dir.lastPathComponent)") }
+        guard isDirectory(dir) else { throw RemoteFileError("Not a folder: \(dir.lastPathComponent)") }
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
         var candidate = dir.appendingPathComponent(name)

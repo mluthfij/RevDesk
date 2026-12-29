@@ -3,7 +3,7 @@ import AVFoundation
 import CoreMedia
 import RevDeskCore
 
-/// "Kamera Tablet": the tablet's camera, live, while the camera service is on and a tablet that
+/// "Tablet Camera": the tablet's camera, live, while the camera service is on and a tablet that
 /// can send it is connected.
 ///
 /// When "RevDesk Camera" carries the camera into other apps, this window is only a preview, like a
@@ -26,7 +26,7 @@ final class CameraWindowController: NSWindowController, NSWindowDelegate {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "Kamera Tablet"
+        window.title = "Tablet Camera"
         window.isReleasedWhenClosed = false
         window.backgroundColor = .black
         window.minSize = NSSize(width: 240, height: 160)
@@ -75,10 +75,10 @@ final class CameraWindowController: NSWindowController, NSWindowDelegate {
             videoView.flush()
         }
         switch camera.state {
-        case .active: message.stringValue = hasFrame ? "" : "Menunggu gambar dari tablet…"
-        case .off: message.stringValue = "Menyalakan kamera tablet…"
-        case .denied: message.stringValue = "Izinkan RevDesk memakai kamera di tablet."
-        case .unavailable: message.stringValue = "Tablet tidak bisa membuka kameranya.\nTutup aplikasi lain yang memakai kamera."
+        case .active: message.stringValue = hasFrame ? "" : "Waiting for video from the tablet…"
+        case .off: message.stringValue = "Starting the tablet camera…"
+        case .denied: message.stringValue = "Allow RevDesk to use the camera on the tablet."
+        case .unavailable: message.stringValue = "The tablet could not open its camera.\nClose other apps using the camera."
         }
         // A preview waits to be asked for, instead of jumping over the app that uses the camera.
         guard !previewOnly, let window, !window.isVisible, !window.isMiniaturized else { return }
