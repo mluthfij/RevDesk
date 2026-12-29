@@ -67,7 +67,7 @@
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/AppTheme" />
-        <!-- "Salin ke Mac" in every app's text selection menu and share sheet: the text goes to the Mac's
+        <!-- "Copy to Mac" in every app's text selection menu and share sheet: the text goes to the Mac's
              clipboard through the running session. No screen; its own empty task, so RevDesk stays put. -->
         <activity
             android:name=".SendToMacActivity"

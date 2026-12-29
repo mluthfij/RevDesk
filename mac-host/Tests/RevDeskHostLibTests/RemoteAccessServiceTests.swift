@@ -58,7 +58,7 @@ final class RemoteAccessServiceTests: XCTestCase {
         start(deviceId: nil, allowed: true)
         let status = try RemoteStatusPayload.decode(XCTUnwrap(take { $0.type == .remoteStatus }).payload)
         XCTAssertFalse(status.allowed)
-        XCTAssertTrue(status.reason.contains("pairing"))
+        XCTAssertEqual(status.reason, "This feature is available to paired tablets only.")
         XCTAssertEqual(request(1, ["op": "list", "path": ""])?.ok, false)
 
         XCTAssertEqual(status.theme, Self.theme, "the Mac's terminal colours go out with every status")
@@ -124,10 +124,10 @@ final class RemoteAccessServiceTests: XCTestCase {
     func testListAndRefuseEscapes() throws {
         start()
         _ = take { $0.type == .remoteStatus }
-        XCTAssertEqual(request(5, ["op": "mkdir", "path": "", "name": "Baru"])?.json["path"] as? String, "Baru")
+        XCTAssertEqual(request(5, ["op": "mkdir", "path": "", "name": "New Folder"])?.json["path"] as? String, "New Folder")
         let list = try XCTUnwrap(request(6, ["op": "list", "path": ""]))
         let names = (list.json["entries"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-        XCTAssertEqual(names, ["Baru", "Docs"])
+        XCTAssertEqual(names, ["Docs", "New Folder"])
         XCTAssertEqual(request(7, ["op": "list", "path": "../"])?.ok, false)
         XCTAssertEqual(request(8, ["op": "download", "path": "/etc/hosts"])?.ok, false)
     }

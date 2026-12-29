@@ -1,6 +1,6 @@
 /*
  * Test tool: creates a fake *Bluetooth* mouse + keyboard through /dev/uinput (needs root) and
- * plays a fixed script, so revdesk-inputd and the whole "Kontrol penuh Mac" path can be checked
+ * plays a fixed script, so revdesk-inputd and the whole "* Full Mac control" path can be checked
  * without a human moving a real mouse. Run by android-app/tools/fake-bt-input.sh.
  *
  * Script: move right 200 counts in 20 reports, left click, right click, middle click, Back,

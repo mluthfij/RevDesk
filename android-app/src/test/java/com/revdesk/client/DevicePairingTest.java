@@ -79,11 +79,11 @@ public final class DevicePairingTest {
         List<PairedMacsStore.Entry> list = new ArrayList<>();
         list = PairedMacsStore.upsert(list, new PairedMacsStore.Entry(DevicePairing.hex(seq(0)), "Mac\tKantor",
                 key, 1000, 1000, "127.0.0.1", 47910, "USB", false));
-        list = PairedMacsStore.upsert(list, new PairedMacsStore.Entry(DevicePairing.hex(seq(1)), "Mac Rumah",
+        list = PairedMacsStore.upsert(list, new PairedMacsStore.Entry(DevicePairing.hex(seq(1)), "Home Mac",
                 key, 2000, 5000, "wss://x.trycloudflare.com", 443, "WSS", true));
         List<PairedMacsStore.Entry> back = PairedMacsStore.parse(PairedMacsStore.serialize(list));
         check(back.size() == 2, "round trip size");
-        check("Mac Rumah".equals(PairedMacsStore.sorted(back).get(0).name), "most recent first");
+        check("Home Mac".equals(PairedMacsStore.sorted(back).get(0).name), "most recent first");
         PairedMacsStore.Entry kantor = PairedMacsStore.find(back, DevicePairing.hex(seq(0)));
         check(kantor != null && "Mac\tKantor".equals(kantor.name) && "USB".equals(kantor.lastKind)
                 && kantor.lastPort == 47910, "fields");

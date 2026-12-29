@@ -1,144 +1,144 @@
-# Mode "Kontrol penuh": mouse & keyboard Bluetooth tablet mengontrol seluruh Mac — Plan
+# "Control Full" mode: mouse & keyboard Bluetooth tablet controls the entire Mac — Plan
 
-> Status: **rencana, belum dieksekusi** (2026-12-25). Menunggu persetujuan pengguna.
+> Status: **plan, not executed.** (2026-12-25) Waiting for user approval.
 
-**Goal:** Selama mouse atau keyboard Bluetooth tersambung ke tablet dan tablet streaming, perangkat itu
-mengontrol **seluruh Mac** (layar MacBook dan layar RevDesk), seperti mouse yang dicolok langsung ke Mac.
-Trackpad dan keyboard Mac tetap bekerja. Hanya ada **satu kursor**, yaitu kursor macOS: tidak ada
-panah Android dan tidak ada kursor kedua.
+**Goal:** As long as the Bluetooth mouse or keyboard is connected to the tablet and the streaming tablet, the device
+control **all Mac** (MacBook screen and RevDesk screen), like a mouse plugged straight into Mac.
+Trackpad and Mac keyboard are still working. **one cursor**, which is the macOS cursor: none
+Android arrows and no second cursor.
 
-## Kenapa mode sekarang belum bisa
+## Why isn't fashion working yet?
 
-Sejak commit `4919b48`, mouse Bluetooth bekerja **absolut**: posisi panah Android di layar tablet dipetakan
-ke layar RevDesk.
+Ever since the `4919b48` commit, the Bluetooth mouse worked ****: Android arrow position on the tablet screen mapped out.
+to screen RevDesk.
 
-- Panah Android mentok di tepi layar tablet, jadi kursor Mac tidak bisa keluar ke layar MacBook.
-- Android 7 (API 25) belum punya *pointer capture*, yang baru ada di API 26. Aplikasi biasa tidak bisa
-  mendapat gerakan mouse relatif tanpa batas, dan tidak bisa memindahkan panah Android.
-- Android 7 merebut ⌘/Windows + huruf (misalnya ⌘C membuka Kontak) sebelum aplikasi menerimanya. Ini alasan
+- The Android arrow hits the edge of the tablet, so the Mac cursor can't go out to the MacBook screen.
+- Android 7 (API 25) does not have a new capture pointer, which is in API 26. The usual application cannot
+  Got a relatively infinite mouse move, and couldn't move the Android arrow.
+- Android 7 has taken away ⌘/Windows + caps (e. g. ⌘C. Open Contacts) before the application receives them. This is the reason
   default tukar Ctrl ↔ ⌘ sekarang.
 
-## Ide inti: baca mouse/keyboard langsung dari kernel, lalu "grab"
+## Core idea: read mouse/keyboard directly from kernel, then "grab"
 
-Pada 2026-12-25 terbukti bahwa mouse Bluetooth muncul sebagai `/dev/input/event7` ("BT5.1 Mouse") setelah
-perbaikan `/dev/uhid`. Device evdev ini memberi data mentah, yaitu `REL_X/REL_Y`, tombol, roda, dan kode tombol
-keyboard Linux. Data ini relatif dan tanpa batas tepi.
+At 2026-12-25 it proved that the Bluetooth mouse appeared as `/dev/input/event7` ("BT5.1 Mouse") after
+repair `/dev/uhid`This division evdev gives raw data, which is `REL_X/REL_Y`, keys, wheels, and key codes
+Linux keyboard. This data is relative and without edges.
 
-Dengan `ioctl(EVIOCGRAB)`, Android **berhenti menerima** perangkat itu selama di-grab. Efeknya:
-- panah Android hilang dengan sendirinya, sehingga kursor tinggal satu;
-- tidak ada pintasan Android yang merebut ⌘ + huruf;
-- klik kanan tidak lagi jadi Back.
+With `ioctl(EVIOCGRAB)`, Android **stop accepting** the device was during thegrab.
+- Android's arrow disappeared by itself, so the cursor is left with one;
+- no Android shortcuts to capture ◯ + letters;
+- Right click is no longer Back.
 
-Aplikasi biasa tidak boleh membuka `/dev/input/*` (`root:input 0660`). Karena itu dipakai **daemon kecil**
-yang berjalan sebagai bagian dari sistem. Root lewat ADB sudah aktif, dan `/system/etc/init/` sudah
-dipakai untuk perbaikan uhid.
+Regular applications may not open `/dev/input/*` (`root:input 0660`). Because it's used **daemon kecil**
+Root via ADB is active, and `/system/etc/init/` is on.
+Used for repairs uhid.
 
 ```text
 BT mouse/keyboard ──► /dev/input/eventN ──► revdesk-inputd (init service, grup input)
-                                                 │  EVIOCGRAB hanya saat diminta aplikasi
-                                                 ▼  LocalSocket "@revdesk-input" (abstrak, hanya uid aplikasi RevDesk)
+                                                 │  EVIOCGRAB only when requested
+                                                 — LocalSocket "@revdesk-input" (abstract, only uid RevDesk applications)
                                           RevDesk app (MainActivity)
-                                                 │  ControlClient (koneksi TCP/UDP yang sudah ada)
+                                                 │  ControlClient (preserved TCP/UDP connection)
                                                  ▼
-                                          Mac host: InputInjector ──► CGEvent di posisi kursor macOS saat ini
+                                          Mac host: InputInjector CGEvent at current macOS cursor position
 ```
 
-### Satu kursor, dua sumber
-- Host selalu membaca posisi kursor macOS yang sebenarnya, lalu menambahkan delta mouse Bluetooth. Logika
-  ini sudah ada untuk mode trackpad (`moveRelative` + `currentCursor`). Kalau trackpad Mac menggeser kursor,
-  mouse Bluetooth melanjutkan dari posisi itu, dan sebaliknya. Hanya ada satu kursor, yaitu milik macOS.
-- Di layar RevDesk, kursor tampak karena ScreenCaptureKit merekamnya (`showsCursor`). Panah Android tidak
-  pernah muncul karena device di-grab.
-- **Kunci Mac** (fitur lama) tetap opsional. Kalau dikunci, trackpad Mac mati dan hanya mouse Bluetooth
-  yang bergerak. Defaultnya tidak dikunci, sesuai permintaan bahwa Mac tetap bisa bergerak.
+### One cursor, two sources
+- Host always read the actual macOS cursor position, then add a Bluetooth delta mouse. Logic
+  this already exists for trackpad mode (`moveRelative` + `currentCursor`). If the Mac trackpad shifts the cursor,
+  Bluetooth mouse proceeds from that position, and vice versa. There is only one cursor, which belongs to macOS.
+- On RevDesk's screen, the cursor looks because ScreenCaptureKit recorded it (`showsCursor`No Android arrows.
+  It once appeared because the device was ingrab.
+- ** Mac** key (old feature) remains optional. If locked, Mac trackpad is dead and only Bluetooth mouse
+  The defaults are unlocked, as requested, that the Mac can still move.
 
-### Kapan grab aktif
-- Grab aktif **hanya saat streaming** dan mode **Kontrol penuh Mac** menyala (default menyala bila daemon
-  tersedia).
-- Kalau tidak streaming, aplikasi di-pause, socket putus, atau aplikasi crash, daemon langsung melepas grab.
-  Grab juga lepas otomatis saat fd ditutup. Mouse lalu kembali menjadi mouse tablet biasa, jadi tablet tidak
-  pernah "kehilangan" mouse.
-- Tanpa daemon (misalnya ROM lain atau belum dipasang), aplikasi memakai mode absolut yang sekarang.
+### When the grab is active
+- Grab active **only on streaming** and mode **Full Mac control.** on (default on if daemon is on
+  available).
+- If not streaming, the application is paused, the socket breaks up, or the application crashes, the daemon immediately releases the grab.
+  Grab is also automatically released when the fd is closed.
+  Never "lost" mouse.
+- Without daemons (e.g. ROM or other installed), the application uses the current absolute mode.
 
 ## Tugas
 
-### Task 1 — Protokol: gerakan mouse mentah (TDD, Swift + Java)
-- Pesan baru `INPUT_MOUSE_REL` (0x1D), tablet → host: `[dx:i16][dy:i16][buttons:u8][wheelV:i8][wheelH:i8]`.
-  Satuannya *count* mouse mentah (bukan pecahan layar), dan `buttons` = kiri / kanan / tengah / samping.
-- Bit `CAP_MOUSE_REL` (1<<6) / `FEATURE_MOUSE_REL` (1<<2). Tablet baru mengirim pesan ini setelah host
-  mengiklankan fitur tersebut, jadi host lama tidak putus.
-- Golden vector yang sama di `ProtocolTests.swift` dan `BluetoothInputTest.java`.
+### Task 1 — Protocol: Raw mouse movement (TDD, Swift + Java)
+- New `INPUT_MOUSE_REL` (0x1D), tablet → host: `[dx:i16][dy:i16][buttons:u8][wheelV:i8][wheelH:i8]`.
+  The units *count* raw mouse (not screen fragments), and `buttons` = left / right / middle / side.
+- Bit `CAP_MOUSE_REL` (1<<6) / `FEATURE_MOUSE_REL` (1<<2). New tablet sends this message after host
+  advertised the feature, so the old host didn't break up.
+- Same Golden vector at `ProtocolTests.swift` and `BluetoothInputTest.java`.
 
-### Task 2 — Host: mouse relatif di seluruh Mac
+### Task 2 — Host: Relative mouse across Mac
 - `InputInjector.mouseRelative(_:)`:
-  - posisi = kursor macOS sekarang (`CGEvent(source:nil).location`) + delta yang sudah diakselerasi;
-  - dijepit ke gabungan semua layar online (`onlineDisplayBounds`, sudah ada), sehingga kursor bebas
-    berpindah antara layar MacBook dan RevDesk;
-  - mengirim `mouseMoved` / `leftMouseDragged` dengan `mouseEventDeltaX/Y` diisi, supaya game dan aplikasi
-    3D juga menerima delta.
-- Akselerasi mengikuti kurva macOS (`com.apple.mouse.scaling` dibaca dari defaults), dengan fallback kurva
-  sederhana. Kurvanya fungsi murni di `RevDeskCore` agar bisa diuji.
-- Tombol ditekan dan dilepas **di posisi kursor saat ini**: kiri, kanan, dan klik tengah (`otherMouseDown`,
-  baru). Klik ganda memakai `ClickCounter` yang ada.
-- Roda mouse: `scrollWheel` diskret (`units: .line`, tanpa phase). Dengan begitu macOS sendiri yang
-  menerapkan setelan *natural scrolling* untuk mouse, tidak lagi dipaksa arah sentuhan.
-- Saat sesi berakhir, `reset()` melepas tombol mouse yang masih ditahan (sama seperti tombol keyboard).
+  - position=macOS cursor is now (`CGEvent(source:nil).location`) + delta that's been broken;
+  - Pinned into all online screens combined (`onlineDisplayBounds`, already exists), so the cursor is free
+    switch between screen MacBook and RevDesk ;
+  - Sending. `mouseMoved` / `leftMouseDragged` with `mouseEventDeltaX/Y` fill, for games and applications
+    3D also received delta.
+- Acceleration follows the macOS curve (`com.apple.mouse.scaling` reads from defaults), with the fallback curve
+  The curve is pure function at `RevDeskCore` to be tested.
+- Button pressed and released **at current cursor position**: left, right, and middle click (`otherMouseDown`,
+  new). Double click using existing `ClickCounter`.
+- Roda mouse: `scrollWheel` discrete (`units: .line`, without phase).
+  Applying the natural scrolling suit to the mouse, no longer forced the direction of touch.
+- When the session ends, `reset()` releases the pending mouse keys (same as keyboard keys).
 
-### Task 3 — Daemon `revdesk-inputd` (di tablet)
-- **Native C**, dibangun dengan NDK r27 yang sudah terpasang (`armeabi-v7a`, ±20 KB), karena butuh `ioctl`
-  dan `inotify`. Sumber di `android-app/inputd/`, dibangun oleh `build.sh` atau skrip terpisah.
-- Fungsi:
-  - memantau `/dev/input` (inotify) dan memilih device Bluetooth/USB yang mouse (`REL_X`) atau keyboard
+### Task 3 — Daemon `revdesk-inputd` (on the tablet)
+- **Native C**, built with installed NDK r27 (`armeabi-v7a`, c.20 KB), because it needs `ioctl`
+  and `inotify`Source on `android-app/inputd/`, built by `build.sh` or separate scripts.
+- Responsibilities:
+  - monitor `/dev/input` (inotify) and select Bluetooth/USB device which mouse (`REL_X`) or keyboard
     (`KEY_A`…);
-  - layar sentuh, `sec_touchkey`, `sci-keypad`, dan sensor tidak pernah disentuh. Device disaring
-    berdasarkan `bus == BUS_BLUETOOTH/BUS_USB`, karena uhid melaporkan bus aslinya;
-  - membuka `@revdesk-input` (LocalSocket abstrak). Hanya uid aplikasi `com.revdesk.client` yang diterima
+  - touchscreen, `sec_touchkey`, `sci-keypad`, and sensor never touched. Device filtered
+    According to `bus == BUS_BLUETOOTH/BUS_USB`, because uhid reported the original bus;
+  - Open up. `@revdesk-input` (LocalSocket abstract). Only the application uids `com.revdesk.client` accepted
     (`SO_PEERCRED`);
-  - perintah dari aplikasi: `GRAB on/off` dan `LIST` (nama + jenis device). Event dikirim ke aplikasi dalam
-    batch per `SYN_REPORT`: delta mouse, tombol, roda, dan kode tombol keyboard Linux + down/up/repeat;
-  - socket putus berarti grab dilepas.
-- Dipasang lewat `init` (`/system/etc/init/revdesk-inputd.rc`: `service revdesk-inputd /system/bin/revdesk-inputd`,
-  `user system`, `group input`, `class late_start`), bersama perbaikan uhid. Skrip `android-app/tools/install-inputd.sh`
-  menjalankan `adb root` → remount → salin → `start revdesk-inputd`, dan juga punya perintah `--uninstall`.
+  - command of application: `GRAB on/off` and `LIST` (name + type device). Event was sent to an application within
+    batch per `SYN_REPORT`: delta mouse, key, wheel and keyboard code Linux + down/up/repeet;
+  - Socket break means grab released.
+- Installed through. `init` (`/system/etc/init/revdesk-inputd.rc`: `service revdesk-inputd /system/bin/revdesk-inputd`,
+  `user system`, `group input`, `class late_start`), with repairs uhid. `android-app/tools/install-inputd.sh`
+  run `adb root` → remount → copy → `start revdesk-inputd`, and also have orders `--uninstall`.
 
-### Task 4 — Aplikasi: memakai daemon
-- `InputDaemonClient` (LocalSocket, thread sendiri, reconnect): `available()`, `setGrab(bool)`, dan
-  callback event ke thread utama.
+### Task 4 — Application: using daemon
+- `InputDaemonClient` (LocalSocket, thread itself, connect): `available()`, `setGrab(bool)` , and
+  callback event to main thread.
 - `MainActivity`:
-  - saat streaming + host punya `FEATURE_MOUSE_REL` + toggle aktif, kirim `GRAB on`;
-  - event mouse diteruskan sebagai `sendMouseRel`;
-  - event keyboard diteruskan sebagai `INPUT_HARDWARE_KEY` yang sudah ada, dengan tabel baru **kode Linux → kVK**
-    (`HardwareKeys.macKeyCodeFromLinux`, murni dan diuji). Pengubah dihitung sendiri dari tombol yang
-    ditahan, tidak lagi dari meta state Android;
-  - saat `onPause` / `stopStreaming` / jendela kehilangan fokus, kirim `GRAB off`;
-  - tukar Ctrl ↔ ⌘ di mode ini default **mati**, karena Android tidak lagi merebut ⌘. Pilihan tetap ada.
-- Layar Bluetooth mendapat bagian **Kontrol penuh Mac**:
-  - status daemon ("Aktif" / "Belum terpasang — jalankan install-inputd.sh");
-  - toggle **Mouse & keyboard Bluetooth mengontrol seluruh Mac**;
-  - daftar device yang dibaca daemon.
-- HUD: label kecil `BT: Mac penuh` / `BT: layar tablet` supaya mode yang aktif terlihat jelas.
+  - when streaming + hosts have `FEATURE_MOUSE_REL` + toggle enabled, send `GRAB on`;
+  - mouse event forwarded as `sendMouseRel` ;
+  - keyboard event forwarded as existing `INPUT_HARDWARE_KEY`, with new table ** Linux code → kVK **
+    (`HardwareKeys.macKeyCodeFromLinux`, pure and tested)
+    Arrested, no longer of the meta state Android;
+  - when `onPause` / `stopStreaming` / window lost focus, send `GRAB off`;
+  - Swapping Ctrl ↔ ⌘ is **off** by default in this mode because Android no longer intercepts those shortcuts.
+- Bluetooth screen got section **Full Mac control.**:
+  - daemon status ("active"/"not yet installed — run install-inputd.sh");
+  - toggle **Mouse & Bluetooth keyboard controls all Macs**;
+  - the device list reads daemon.
+- HUD: small label `BT: Full Mac control` / `BT: tablet screen` to make the active mode clear.
 
-### Task 5 — Uji & dokumentasi
-- Unit: kurva akselerasi, tabel Linux → kVK, encode/decode `INPUT_MOUSE_REL`, dan parser batch event daemon
-  (bagian murni di C diuji di Mac dengan `clang`, atau di Java).
-- End-to-end di SM-T285 dengan host `--test-pattern`. Log host harus menunjukkan gerakan relatif, klik di
-  kursor, roda, dan ⌘C asli tanpa membuka Kontak. `getevent` juga harus menunjukkan device di-grab
-  (Android tidak menerima event).
-- Uji oleh pengguna di Mac asli:
-  - kursor berpindah mulus dari layar RevDesk ke layar MacBook dan kembali;
-  - trackpad Mac tetap menggerakkan kursor yang sama;
-  - di layar tablet hanya ada satu kursor;
-  - natural scrolling mouse mengikuti setelan Mac.
-- README: bagian **Kontrol penuh Mac**, cara pasang daemon, cara melepas, dan batasannya.
+### Task 5 — Test & documentation
+- Unit: curve accelerator, Linux table → kVK, encode/decode `INPUT_MOUSE_REL`, and parser batch event daemon
+  (pure part at C tested at Mac with `clang`, or Java)
+- End-to-end at SM-T285 with host `--test-pattern`. Host log must show relative movement, click on
+  The original cursor, wheel, and ⌘C without opening contact. `getevent` also need to show the device at-grab
+  Androids don't accept events.
+- Test by user on original Mac:
+  - The cursor moves smoothly from screen RevDesk to screen MacBook and back;
+  - Mac trackpads keep moving the same cursor;
+  - Tablet screens have only one cursor;
+  - The natural scrolling mouse follows the Mac suit.
+- README: The **Control section is full of Mac**, the way the daemon tides, the way it releases, and the limits.
 
-## Risiko & keputusan terbuka
-1. **Daemon butuh root sekali pasang**, lewat ADB root yang sudah aktif. Setelah terpasang, root ADB boleh
-   dimatikan lagi. Kalau ROM di-flash ulang, daemon harus dipasang lagi.
-2. Gerakan mouse lewat Wi-Fi menambah latensi jaringan (biasanya 5–30 ms, kadang lonjakan sampai ~200 ms
-   saat AWDL aktif). Lewat mode Kabel USB jauh lebih halus. Untuk meredam lonjakan, host menggabungkan
-   delta yang datang bertumpuk menjadi satu gerakan.
-3. Kalau tablet tidak streaming, mouse kembali mengontrol tablet saja. Mengontrol Mac tanpa streaming
-   (tablet hanya sebagai "jembatan") **tidak** termasuk plan ini, tapi bisa jadi langkah berikutnya karena
-   jalurnya sama.
-4. Alternatif paling sederhana tanpa root: pasangkan mouse langsung ke Mac. Satu kursor dan seluruh Mac
-   bisa dikontrol, tapi mouse tidak lewat tablet sama sekali.
+## Risks & open decisions
+1. **Daemon needs root once installed**, via already active ADB root. Once installed, root ADB may be
+   If ROM is reflashed, daemon must be reinstalled.
+2. Wi-Fi mouse movement adds tissue latency (usually 5 JU30 ms, sometimes spike to ~200 ms)
+   while AWDL is active). USB cable mode is much smoother. To absorb the surge, hosts combine
+   The delta's coming piled up into one motion.
+3. If the tablet is not streaming, the mouse again controls the tablet only. Controlling the Mac without streaming
+   (tables only as "bridges") **no.** including this plan, but it could be the next step because
+   Same track.
+4. Simplest alternative without root: attach mouse directly to Mac. One cursor and all Mac
+   It can be controlled, but the mouse isn't using the tablet at all.

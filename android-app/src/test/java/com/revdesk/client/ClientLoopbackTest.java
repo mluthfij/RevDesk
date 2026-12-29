@@ -538,7 +538,7 @@ public final class ClientLoopbackTest {
                 events.await("auth");
                 host.send(Protocol.MSG_CLIPBOARD_STATUS, new byte[] {1});
                 events.await("clipboard true");
-                byte[] payload = Protocol.encodeClipboardText("Disalin di tablet 👋🏽");
+                byte[] payload = Protocol.encodeClipboardText("Copied on the tablet 👋🏽");
                 check(control.sendClipboard(payload), "sendClipboard while the link is up");
                 check(Arrays.equals(host.expect(Protocol.MSG_CLIPBOARD_DATA), payload), "CLIPBOARD_DATA delivered unchanged");
                 host.send(Protocol.MSG_CLIPBOARD_STATUS, new byte[] {0});
@@ -575,7 +575,7 @@ public final class ClientLoopbackTest {
     /** Remembered pairing with no stored keys: the tablet still signs in with the PIN. */
     static final class TestPairingKeys implements ControlClient.PairingKeys {
         @Override public byte[] deviceId() { return new byte[16]; }
-        @Override public String deviceName() { return "Tablet uji"; }
+        @Override public String deviceName() { return "Test tablet"; }
         @Override public byte[] keyFor(byte[] hostId) { return null; }
         @Override public void onPaired(byte[] hostId, String hostName, byte[] deviceKey) {}
         @Override public void onForgotten(byte[] hostId) {}

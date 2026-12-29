@@ -39,7 +39,7 @@ public struct HostConfiguration {
     public var remoteAccessEnabled = false
     /// The folder the tablet's file manager sees (default: the user's home). Tests point it elsewhere.
     public var remoteRoot: URL?
-    /// Put text copied on the tablet on the Mac's clipboard (the "Clipboard tablet ke Mac" switch).
+    /// Put text copied on the tablet on the Mac's clipboard (the "Tablet clipboard to Mac" switch).
     /// On by default; `setClipboardFromTabletEnabled` changes it while running.
     public var clipboardFromTabletEnabled = true
     /// Mirror by default: as soon as the virtual display exists, the tablet shows a copy of the Mac
@@ -56,7 +56,7 @@ public struct HostConfiguration {
     public var systemAudioEnabled = true
     /// Ask the tablet for its microphone and play it into the "RevDesk Mic" virtual input.
     public var micEnabled = false
-    /// Ask the tablet for its camera and show it in the Mac's "Kamera Tablet" window.
+    /// Ask the tablet for its camera and show it in the Mac's "Tablet Camera" window.
     public var cameraEnabled = false
     public var cameraFacing: CameraFacing = .front
     /// Where else the camera goes besides the window: "RevDesk Camera" as the camera extension
@@ -206,7 +206,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private let virtualCamera: VirtualCameraSink?
     /// cameraQueue's copy of the tablet's rotation, for the virtual camera.
     private var cameraRotation = 0
-    /// Decoded-ready camera samples for the "Kamera Tablet" window, on the main queue.
+    /// Decoded-ready camera samples for the "Tablet Camera" window, on the main queue.
     public var onCameraSample: ((CMSampleBuffer) -> Void)?
     private var generation = 0
     private var graceWorkItem: DispatchWorkItem?
@@ -345,13 +345,13 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
         remoteAccessEnabled = config.remoteAccessEnabled
         status.running = true
-        status.displayDescription = config.testPattern ? "Mode uji (tanpa layar virtual)" : "Menunggu layar virtual…"
+        status.displayDescription = config.testPattern ? "Test mode (no virtual display)" : "Waiting for virtual display…"
         emitStatus()
         if config.testPattern {
             displayOnline = true
             status.displayOnline = true
             emitStatus()
-            Log.info("Mode test pattern: tanpa layar virtual dan tanpa merekam layar; tablet menerima pola bergerak sintetis.")
+            Log.info("Test pattern mode: no virtual display and without recording the screen; tablet receives synthetic moving patterns.")
         } else {
             display.onTerminated = { [weak self] in self?.displayTerminated() }
             ensureDisplay()
@@ -376,7 +376,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             usbBridge.stop()
             status.usbState = .stopped
             emitStatus()
-            Log.info("Kabel USB dimatikan: adb reverse tcp:\(config.port) dilepas.")
+            Log.info("USB cable disabled: adb reverse tcp: \(config.port) disabled.")
         }
     }
 
@@ -400,23 +400,23 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
     }
 
-    /// The Mac's "Izinkan file & terminal dari tablet" switch, while the host keeps running.
+    /// The Mac's "Allow tablet files & terminal" switch, while the host keeps running.
     /// Turning it off ends the tablet's terminals and transfers at once.
     public func setRemoteAccessEnabled(_ enabled: Bool) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard enabled != remoteAccessEnabled else { return }
         remoteAccessEnabled = enabled
-        Log.info(enabled ? "File & terminal dari tablet diizinkan." : "File & terminal dari tablet dimatikan.")
+        Log.info(enabled ? "Tablet file and terminal access enabled." : "Tablet file and terminal access disabled.")
         remoteAccess.setAllowed(enabled && remoteDeviceKnown)
     }
 
-    /// The Mac's "Clipboard tablet ke Mac" switch, while the host keeps running. The connected tablet
+    /// The Mac's "Tablet clipboard to Mac" switch, while the host keeps running. The connected tablet
     /// hears about it at once, so it stops (or starts) sending what it copies.
     public func setClipboardFromTabletEnabled(_ enabled: Bool) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard enabled != tabletClipboard.enabled else { return }
         tabletClipboard.setEnabled(enabled)
-        Log.info(enabled ? "Clipboard tablet ke Mac dinyalakan." : "Clipboard tablet ke Mac dimatikan.")
+        Log.info(enabled ? "Tablet clipboard to Mac enabled." : "Clipboard tablet to Mac disabled.")
     }
 
     private func startClipboard(request: ClientRequest, sessionId: UInt64) {
@@ -432,7 +432,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         guard client?.sessionId == sessionId, let received = tabletClipboard.handle(payload) else { return }
         status.lastClipboardFromTablet = received
         emitStatus()
-        Log.info("Teks dari tablet masuk ke clipboard Mac (\(received.characters) karakter).")
+        Log.info("The text from the tablet goes to the Mac clipboard (\(received.characters) character).")
     }
 
     private func startRemoteAccess(request: ClientRequest, sessionId: UInt64) {
@@ -449,8 +449,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func setVideoPaused(_ paused: Bool, sessionId: UInt64) {
         guard client?.sessionId == sessionId, paused != videoPaused else { return }
         videoPaused = paused
-        Log.info(paused ? "Tablet tidak menampilkan layar (File & Terminal atau RevDesk di latar belakang): video dijeda, sesi tetap tersambung."
-                        : "Tablet menampilkan layar lagi: video lanjut.")
+        Log.info(paused ? "Tablet does not show the screen (File & Terminal or RevDesk in the background): video paused, session remained connected."
+                        : "Tablet is showing the screen again. Video resumed.")
         if paused {
             stopStreaming()
         } else {
@@ -512,8 +512,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         guard status.virtualCamera != state else { return }
         status.virtualCamera = state
         switch state {
-        case .sending: Log.info("Kamera tablet dikirim ke \"\(VirtualCameraSink.deviceName)\": pilih kamera itu di aplikasi.")
-        case .unavailable: Log.info("\(VirtualCameraSink.deviceName) belum terpasang.")
+        case .sending: Log.info("The tablet camera was sent to \"\(VirtualCameraSink.deviceName)\": select that camera on the application.")
+        case .unavailable: Log.info("\(VirtualCameraSink.deviceName) is not installed.")
         case .ready: break
         }
         emitStatus()
@@ -528,9 +528,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.tabletCamera = camera
         if camera.state != was {
             switch camera.state {
-            case .active: Log.info("Kamera tablet aktif: \(camera.width)×\(camera.height).")
-            case .denied: Log.warn("Kamera tablet: izin kamera ditolak di tablet.")
-            case .unavailable: Log.warn("Kamera tablet: tablet tidak bisa membuka kameranya.")
+            case .active: Log.info("Tablet camera active: \(camera.width) × \(camera.height).")
+            case .denied: Log.warn("Tablet camera: camera permission denied on tablet.")
+            case .unavailable: Log.warn("Tablet camera: Tablets can't open the camera.")
             case .off: break
             }
         }
@@ -559,13 +559,13 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                 if !micPlayerFailed { Log.error("Mic tablet: \(error)") }
                 micPlayerFailed = true
             } else {
-                Log.info("Mic tablet aktif: suaranya masuk ke input 'RevDesk Mic'.")
+                Log.info("Tablet mic active. Audio is routed to 'RevDesk Mic'.")
             }
         } else {
             micPlayer.stop()
             switch state {
-            case .denied: Log.warn("Mic tablet: izin rekam suara ditolak di tablet.")
-            case .unavailable: Log.warn("Mic tablet: tablet tidak bisa membuka mikrofonnya.")
+            case .denied: Log.warn("Tablet mic: microphone permission denied on the tablet.")
+            case .unavailable: Log.warn("Tablet mic: could not open the microphone.")
             default: break
             }
         }
@@ -603,7 +603,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.inputState = .unavailable
         status.tunnelState = .stopped
         status.usbState = .stopped
-        inputLock.release(.inputUnavailable, note: "host dimatikan")
+        inputLock.release(.inputUnavailable, note: "host disabled")
         status.inputLock = .unavailable
         emitStatus()
         usbBridge.stop()
@@ -634,18 +634,18 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         display.rememberOwnModes()
         do {
             let displayID = try display.start()
-            Log.info("Layar virtual 'RevDesk SM-T285' dibuat (displayID \(displayID)).")
+            Log.info("virtual display 'RevDesk SM-T285' created (displayID \(displayID)).")
         } catch {
             reportFatalError(error.localizedDescription)
             return
         }
         if config.mirrorByDefault {
             autoMirrorUntil = Date().addingTimeInterval(Self.autoMirrorWindow)
-            Log.info("Mirror otomatis: tablet akan menampilkan salinan layar Mac (resolusi Mac tidak diubah). "
-                + "Extend tetap bisa dipilih lewat Control Center → Screen Mirroring.")
+            Log.info("Automatic mirror: tablet will display Mac screen copy ( Mac resolution not changed). "
+                + "Extend can still be selected through the Control Center → Screen Mirroring.")
         } else {
-            Log.info("macOS akan menanyakan cara memakai layar baru ini: pilih Extend / Perluas untuk layar tambahan, "
-                + "atau Share entire screen untuk salinan layar Mac (resolusi Mac tidak diubah).")
+            Log.info("macOS will ask how to use this new screen: select Extend / Expand for additional screens, "
+                + "or Share entire screen for Mac screen copy ( Mac resolution unchanged).")
         }
         waitForChoice()
     }
@@ -654,11 +654,11 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func waitForChoice() {
         status.displayOnline = false
         status.displayDescription = autoMirrorUntil != nil
-            ? "Menyiapkan mirror layar Mac ke tablet…"
-            : "Pilih Extend atau Share entire screen untuk 'RevDesk SM-T285' di macOS"
+            ? "Preparing Mac screen mirror to tablet…"
+            : "Select Extend or Share entire screen for 'RevDesk SM-T285' at macOS"
         emitStatus()
         display.waitUntilOnline(onReminder: {
-            Log.info("Masih menunggu: pilih Extend atau Share entire screen untuk 'RevDesk SM-T285' (Control Center → Screen Mirroring, atau System Settings → Displays).")
+            Log.info("Still waiting: select Extend or Share entire screen for 'RevDesk SM-T285' (Control Center → Screen Mirroring, or System Settings → Displays).")
         }, whileOffline: { [weak self] in
             self?.tryAutoMirror()
         }) { [weak self] online in
@@ -678,13 +678,13 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         let now = Date()
         guard now < until else {
             autoMirrorUntil = nil
-            return Log.warn("Mirror otomatis tidak diterima macOS; pilih Share entire screen atau Extend di Control Center.")
+            return Log.warn("Auto mirror not accepted macOS ; select Share screen or Extend at Control Center.")
         }
         if let last = lastAutoMirrorAttempt, now.timeIntervalSince(last) < 1 { return }
         lastAutoMirrorAttempt = now
         if display.mirrorMac() {
             autoMirrorUntil = nil
-            Log.info("Mirror otomatis aktif: tablet menampilkan salinan layar Mac.")
+            Log.info("Automatic mirror active: tablet shows Mac screen copy.")
         }
     }
 
@@ -696,12 +696,12 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         stopStreaming()
         displayOnline = false
         if let lastDisplayRemake, Date().timeIntervalSince(lastDisplayRemake) < Self.displayRemakeSpacing {
-            Log.warn("macOS berhenti memakai layar virtual; menunggu pilihan Extend atau Share entire screen lagi.")
+            Log.warn("macOS stopped using virtual displays; waiting for Extend or Share entire screen again.")
             waitForChoice()
             return
         }
         lastDisplayRemake = Date()
-        Log.warn("Layar virtual hilang dari macOS; membuat ulang…")
+        Log.warn("Missing virtual display from macOS ; re-created…")
         display.stop()
         displayTerminated()
     }
@@ -733,7 +733,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             arrangement = now
             arrangementSteadyChecks = 0
             let desc = display.describe(now)
-            Log.info("Layar virtual: \(desc)")
+            Log.info("Virtual display: \(desc)")
             status.displayOnline = now != .offline
             status.displayDescription = desc
             emitStatus()
@@ -747,7 +747,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         if arrangementSteadyChecks >= Self.arrangementSettledChecks { display.rememberOwnModes() }
         guard capture != nil else { return startStreamingIfReady() }  // e.g. it stopped while offline for a moment
         if let target = display.captureTarget(), target != captureDisplayID {
-            Log.info("Gambar untuk tablet sekarang dari layar \(target); capture dipindah.")
+            Log.info("Image for current tablet from screen \(target) ; capture moved.")
             stopStreaming()
             startStreamingIfReady()
         }
@@ -757,7 +757,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         stopWatchingArrangement()
         displayOnline = false
         status.displayOnline = false
-        status.displayDescription = "Layar virtual dihentikan macOS; membuat ulang…"
+        status.displayDescription = "Virtual display terminated macOS ; re-created…"
         emitStatus()
         injector.setDisplay(nil)
         stopStreaming()
@@ -773,7 +773,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         audioQueue.async { self.audioEncoder.reset() }
         micPlayer.stop()
         // A lock belongs to the tablet that asked for it; a new tablet starts unlocked.
-        inputLock.release(.inputUnavailable, note: "tablet baru tersambung")
+        inputLock.release(.inputUnavailable, note: "New tablet connected")
         client = ActiveClient(sessionId: sessionId, request: request, stream: stream)
         status.clientIP = request.ip
         status.activeDeviceId = request.identity.map { DevicePairing.hex($0.deviceId) }
@@ -795,7 +795,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             do {
                 try udpSender.open(host: request.host, port: request.hello.udpPort)
             } catch {
-                Log.error("UDP ke tablet gagal dibuka: \(error.localizedDescription)")
+                Log.error("UDP to tablet failed to open: \(error.localizedDescription)")
             }
         }
         setTarget(StreamTarget(sessionId: sessionId, transport: stream.transport, audioEnabled: false))
@@ -832,7 +832,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         status.encodeMs = 0
         status.inputState = .unavailable
         // Never leave the Mac locked with nobody able to drive it.
-        inputLock.release(.inputUnavailable, note: "tablet terputus")
+        inputLock.release(.inputUnavailable, note: "tablet disconnected")
         status.inputLock = .unavailable
         emitStatus()
         setTarget(nil)
@@ -844,7 +844,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         guard config.graceSeconds >= 0, !config.testPattern else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.client == nil else { return }
-            Log.info("Tablet tidak kembali dalam \(self.config.graceSeconds) detik: layar virtual dilepas.")
+            Log.info("Tablet not back in \(self.config.graceSeconds) seconds: virtual display released.")
             self.stopWatchingArrangement()
             self.display.stop()
             self.displayOnline = false
@@ -958,14 +958,14 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         switch state {
         case .active:
             injector.setMode(.post)
-            Log.info("Sentuhan aktif: ketuk = klik, tahan = klik kanan, dua jari = scroll, geser tiga jari = Mission Control/Exposé/Spaces, ketuk tiga jari = info tablet.")
+            Log.info("Touch control enabled. Tap to click, hold to right-click, and swipe with two fingers to scroll. Swipe with three fingers for Mission Control, App Exposé or Spaces, or tap with three fingers for session controls.")
         case .dryRun:
             injector.setMode(.dryRun)
-            Log.info("Sentuhan mode uji: gerakan di tablet hanya dicatat di log ini, tidak dikirim ke macOS.")
+            Log.info("Touch of test mode: movement on tablet is only recorded on this log, not sent to macOS.")
         case .needsPermission:
             injector.setMode(.off)
-            Log.warn("Sentuhan tablet belum bisa mengontrol Mac: buka System Settings → Privacy & Security → Accessibility "
-                + "dan aktifkan Terminal (aplikasi yang menjalankan revdesk-host). Sentuhan aktif otomatis begitu diizinkan.")
+            Log.warn("Tablet touch cannot control the Mac yet. Open System Settings → Privacy & Security → Accessibility "
+                + "and allow the app running revdesk-host (such as Terminal). Touch control will start automatically.")
             if !permissionRequested {
                 permissionRequested = true
                 InputInjector.requestPermission()
@@ -1035,7 +1035,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         }
         let inputState = client.stream.inputState
         guard inputState.acceptsInput else {
-            Log.warn("Tablet meminta kunci Mac, tetapi sentuhan tablet belum mengontrol Mac: permintaan ditolak.")
+            Log.warn("The tablet requested to lock the Mac before touch control was active. The request was denied.")
             server.sendInputLockStatus(.unavailable, reason: .inputUnavailable, sessionId: sessionId)
             return
         }
@@ -1065,7 +1065,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         guard powerAssertion == 0 else { return }
         IOPMAssertionCreateWithName(
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            "RevDesk: tablet sedang menampilkan layar Mac" as CFString, &powerAssertion)
+            "RevDesk : tablet showing Mac screen" as CFString, &powerAssertion)
     }
 
     private func endPowerAssertion() {
@@ -1217,8 +1217,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             deferredSinceStats = 0
             idrRequestsSinceStats = 0
             Log.info(String(
-                format: "Stream: %.0f fps, %.0f kbps, %d keyframe (diminta tablet %d, encoder buang %d), encode %.1f ms, "
-                    + "frame gagal kirim %d, menunggu tablet %d",
+                format: "Stream: %.0f fps, %.0f kbps, %d keyframe (requested by tablet %d, encoder drops %d), encode %.1f ms, "
+                    + "frame failed to send %d, waiting for tablet %d",
                 Double(e.frames) / seconds, Double(e.bytes) * 8 / seconds / 1_000, e.keyframes, idrRequests, e.dropped,
                 encodeMs, u.abortedFrames, deferred))
             DispatchQueue.main.async { [weak self] in
@@ -1261,9 +1261,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             if warn { warnedLocalNetwork = true }
             targetLock.unlock()
             if warn {
-                Log.warn("macOS memblokir video UDP ke tablet (\"No route to host\"): aplikasi yang menjalankan revdesk-host "
-                    + "belum punya izin Jaringan Lokal. Buka System Settings → Privacy & Security → Local Network, aktifkan "
-                    + "untuk RevDesk atau Terminal, lalu jalankan ulang. Sementara itu tablet otomatis pindah ke TCP.")
+                Log.warn("macOS blocking UDP video to tablet (\"No route to host\"): application running revdesk-host "
+                    + "does not have Local Network permission. Open System Settings → Privacy & Security → Local Network, activate "
+                    + "for RevDesk or Terminal, then restart it, while the tablet automatically moves to TCP.")
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.status.localNetworkBlocked = true
@@ -1325,7 +1325,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                     self.server.sendAudioStatus(self.audioRequested ? .active : (allowed ? .off : .unavailable), sessionId: sessionId)
                 }
             } catch {
-                Log.warn("Audio gagal \(enabled ? "diaktifkan" : "dimatikan"): \(error.localizedDescription)")
+                Log.warn("Could not \(enabled ? "enable" : "disable") audio: \(error.localizedDescription)")
                 DispatchQueue.main.async { [weak self] in
                     guard let self, var current = self.client, current.sessionId == sessionId else { return }
                     self.audioRequested = false
@@ -1350,20 +1350,20 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             DispatchQueue.main.async {
                 guard let self, self.relayGeneration == generation, self.status.running else { return }
                 if status == 200 {
-                    Log.info("Relay tetap aktif: \(relay.url) -> Quick Tunnel baru terdaftar.")
+                    Log.info("Relay remains active: \(relay.url) -> New Quick Tunnel registered.")
                     self.status.tunnelState = .ready(url: relay.url)
                     self.emitStatus()
                     return
                 }
-                let reason = error?.localizedDescription ?? "HTTP \(status)\(status == 401 ? " (token relay salah, jalankan ulang cloudflare-relay/deploy.sh)" : "")"
+                let reason = error?.localizedDescription ?? "HTTP \(status) \(status == 401 ? " (invalid relay token, rerun cloudflare-relay/deploy.sh)" : "")"
                 if attempt < 4 && status != 401 && status != 400 {
-                    Log.warn("Relay belum bisa dihubungi (\(reason)), coba lagi…")
+                    Log.warn("Relay is unreachable (\(reason)), try again…")
                     DispatchQueue.main.asyncAfter(deadline: .now() + Double(attempt * 2)) {
                         self.registerWithRelay(relay, quickTunnelUrl: quickTunnelUrl, attempt: attempt + 1, generation: generation)
                     }
                     return
                 }
-                Log.error("Relay gagal (\(reason)). Tablet perlu URL Quick Tunnel ini: \(quickTunnelUrl)")
+                Log.error("Relay failed (\(reason)). Use this Quick Tunnel URL on the tablet: \(quickTunnelUrl)")
                 self.status.tunnelState = .ready(url: quickTunnelUrl)
                 self.emitStatus()
             }
@@ -1484,7 +1484,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         do {
             try micPlayer.enqueue(frame: frame)
         } catch {
-            Log.warn("Frame mic tablet rusak: \(error)")
+            Log.warn("Invalid tablet microphone frame: \(error)")
         }
     }
 

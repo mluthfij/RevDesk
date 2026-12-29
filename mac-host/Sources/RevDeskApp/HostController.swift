@@ -9,7 +9,7 @@ import RevDeskHostLib
 /// and a bounded in-memory log buffer for the menu bar UI. Runs strictly on the main thread.
 extension HostController.Snapshot {
     /// "RevDesk Camera" reaches other apps (the DAL plug-in is allowed to load, or the camera extension
-    /// is installed), so the "Kamera Tablet" window is only a preview.
+    /// is installed), so the "Tablet Camera" window is only a preview.
     var revDeskCameraReady: Bool { dalPlugin == .ready || cameraExtension == .installed }
 }
 
@@ -75,7 +75,7 @@ final class HostController {
     let pairedDevices = PairedDeviceStore(url: PairedDeviceStore.defaultURL())
     private var hostStatus = HostStatus()
     private var currentPin: String = PairingCrypto.generatePin6()
-    /// Optional in-memory override set via "PIN kustom…"; never persisted to disk.
+    /// Optional in-memory override set via "Custom PIN…"; never persisted to disk.
     private var customPin: String?
     private var lastError: String?
     private(set) var logLines: [String] = []
@@ -181,7 +181,7 @@ final class HostController {
         }
     }
 
-    /// Service: the tablet's camera in the "Kamera Tablet" window on the Mac.
+    /// Service: the tablet's camera in the "Tablet Camera" window on the Mac.
     var cameraEnabled: Bool {
         get { defaults.bool(forKey: DefaultsKey.camera) }
         set {
@@ -236,7 +236,7 @@ final class HostController {
 
     /// Compressed camera samples from the tablet, on the main queue.
     var onCameraSample: ((CMSampleBuffer) -> Void)?
-    /// Opens the "Kamera Tablet" window.
+    /// Opens the "Tablet Camera" window.
     var onShowCameraWindow: (() -> Void)?
 
     /// Installs or updates the RevDesk Mic driver behind macOS' administrator prompt.
@@ -251,10 +251,10 @@ final class HostController {
                 guard let self else { return }
                 self.micInstalling = false
                 if let error {
-                    if error != "Pemasangan dibatalkan." { self.lastError = error }
+                    if error != "Installation cancelled." { self.lastError = error }
                     Log.warn(error)
                 } else {
-                    Log.info("Driver 'RevDesk Mic' terpasang. Pilih 'RevDesk Mic' sebagai mikrofon di aplikasi Mac.")
+                    Log.info("The 'RevDesk Mic' driver is installed. Choose 'RevDesk Mic' as the microphone in your Mac apps.")
                     self.session?.micDriverChanged()
                 }
                 self.emit()
@@ -365,7 +365,7 @@ final class HostController {
         lastError = nil
         guard CGPreflightScreenCaptureAccess() else {
             _ = CGRequestScreenCaptureAccess()
-            lastError = "Izin Screen Recording belum aktif untuk RevDesk. Aktifkan di System Settings lalu coba lagi."
+            lastError = "RevDesk needs Screen Recording permission. Enable it in System Settings and try again."
             openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
             emit()
             return
@@ -441,13 +441,13 @@ final class HostController {
         session = newSession
         do {
             try newSession.start()
-            Log.info("RevDesk menu bar host aktif di port \(port) (sentuh: \(inputEnabled ? "aktif" : "mati")).")
+            Log.info("RevDesk menu bar host is running on port \(port) (touch: \(inputEnabled ? "on" : "off")).")
             emit()
         } catch {
             session = nil
             newSession.onStatus = nil
             newSession.onFatalError = nil
-            lastError = "Gagal memulai host: \(error.localizedDescription)"
+            lastError = "Failed to start host: \(error.localizedDescription)"
             Log.error(lastError ?? "")
             emit()
         }
@@ -466,7 +466,7 @@ final class HostController {
         hostStatus = HostStatus()
         emit()
         active.shutdown { [weak self] in
-            Log.info("Host berhenti dan layar virtual dilepas.")
+            Log.info("Host stopped and virtual display released.")
             self?.emit()
             completion?()
         }

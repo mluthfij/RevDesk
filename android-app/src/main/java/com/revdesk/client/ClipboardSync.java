@@ -7,7 +7,7 @@ import java.util.Objects;
  * JVM tests drive it; MacClipboard feeds it what Android's clipboard says. UI thread only.
  *
  * The Mac takes the tablet's clipboard only while the link is up and its host said so
- * (MSG_CLIPBOARD_STATUS, the Mac's "Clipboard tablet ke Mac" switch). Android 10 and later let RevDesk
+ * (MSG_CLIPBOARD_STATUS, the Mac's "Tablet clipboard to Mac" switch). Android 10 and later let RevDesk
  * read the clipboard only while it has the focus, so there a copy made in another app goes over when
  * RevDesk is back in front (isNewClip); older Android reports every copy at once.
  *
@@ -21,7 +21,7 @@ final class ClipboardSync {
     static final int NOT_READY = 1;
     /** The Mac's RevDesk predates the clipboard: it never said whether it takes it. */
     static final int OLD_HOST = 2;
-    /** The Mac's "Clipboard tablet ke Mac" switch is off. */
+    /** The Mac's "Tablet clipboard to Mac" switch is off. */
     static final int SWITCHED_OFF = 3;
     /** Over Protocol.MAX_CLIPBOARD_TEXT_BYTES as UTF-8. */
     static final int TOO_LONG = 4;
@@ -100,7 +100,7 @@ final class ClipboardSync {
         return send(text);
     }
 
-    /** "Salin ke Mac" from the text selection menu or the share sheet: always goes, or says why not. */
+    /** "Copy to Mac" from the text selection menu or the share sheet: always goes, or says why not. */
     int sendNow(String text) {
         if (!linkUp) return NOT_READY;
         if (!hostAnswered) return OLD_HOST;

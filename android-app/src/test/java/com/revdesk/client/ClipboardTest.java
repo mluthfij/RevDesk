@@ -38,7 +38,7 @@ public final class ClipboardTest {
         }
         check(threw, "empty status is rejected");
 
-        String text = "Halo Mac 👋🏽\nbaris dua";
+        String text = "Hello Mac 👋🏽\nsecond line";
         byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
         byte[] payload = Protocol.encodeClipboardText(text);
         check(payload.length == utf8.length + 1 && payload[0] == Protocol.CLIPBOARD_KIND_TEXT, "kind byte");
@@ -55,28 +55,28 @@ public final class ClipboardTest {
 
     private static void autoCopiesGoOnceAndOnlyWhileTheMacTakesThem() {
         ClipboardSync sync = newSync();
-        check(sync.offer("sebelum tersambung") == ClipboardSync.NOT_READY, "no link: nothing goes");
+        check(sync.offer("before connecting") == ClipboardSync.NOT_READY, "no link: nothing goes");
         sync.setLinkUp(true);
-        check(!sync.ready() && sync.offer("host belum menjawab") == ClipboardSync.NOT_READY, "the host has not answered");
+        check(!sync.ready() && sync.offer("host has not answered") == ClipboardSync.NOT_READY, "the host has not answered");
         sync.onStatus(false);
-        check(sync.offer("sakelar mati") == ClipboardSync.NOT_READY, "switch off: nothing goes");
+        check(sync.offer("switch is off") == ClipboardSync.NOT_READY, "switch off: nothing goes");
         sync.onStatus(true);
         check(sync.ready(), "ready once the Mac takes it");
-        check(sync.offer("teks pertama") == ClipboardSync.SENT && lastSentText().equals("teks pertama"), "a copy goes over");
-        check(sync.offer("teks pertama") == ClipboardSync.SAME && sent.size() == 1, "the same copy goes once");
+        check(sync.offer("first text") == ClipboardSync.SENT && lastSentText().equals("first text"), "a copy goes over");
+        check(sync.offer("first text") == ClipboardSync.SAME && sent.size() == 1, "the same copy goes once");
         check(sync.offer("") == ClipboardSync.EMPTY && sync.offer(null) == ClipboardSync.EMPTY, "empty copies stay");
-        check(sync.offer("teks kedua") == ClipboardSync.SENT && sent.size() == 2, "the next copy goes");
+        check(sync.offer("second text") == ClipboardSync.SENT && sent.size() == 2, "the next copy goes");
 
         sinkUp = false;
-        check(sync.offer("link baru saja putus") == ClipboardSync.NOT_READY && sent.size() == 2, "a gone link sends nothing");
+        check(sync.offer("connection just dropped") == ClipboardSync.NOT_READY && sent.size() == 2, "a gone link sends nothing");
         sinkUp = true;
 
         sync.setLinkUp(false);
-        check(!sync.ready() && sync.offer("terputus") == ClipboardSync.NOT_READY, "link down: nothing goes");
+        check(!sync.ready() && sync.offer("disconnected") == ClipboardSync.NOT_READY, "link down: nothing goes");
         sync.setLinkUp(true);
         check(!sync.ready(), "a new link waits for the host's answer again");
         sync.onStatus(true);
-        check(sync.offer("tersambung lagi") == ClipboardSync.SENT, "and goes on after it");
+        check(sync.offer("reconnected") == ClipboardSync.SENT, "and goes on after it");
     }
 
     private static void android10LooksWhenRevDeskIsInFront() {
@@ -111,16 +111,16 @@ public final class ClipboardTest {
         ClipboardSync sync = newSync();
         sync.setLinkUp(true);
         sync.onStatus(true);
-        check(!sync.isNewClip(unstamped, "lama"), "first look: the old text stays on the tablet");
-        check(!sync.isNewClip(unstamped, "lama"), "looking at it again");
-        check(sync.isNewClip(unstamped, "baru"), "another text is a new copy");
-        check(!sync.isNewClip(unstamped, "baru"), "once");
+        check(!sync.isNewClip(unstamped, "old"), "first look: the old text stays on the tablet");
+        check(!sync.isNewClip(unstamped, "old"), "looking at it again");
+        check(sync.isNewClip(unstamped, "new"), "another text is a new copy");
+        check(!sync.isNewClip(unstamped, "new"), "once");
 
         ClipboardSync empty = newSync();
         empty.setLinkUp(true);
         empty.onStatus(true);
         check(!empty.isNewClip(ClipboardSync.EMPTY_CLIPBOARD, null), "empty at connect");
-        check(empty.isNewClip(unstamped, "pertama"), "the first copy after it goes");
+        check(empty.isNewClip(unstamped, "first"), "the first copy after it goes");
     }
 
     private static void theMenuSaysWhyNothingWent() {
@@ -131,9 +131,9 @@ public final class ClipboardTest {
         sync.onStatus(false);
         check(sync.sendNow("x") == ClipboardSync.SWITCHED_OFF, "menu with the Mac's switch off");
         sync.onStatus(true);
-        check(sync.sendNow("dari menu") == ClipboardSync.SENT, "menu sends");
-        check(sync.sendNow("dari menu") == ClipboardSync.SENT && sent.size() == 2, "the menu always sends, even the same text");
-        check(sync.offer("dari menu") == ClipboardSync.SAME, "an automatic copy of it does not go again");
+        check(sync.sendNow("from menu") == ClipboardSync.SENT, "menu sends");
+        check(sync.sendNow("from menu") == ClipboardSync.SENT && sent.size() == 2, "the menu always sends, even the same text");
+        check(sync.offer("from menu") == ClipboardSync.SAME, "an automatic copy of it does not go again");
         char[] tooLong = new char[Protocol.MAX_CLIPBOARD_TEXT_BYTES + 1];
         Arrays.fill(tooLong, 'b');
         check(sync.sendNow(new String(tooLong)) == ClipboardSync.TOO_LONG && sent.size() == 2, "too long stays");

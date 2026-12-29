@@ -124,17 +124,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let tooltip: String
         if !snapshot.host.running {
             symbolName = "display.2"
-            tooltip = "RevDesk — Berhenti"
+            tooltip = "RevDesk — Stopped"
         } else if snapshot.host.inputLock.isLocked {
             symbolName = "lock.display"
-            tooltip = "RevDesk — Mac dikunci dari tablet (buka: Ctrl+C di keyboard Mac)"
+            tooltip = "RevDesk — Mac locked from tablet (press Ctrl+C on the Mac to unlock)"
         } else if snapshot.host.clientIP != nil {
             symbolName = "display.2"
             let mode = snapshot.host.transport == .tcp ? "TCP" : "UDP"
-            tooltip = "RevDesk — Tersambung (\(mode))"
+            tooltip = "RevDesk — Connected (\(mode))"
         } else {
             symbolName = "display.2"
-            tooltip = "RevDesk — Menunggu tablet (PIN \(snapshot.pin))"
+            tooltip = "RevDesk — Waiting for tablet (PIN \(snapshot.pin))"
         }
         let cfg = NSImage.SymbolConfiguration(pointSize: 15, weight: snapshot.host.clientIP != nil ? .semibold : .regular)
         let image = (NSImage(systemSymbolName: symbolName, accessibilityDescription: "RevDesk")

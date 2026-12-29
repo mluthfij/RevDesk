@@ -1,31 +1,31 @@
-# Desain Sistem: SM-T285 Wireless Second Monitor (macOS → Android)
+# System Design: SM-T285 Wireless Second Monitor (macOS → Android)
 
-Tanggal: 2026-12-23
-Status: Diimplementasikan (2026-12-24). Penyimpangan dari desain di bawah tercatat di §9; bila bertentangan, §9 yang berlaku.
-Target Perangkat:
+Date: 2026-12-23
+Status: Implemented (2026-12-24). Aberration of design below is listed in §9; if at odds, §9 is valid.
+Device Target:
 - **Host:** MacBook Pro M1 Pro (`arm64`, macOS 27.2.1, Apple Swift 6.4.4)
-- **Client:** Samsung Galaxy Tab A 7.0 (`SM-T285`), LineageOS 14.1.1 (Android 7.1, API 25), RAM 1.5 GB, layar **1280×800 (16:10)**, Wi-Fi **2.4 GHz saja (`802.11 b/g/n`)**
+- **Client:** Samsung Galaxy Tab A 7.0 (`SM-T285`), LineageOS 14.1.1 (Android 7.1, API 25), RAM 1.5 GB, screen **1280×800 (16:10)**, Wi-Fi **2.4 GHz only (`802.11 b/g/n`)**
 
 ---
 
-## 1. Tujuan & Batasan Utama
+## 1. Destination & Main Limitation
 
-Menjadikan SM-T285 sebagai **Extended Display** nirkabel (Wi-Fi LAN saja, tanpa kabel saat pemakaian harian) untuk MacBook Pro M1 Pro dengan latensi serendah mungkin yang realistis dicapai di atas Wi-Fi 2.4 GHz.
+Making SM-T285 as **Extended Display** wireless (Wi-Fi LAN alone, unwired at daily use) for MacBook Pro M1 Pro with as low latency as possible that is realisticly accomplished above Wi-Fi 2.4 GHz.
 
-**Batasan & Realita Teknis:**
-- **Target latensi:** **~25–60 ms** *motion-to-photon* pada jaringan 2.4 GHz bersih (latensi 0 ms murni secara fisika mustahil di Wi-Fi, sehingga desain difokuskan untuk menghilangkan seluruh *buffering*, *reordering*, *power-save*, dan konversi warna yang bisa dihindari).
-- **MVP Display-Only:** Belum mencakup input sentuh (*touch* → klik mouse macOS) agar komponen tetap minimal dan tidak memerlukan izin *Accessibility* di macOS. Tipe pesan kontrol tetap menyediakan ruang ekspansi di masa depan tanpa merombak protokol. *(Kontrol sentuh ditambahkan kemudian tanpa memutus kompatibilitas: lihat §10.)*
-- **Lingkungan Jaringan:** Khusus **Wi-Fi LAN pribadi/tepercaya** (bukan Wi-Fi publik).
-- **Build Toolchain Terverifikasi di Mesin Host:**
+**Technical & Reality Limits:**
+- **Latency target:** **~25–60 ms** *motion-to-photon* on a clean 2.4 GHz network. Zero latency is physically impossible over Wi-Fi, so the design removes avoidable buffering, reordering, power saving and color conversion.
+- **Display-only MVP:** Touch input (turning touch events into macOS mouse clicks) was initially omitted to keep the components minimal and avoid an Accessibility permission requirement. The control message format supports compatible extensions. Touch control was added later (see §10).
+- **Network Environment:** Special **Private LAN Wi-Fi/trust** (not public Wi-Fi).
+- **Toolchain verified on the host:**
   - `swiftc`: Apple Swift 6.4.4 (`arm64-apple-macosx27.2.0`)
   - Android SDK: `~/Library/Android/sdk` (`platforms/android-35`, `build-tools/34.0.0`, `platform-tools/adb`)
-  - Android Studio JBR: OpenJDK 25.0.4.1; cache Gradle lokal yang ada: `gradle-8.10.2-bin`. Saat implementasi Android build, dipilih salah satu jalur yang terverifikasi kompatibel (JDK 17/21 dengan Gradle/AGP, atau toolchain CLI SDK `aapt2`/`javac`/`d8`/`zipalign`/`apksigner` langsung dengan OpenJDK 25 — diputuskan eksplisit saat menyusun *implementation plan*).
-- **Android API Target:** `minSdk = 23` (tetap kompatibel dengan Android 6.0+ termasuk LineageOS 14.1 API 25 dan mengaktifkan `KEY_OPERATING_RATE`), `compileSdk = 35`, `targetSdk = 35`.
-- **Ketergantungan:** Nol *third-party library* berat di Mac maupun APK agar hemat RAM 1.5 GB dan waktu *startup* cepat.
+  OpenJDK 25.0.4.1; local cache Gradle: `gradle-8.10.2-bin`. while implementation of the Android build, selected one of the compatible paths (JDK 17/21 with Gradle/AGP, or toolchain CLI SDK `aapt2`/`javac`/`d8`/`zipalign`/`apksigner` directly with OpenJDK 25 ◯ decided explicitly while compiling the *implementation plan*).
+- **Android API Target:** `minSdk = 23` (Keeps compatible with Android 6.0+ including LineageOS 14.1 API 25 and activates `KEY_OPERATING_RATE`), `compileSdk = 35`, `targetSdk = 35`.
+- **Dependencies:** Zero (third-party library* heavy in Mac and APK to save RAM 1.5 GB and time*startup* fast.
 
 ---
 
-## 2. Arsitektur Tingkat Tinggi
+## 2. High-level Architecture
 
 ```text
 ┌─────────────────────────────────────────────┐       Wi-Fi LAN (2.4 GHz)        ┌────────────────────────────────────────────┐
@@ -39,7 +39,7 @@ Menjadikan SM-T285 sebagai **Extended Display** nirkabel (Wi-Fi LAN saja, tanpa 
 │   • Baseline, 0 B-frames, RealTime          │                                  │                                            │
 │   • MaxFrameDelayCount=0, DataRateLimits    │                                  │  UdpVideoReceiver (URGENT_DISPLAY thread)  │
 │           │                                 │                                  │   • Pre-allocated buffer pool              │
-│  UdpVideoSender (MTU ≤ 1200 B, DSCP EF) ────┼──── Video H.264 (UDP) ──────────►│   • Zero jitter buffer, drop frame lama    │
+│  UdpVideoSender (MTU ≤ 1200 B, DSCP EF) ────┼──── Video H.264 (UDP) ──────────►│   • No jitter buffer, drop stale frames    │
 │  (Opsi fallback: TCP video stream)          │                                  │           │                                │
 │                                             │                                  │  MediaCodec HW H.264 (KEY_OPERATING_RATE)  │
 │  Bonjour Advertiser (_revdesk._tcp.)         │                                  │           │ (zero-copy)                    │
@@ -47,7 +47,7 @@ Menjadikan SM-T285 sebagai **Extended Display** nirkabel (Wi-Fi LAN saja, tanpa 
 └─────────────────────────────────────────────┘                                  └────────────────────────────────────────────┘
 ```
 
-### Struktur Direktori Target
+### Target Directory Structure
 ```text
 Tab as Second Monitor/
 ├── docs/superpowers/specs/
@@ -65,9 +65,9 @@ Tab as Second Monitor/
 │   │   └── HostSession.swift         # Orkestrasi display ↔ capture ↔ encoder ↔ network
 │   └── Tests/RevDeskHostTests/
 │       └── ProtocolTests.swift       # Unit test framing, fragmentasi, HMAC, IDR throttle
-└── android-app/                      # Aplikasi Android ringan (Java, Views murni)
+└── android-app/                      # Light android applications (Java, Pure Views)
     ├── AndroidManifest.xml
-    ├── res/                          # Layout minimal + overlay HUD + tema fullscreen
+    ├── res/                          # Minimal layout, HUD overlay and fullscreen theme
     ├── src/main/java/com/revdesk/client/
     │   ├── Protocol.java             # Framing TCP/UDP, HMAC-SHA256, konstanta (sinkron Mac)
     │   ├── DiscoveryClient.java      # NsdManager (_revdesk._tcp.) + manual IP
@@ -82,89 +82,89 @@ Tab as Second Monitor/
 
 ---
 
-## 3. Spesifikasi Protokol Biner (v1)
+## 3. Binary Protocol Specification (v1)
 
-Semua integer multi-byte menggunakan **big-endian (network byte order)**.
+All multi-byte integers use **big-endian (network byte order)**.
 
 ### 3.1 Discovery
-- Mac mempublikasikan layanan Bonjour/mDNS:
+- Mac publishing Bonjour/ mDNS service:
   - Service type: `_revdesk._tcp.`
-  - Port: TCP Control Port (default `47910`, dapat diubah via CLI `--port`).
-  - TXT record: `v=1`, `w=1280`, `h=800`, `name=<hostname>` (tanpa PIN dan tanpa data sensitif).
-- Android menggunakan `NsdManager` untuk auto-discovery, disertai input manual `IP:Port` sebagai fallback jika router mengaktifkan multicast filtering / AP isolation.
+  - Port: TCP Control Port (default `47910`, changeable via CLI `--port`).
+  - TXT record: `v=1`, `w=1280`, `h=800`, `name=<hostname>` (no PIN and no sensitive data).
+- The Android uses `NsdManager` for auto-discovery, accompanied by a `IP:Port` manual input as a fallback if router activates multicast filtering/ AP isolation.
 
 ### 3.2 TCP Control Channel (`TCP_NODELAY = true`)
 Format frame TCP:
 ```text
 [magic: 2B = 0x54 0x4D ("TM")] [version: 1B = 0x01] [msgType: 1B] [length: 4B uint32] [payload: length B]
 ```
-Batas ukuran maksimum `length`: `65536` byte (menolak frame lebih besar untuk mencegah alokasi memori tak terkendali).
+Maximum size limit `length`: `65536` byte (rejects larger frames to prevent uncontrolled memory allocation).
 
-Daftar `msgType`:
-| Kode | Nama | Arah | Payload |
+`msgType` list :
+| Kode | Name | Direction | Payload |
 |---|---|---|---|
 | `0x01` | `HELLO` | Client → Host | `udpPort: uint16`, `reqWidth: uint16`, `reqHeight: uint16`, `reqFps: uint8`, `reqBitrateKbps: uint16`, `transportPref: uint8` (`0=UDP`, `1=TCP`) |
-| `0x02` | `CHALLENGE` | Host → Client | `nonce: 32B` (CSPRNG per koneksi) |
+| `0x02` | `CHALLENGE` | Host → Client | `nonce: 32B` (CSPRNG per connection) |
 | `0x03` | `AUTH_PROOF` | Client → Host | `hmac: 32B` (`HMAC-SHA256(key=UTF8(pin6digit), msg=nonce || "revdesk-v1")`) |
 | `0x04` | `AUTH_OK` | Host → Client | `sessionId: uint64`, `actualWidth: uint16`, `actualHeight: uint16`, `actualFps: uint8`, `transportMode: uint8` (`0=UDP`, `1=TCP`) |
-| `0x05` | `AUTH_FAIL` | Host → Client | `reasonCode: uint8` (`1=BAD_PIN`, `2=BAD_VERSION`, `3=BUSY`), lalu koneksi ditutup |
-| `0x06` | `VIDEO_CONFIG` | Host → Client | `spsLen: uint16`, `sps: B[]`, `ppsLen: uint16`, `pps: B[]` (Annex-B atau raw NAL tanpa start code; dipilih **raw NAL tanpa start code**, Android menambahkan `00 00 00 01` saat memfeed ke `MediaCodec` agar konsisten) |
+| `0x05` | `AUTH_FAIL` | Host → Client | `reasonCode: uint8` (`1=BAD_PIN`, `2=BAD_VERSION`, `3=BUSY`), then the connection is closed |
+| `0x06` | `VIDEO_CONFIG` | Host → Client | `spsLen: uint16`, `sps: B[]`, `ppsLen: uint16`, `pps: B[]` (Annex-B orraw NAL without start code; selected **raw NAL without start code**, Android added `00 00 00 01` while memfeed to `MediaCodec` agar konsisten) |
 | `0x07` | `REQUEST_IDR` | Client → Host | `lastGoodSeq: uint32` |
 | `0x08` | `UPDATE_PARAMS` | Client → Host | `reqFps: uint8`, `reqBitrateKbps: uint16` (validasi server: fps ∈ {30, 60}, bitrate ∈ [1000, 6000] kbps) |
-| `0x09` | `PING` | Dua arah | `timestampMs: uint64` |
-| `0x0A` | `PONG` | Dua arah | `timestampMs: uint64` (untuk estimasi RTT di HUD) |
-| `0x0B` | `TCP_VIDEO_FRAME` | Host → Client | Hanya jika `transportMode = TCP`: `frameSeq: uint32`, `flags: uint8` (`bit0=KEYFRAME`), `ptsUs: uint64`, `nalData: B[]` |
-| `0x0C` | `DISCONNECT` | Dua arah | Kosong (penutupan bersih) |
-| `0x0D` | `INPUT_POINTER` | Client → Host | `action: uint8` (`0=move`, `1=down`, `2=up`), `button: uint8` (`0=kiri`, `1=kanan`), `x: uint16`, `y: uint16` (0–65535 selebar/setinggi layar) — §10 |
-| `0x0E` | `INPUT_SCROLL` | Client → Host | `phase: uint8` (`1=began`, `2=changed`, `3=ended`, `4=momentumBegan`, `5=momentum`, `6=momentumEnded`), `dx: int16`, `dy: int16` (gerak jari dalam 1/65535 lebar/tinggi, positif = kanan/bawah), `x: uint16`, `y: uint16` — §10 |
-| `0x0F` | `INPUT_STATUS` | Host → Client | `inputState: uint8` (`0=unavailable`, `1=needsPermission`, `2=active`, `3=dryRun`), hanya ke client yang meminta sentuh — §10 |
-| `0x10` | `INPUT_SWIPE` | Client → Host | `fingers: uint8` (`3`), `direction: uint8` (`1=up`, `2=down`, `3=left`, `4=right`), `x: uint16`, `y: uint16` (0–65535 selebar/setinggi layar) — §10 |
-| `0x11` | `INPUT_MOVE_REL` | Client → Host | `dx: int16`, `dy: int16` (gerak kursor relatif dalam 1/65535 lebar/tinggi layar, mode Trackpad) — §10 |
-| `0x12` | `INPUT_TEXT` | Client → Host | `flags: uint8` (`bit0=submitEnter`), `len: uint16` (≤ 4096), `utf8: B[]` (teks staged dari keyboard virtual tablet) — §10 |
+| `0x09` | `PING` | Two directions | `timestampMs: uint64` |
+| `0x0A` | `PONG` | Two directions | `timestampMs: uint64` (to estimate RTT in HUD) |
+| `0x0B` | `TCP_VIDEO_FRAME` | Host → Client | Only if `transportMode = TCP`: `frameSeq: uint32`, `flags: uint8` (`bit0=KEYFRAME`), `ptsUs: uint64`, `nalData: B[]` |
+| `0x0C` | `DISCONNECT` | Two directions | Empty (clear debugging) |
+| `0x0D` | `INPUT_POINTER` | Client → Host | `action: uint8` (`0=move`, `1=down`, `2=up`), `button: uint8` (`0=left`, `1=right`), `x: uint16`, `y: uint16` (0–65535 across each display axis), §10 |
+| `0x0E` | `INPUT_SCROLL` | Client → Host | `phase: uint8` (`1=began`, `2=changed`, `3=ended`, `4=momentumBegan`, `5=momentum`, `6=momentumEnded`), `dx: int16`, `dy: int16` (finger moves in 1/65535 width/high, positive = right/down), `x: uint16`, `y: uint16` — §10 |
+| `0x0F` | `INPUT_STATUS` | Host → Client | `inputState: uint8` (`0=unavailable`, `1=needsPermission`, `2=active`, `3=dryRun`), only to the client who asks for touch §10 |
+| `0x10` | `INPUT_SWIPE` | Client → Host | `fingers: uint8` (`3`), `direction: uint8` (`1=up`, `2=down`, `3=left`, `4=right`), `x: uint16`, `y: uint16` (0–65535 across each display axis), §10 |
+| `0x11` | `INPUT_MOVE_REL` | Client → Host | `dx: int16`, `dy: int16` (relative pointer motion in units of 1/65535 of the display width or height in Trackpad mode), §10 |
+| `0x12` | `INPUT_TEXT` | Client → Host | `flags: uint8` (`bit0=submitEnter`), `len: uint16` (≤ 4096), `utf8: B[]` (staged text from virtual tablet keyboard) §10 |
 | `0x13` | `INPUT_KEY` | Client → Host | `keyCode: uint8` (`1=Return`, `2=Backspace`, `3=Tab`, `4=Escape`) — §10 |
-| `0x14` | `SHOW_KEYBOARD` | Host → Client | Kosong; dikirim saat klik kiri dari tablet memfokuskan kolom input teks yang bisa diedit — §10 |
+| `0x14` | `SHOW_KEYBOARD` | Host → Client | Empty; sent when the left click of the tablet focuses the editable text input column §10 |
 
-Tambahan opsional (§10): `HELLO` boleh membawa byte ke-11 `capabilities` (`bit0 = touch input`), dan `AUTH_OK` boleh membawa byte ke-15 `inputState`. Kedua sisi mengabaikan byte di luar yang mereka kenal, dan menganggap byte yang tidak ada bernilai 0.
+Optional extension (§10). `HELLO` can carry `capabilities` in byte 11 (`bit0 = touch input`), and `AUTH_OK` can carry `inputState` in byte 15. Each side ignores unrecognized bytes and treats missing bytes as zero.
 
-### 3.3 UDP Video Datagram (Jalur Utama)
-Ukuran total payload UDP maksimum: **1200 byte** (mencegah IP fragmentation di MTU 1500 Wi-Fi 2.4 GHz).
+### 3.3 UDP Datagram Videos (List Line)
+Maximum UDP total payload size: **1200 byte** (avoids IP fragmentation over 2.4 GHz Wi-Fi with a 1500-byte MTU).
 
-Header tetap: **28 byte**
+Fixed headers: **28 byte**
 ```text
 Offset  Size  Field
 0       2     magic       (0x54 0x56 = "TV")
 2       1     version     (0x01)
 3       1     flags       (bit0 = KEYFRAME, bit1 = END_OF_FRAME)
-4       8     sessionId   (uint64 — cocokkan dengan AUTH_OK; drop jika tidak cocok)
-12      4     frameSeq    (uint32 — naik +1 setiap video frame)
+4 8 sessionId (uint64 — match AUTH_OK ; drop if it does not match)
+12 4 frameSeq (uint32 — up +1 every video frame)
 16      2     fragIdx     (uint16 — indeks fragment 0..fragCount-1)
-18      2     fragCount   (uint16 — total fragment untuk frame ini)
-20      8     ptsUs       (uint64 — timestamp capture dalam mikrodetik)
+18 2 fragCount (uint16 — total fragment for this frame)
+20 8 ptsUs (uint64 — timestamp capture in microseconds)
 28      N     payload     (maks 1172 byte, potongan raw Annex-B frame: 00 00 00 01 + NAL)
 ```
-Format payload frame utuh sebelum dipecah: H.264 **Annex-B** (`00 00 00 01` + NAL unit). Pada setiap *keyframe* (IDR), Host menyertakan SPS dan PPS tepat sebelum IDR NAL sehingga decoder bisa pulih seketika tanpa menunggu pesan TCP.
+The whole frame payload format before it was broken: H.264 **Annex-B** (`00 00 00 01` + NAL unit). On every *keyframe* (IDR), Host includes SPS and PPS right before NAL IDR so that the decoder can recover instantly without waiting for TCP messages.
 
 **Aturan Drop & Zero-Jitter-Buffer (Client):**
-- Jika `frameSeq < lastSubmittedSeq`, buang datagram (frame basi).
-- Jika `frameSeq > currentAssemblySeq` sementara frame sebelumnya belum lengkap:
-  - Buang frame sebelumnya (jangan menunggu paket telat).
-  - Catat *sequence gap* dan kirim `REQUEST_IDR` via TCP (throttle minimal **150 ms**).
-  - Mulai merakit frame baru hanya jika ia merupakan `KEYFRAME`, atau simpan sementara dalam mode *awaitingKeyframe = false* sampai error terdeteksi (strategi: setelah terjadi gap frame, aktifkan flag `awaitingKeyframe = true` sampai menerima `KEYFRAME` utuh supaya tidak muncul artefak rusak/macroblock di layar).
-- Frame utuh yang selesai dirakit langsung diserahkan ke `MediaCodec` tanpa antrean *jitter buffer*.
+- If `frameSeq < lastSubmittedSeq`, remove the datagram.
+- If `frameSeq > currentAssemblySeq` temporary previous frame is incomplete:
+  - Remove the previous frame (do not wait for the late package).
+  - Take down the gap and send `REQUEST_IDR` via TCP (throttle minimal **150 ms**).
+  - Start building a new frame only if it's an `KEYFRAME`, or save temporarily in *awaitingKeyframe = false* mode until error is detected (strategy: after frame gap, activate flag `awaitingKeyframe = true` until receiving `KEYFRAME` it's intact so it doesn't come up with a broken artifact.
+- Completely assembled frame goes directly to `MediaCodec` without lined up.
 
 ---
 
 ## 4. Pipeline Ultra-Low Latency
 
 ### 4.1 MacBook Pro M1 Pro (`mac-host/`)
-- **Virtual Display:** `CGVirtualDisplayDescriptor` & `CGVirtualDisplaySettings` (runtime Objective-C dinamis, dengan fallback pesan error jelas bila class/selector berubah di versi macOS mendatang). Mode tunggal non-HiDPI **1280×800 @ 60 Hz** (tajam 1:1 di panel fisik SM-T285 dan memangkas piksel 4× dibanding HiDPI).
+- **Virtual Display:** `CGVirtualDisplayDescriptor` & `CGVirtualDisplaySettings` (runtime Objective-C dynamic, with message fallback error clear if class/selector changes in the next version of macOS). Single non-HIDPI mode **1280×800 @ 60 Hz** (short 1:1 on the physical panel of SM-T285 and cut pixel 4× instead of HiDPI).
 - **Capture (`ScreenCaptureKit`):**
   - `SCStreamConfiguration.width = 1280`, `height = 800`
   - `pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange` (NV12 native encoder)
   - `queueDepth = 1`
   - `showsCursor = true`
-  - `minimumFrameInterval = CMTime(value: 1, timescale: targetFps)` (`60` atau `30`)
-  - `CMSampleBuffer.imageBuffer` dikirim langsung ke `VTCompressionSessionEncodeFrame` (*zero-copy* `IOSurface`).
+  - `minimumFrameInterval = CMTime(value: 1, timescale: targetFps)` (`60` or `30`)
+  - `CMSampleBuffer.imageBuffer` sent directly to `VTCompressionSessionEncodeFrame` (*zero-copy* `IOSurface`).
 - **Encoder (`VideoToolbox`):**
   - Codec: `kCMVideoCodecType_H264`
   - `kVTCompressionPropertyKey_RealTime = true`
@@ -172,202 +172,202 @@ Format payload frame utuh sebelum dipecah: H.264 **Annex-B** (`00 00 00 01` + NA
   - `kVTCompressionPropertyKey_MaxFrameDelayCount = 0`
   - `kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality = true`
   - `kVTCompressionPropertyKey_ProfileLevel = kVTProfileLevel_H264_Baseline_AutoLevel`
-  - `kVTCompressionPropertyKey_AverageBitRate`: default **2.500.000 bps** (preset: 1.5 / 2.5 / 4.0 Mbps; rentang aman 1.0–6.0 Mbps)
-  - `kVTCompressionPropertyKey_DataRateLimits`: `[bytesPerSec * 1.25, 1.0]` untuk menahan *bitrate burst* pemicu *bufferbloat* Wi-Fi 2.4 GHz
-  - `kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration = 2.0` (backup keyframe periodik 2 detik bila jaringan tidak stabil, selain IDR on-demand)
-  - `kVTEncodeFrameOptionKey_ForceKeyFrame` pada frame pertama setelah auth dan setiap `REQUEST_IDR` (di-throttle min 150 ms).
-- **UDP Socket:** `IP_TOS = 0xB8` (DSCP EF — Express Forwarding) dan `SO_SNDBUF = 131072` (128 KB, tidak menumpuk frame lama).
-- **Grace Period:** Ketika client disconnect, `CGVirtualDisplay` ditahan **15 detik** (configurable `--grace-seconds`) sebelum dilepas agar posisi jendela Mac tidak berpindah-pindah saat Wi-Fi berkedip sebentar.
+  - `kVTCompressionPropertyKey_AverageBitRate`: default **2,500,000 bps** (presets: 1.5 / 2.5 / 4.0 Mbps, safe range: 1.0–6.0 Mbps).
+  - `kVTCompressionPropertyKey_DataRateLimits` : `[bytesPerSec * 1.25, 1.0]` to withstand *bitrate burst* trigger *bufferbloat* Wi-Fi 2.4 GHz
+  - `kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration = 2.0` (yframe period 2 seconds if the network is unstable, besides on-demand IDR)
+  - `kVTEncodeFrameOptionKey_ForceKeyFrame` on first frame after auth and each `REQUEST_IDR` (throttled to one request per 150 ms).
+- **UDP Socket:** `IP_TOS = 0xB8` (DSCP EF) And `SO_SNDBUF = 131072` (128 KB, not stacking old frames).
+- **Grace Period:** Ketika client disconnect, `CGVirtualDisplay` arrested **15 seconds.** (configurable `--grace-seconds`) before releasing so that the Mac window position does not move when Wi-Fi blinks.
 
 ### 4.2 SM-T285 (`android-app/`)
-- **Display:** `SurfaceView` fullscreen dengan mode *immersive sticky* (`SYSTEM_UI_FLAG_IMMERSIVE_STICKY | FULLSCREEN | HIDE_NAVIGATION`) sehingga mendapat kanvas penuh 1280×800 tanpa lag kompositor tambahan milik `TextureView`.
+- **Display:** `SurfaceView` fullscreen with mode *immersive sticky* (`SYSTEM_UI_FLAG_IMMERSIVE_STICKY | FULLSCREEN | HIDE_NAVIGATION`) so it's got a full canvas of 1280×800 without an additional lag compositer that belongs to `TextureView`.
 - **Power & Wi-Fi:**
-  - `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` selama streaming aktif.
-  - `WifiManager.WifiLock(WIFI_MODE_FULL_HIGH_PERF, "RevDesk:StreamLock")` selama sesi aktif (dilepas di `onPause`/`onDestroy` agar baterai tidak bocor).
+  - `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` during live streaming.
+  - `WifiManager.WifiLock(WIFI_MODE_FULL_HIGH_PERF, "RevDesk:StreamLock")` during active session (off at `onPause`/`onDestroy` so the battery doesn't leak).
 - **Network Thread:**
   - `Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)`
-  - `DatagramSocket` dengan `setReceiveBufferSize(262144)` (256 KB) dan *pre-allocated* array byte + slot buffer reassembly (maks 2 slot aktif: *assembling* & *ready*, nol alokasi per paket untuk menghindari GC pause di RAM 1.5 GB).
+  - `DatagramSocket` with `setReceiveBufferSize(262144)` (256 KB) and pre-allocated* array byte + slot buffer reassembly (max 2 slots active: *assembling* & *ready*, zero allocation per package to avoid GC pause in RAM 1.5 GB).
 - **Decoder (`MediaCodec`):**
-  - Cari decoder hardware `video/avc` terlebih dahulu (lewat `MediaCodecList`, prioritaskan codec non-`OMX.google.*`); fallback software hanya jika hardware tidak tersedia, sambil memberi indikator peringatan di HUD.
-  - Konfigurasi `MediaFormat`:
+  - Look for a hardware decoder for `video/avc` first (pass `MediaCodecList`, priority codec non-`OMX.google.*`); fallback software only if hardware is not available, while alert indicators at HUD.
+  - Configuration `MediaFormat` :
     - `KEY_MIME = "video/avc"`, `width = 1280`, `height = 800`
     - `KEY_PRIORITY = 0` (realtime)
     - `KEY_OPERATING_RATE = Short.MAX_VALUE` (API 23+; mencegah decoder *clock down*)
     - `csd-0` = SPS (Annex-B), `csd-1` = PPS (Annex-B)
-  - Render langsung ke `Surface` (`mediaCodec.configure(format, surface, null, 0)`).
-  - Drain loop output segera: `dequeueOutputBuffer(info, 0)` → `releaseOutputBuffer(outIdx, true)` (jika lebih dari 1 frame output sudah tersedia di saat bersamaan, render hanya yang terbaru dan `releaseOutputBuffer(oldIdx, false)` untuk frame usang).
-- **HUD Kontrol Minimal (Tersembunyi Default):**
-  - Ketuk dua kali (*double-tap*) atau tombol kecil transparan di sudut menampilkan panel overlay: status koneksi, mode (UDP/TCP), FPS aktual, RTT ping (ms), *drop count*, pilihan preset bitrate (`1.5` / `2.5` / `4.0` Mbps), pilihan FPS (`30` / `60`), dan tombol Disconnect.
-  - *Single-screen connect UI* saat belum terhubung: daftar Mac terdeteksi (Bonjour), form manual `IP:Port`, kolom PIN 6 digit (diingat sementara di memori sesi; tidak disimpan *plaintext* lintas-sesi), dan pilihan mode `UDP (Low Latency)` / `TCP Fallback`.
+  - Render directly to `Surface` (`mediaCodec.configure(format, surface, null, 0)`).
+  - Drain loop output segera: `dequeueOutputBuffer(info, 0)` → `releaseOutputBuffer(outIdx, true)` (if more than 1 output frame is available at the same time, render only the latest and `releaseOutputBuffer(oldIdx, false)` for obsolete frames).
+- **HUD Minimum Control (hidden Default):**
+  - Knock twice (*double-tap*) or small transparent buttons at angle showing overlay panes: connection status, mode (UDP/TCP), FPS actual, RTT ping (ms), *drop count*, preset bitrate (`1.5` / `2.5` / `4.0` Mbps), FPS options (`30` / `60`), and the Disconnect key.
+  - *Single-screen connect UI* not currently connected: Mac list detected (Bonjour), form manual `IP:Port`, a 6-digit PIN column (while remembered in session memory; not saved *plaintext* cross-section), and mode options `UDP (Low Latency)` / `TCP Fallback`.
 
 ---
 
-## 5. Keamanan & Privasi
+## 5. Security & Privacy
 
-- **Pairing PIN 6 Digit:** Dihasilkan acak menggunakan `SecRandomCopyBytes` setiap kali `mac-host` dijalankan dan dicetak ke terminal Mac.
-- **Anti-Eavesdropping PIN:** Autentikasi menggunakan `HMAC-SHA256` challenge-response dengan `nonce` acak 32 byte per koneksi. PIN tidak pernah dikirim *plaintext* di jaringan.
-- **Rate-Limit Percobaan Auth:** Maksimal 5 kali gagal per IP sumber dalam 60 detik sebelum IP di-cooldown 30 detik (mencegah *brute force* PIN 6 digit di LAN).
-- **Session Binding:** Setiap datagram UDP diverifikasi terhadap `sessionId` 64-bit milik sesi aktif dan IP pengirim; paket tak dikenal dibuang diam-diam.
-- **Trade-off Enkripsi Payload Video (Keputusan Eksplisit):** Payload video UDP tidak dienkripsi untuk menghindari beban CPU software AES-GCM di ARMv7 SM-T285 (~2–5 ms/frame). Karena itu sistem ini **hanya direkomendasikan di Wi-Fi pribadi tepercaya**, dan terminal `mac-host` mencetak peringatan singkat saat startup.
-- **Input Validation:** Semua frame TCP/UDP divalidasi panjang, `magic`, `version`, batas resolusi/FPS/bitrate, dan tidak ada alokasi array dinamis dari nilai header yang belum dibatasi.
-- **Logging:** Hanya mencatat event status dan metrik numerik teknis (`fps`, `bitrate`, `dropCount`, `rttMs`). Tidak mencatat PIN (kecuali tampilan startup ke user), isi layar, atau data pribadi.
+- **Pairing PIN 6 Digit:** Generated randomly using `SecRandomCopyBytes` every time. `mac-host` run and printed to Mac terminal.
+- **Anti-Eavesdropping PIN:** Authentication uses `HMAC-SHA256` challenge-response with `nonce` random 32 bytes per connection. PIN was never sent *plaintext* on the network.
+- **Rate-Limit Percobaan Auth:** Maximum 5 failed per source per IP in 60 seconds before IP cooldown 30 seconds (prevent (bute force* PIN 6 digits on LAN).
+- **Session Binding:** Each UDP datagram verified against `sessionId` 64-bit active session and IP sender; unrecognized package removed secretly.
+- **Video payload encryption trade-off:** UDP video is unencrypted to avoid the CPU overhead of software AES-GCM on the ARMv7 SM-T285 (~2–5 ms/frame). Use this mode only on trusted private Wi-Fi. The `mac-host` CLI prints a short warning on startup.
+- **Input Validation:** All TCP/UDP frames are validated length, `magic`, `version`, resolution/FPS/bitrate limit, and no dynamic array allocation of unbounded header values.
+- **Logging:** Just note technical numeric status events and metrics (`fps`, `bitrate`, `dropCount`, `rttMs`). Not recording PIN (except startup display to user), screen content, or personal data.
 
 ---
 
 ## 6. Penanganan Error & Edge Cases
 
-| Kondisi | Perilaku yang Diharapkan |
+| Condition | Expected Behaviors |
 |---|---|
-| Izin *Screen Recording* macOS belum aktif | `mac-host` berhenti bersih dengan pesan langkah membuka *System Settings → Privacy & Security → Screen Recording*. |
-| `CGVirtualDisplay` tidak tersedia / gagal dibuat | `mac-host` mencetak error spesifik (class/selector mana yang gagal) dan keluar dengan kode non-zero. |
-| Paket UDP hilang di Wi-Fi 2.4 GHz | Client drop frame tak lengkap, set `awaitingKeyframe = true`, kirim `REQUEST_IDR` (throttle 150 ms), pulih di I-frame berikutnya. |
-| Router memblokir UDP client-to-client | User bisa memilih `TCP Fallback` di UI connect Android; `ControlServer` mengirim `TCP_VIDEO_FRAME` lewat TCP `TCP_NODELAY` dengan kebijakan *drop frame lama* sebelum dikirim. |
-| Wi-Fi putus sebentar / Mac sleep | Android tampilkan status *Reconnecting…* dengan backoff `1s → 2s → 4s` (berhenti di maks 4s); Mac menahan virtual display 15 detik sebelum melepasnya. |
-| Hardware decoder SM-T285 menolak 60 fps | Android otomatis fallback memanggil `UPDATE_PARAMS(reqFps=30)` dan menampilkan `30 fps (fallback)` di HUD. |
-| `Surface` dihancurkan saat rotasi / app ke background | Stop decoder & lepas `WifiLock` dengan aman; saat `onResume`, buat ulang decoder & kirim `REQUEST_IDR`. |
-| Dua tablet mencoba konek bersamaan | MVP mendukung 1 client aktif; client kedua menerima `AUTH_FAIL(BUSY)` tanpa mengganggu sesi aktif. |
+| Permission *Screen Recording* macOS not yet active | `mac-host` stop net with step messages opening *System Settings → Privacy & Security → Screen Recording*. |
+| `CGVirtualDisplay` unavailable / failed created | `mac-host` prints a specific error (class/selector which failed) and exits with non-zero code. |
+| missing UDP package in Wi-Fi 2.4 GHz | Client drop frame tak lengkap, set `awaitingKeyframe = true`, send `REQUEST_IDR` (throttle 150 ms), recovered at the next I-frame. |
+| Router blocks UDP between clients | User can choose `TCP Fallback` on the Android connection screen; `ControlServer` sending `TCP_VIDEO_FRAME` via TCP `TCP_NODELAY` with policy *drop old frame* before sending. |
+| Wi-Fi broke up for a second. Mac sleep. | Android print status *Reconnecting...* with backoff `1s → 2s → 4s` (stopped at 4s); Mac held back virtual display 15 seconds before releasing it. |
+| SM-T285 hardware decoder rejected 60 fps | Automatic android fallback calling `UPDATE_PARAMS(reqFps=30)` and display `30 fps (fallback)` in the HUD. |
+| `Surface` destroyed during rotation / app to background | Stop decoder & release `WifiLock` safely; when `onResume`, re-create decoder & send `REQUEST_IDR`. |
+| Two tablets trying to connect together | MVP supports 1 active client; second client receives `AUTH_FAIL(BUSY)` without interrupting an active session. |
 
 ---
 
-## 7. Strategi Verifikasi & Pengujian
+## 7 Strategy Verification & Testing
 
 1. **Unit Test — `mac-host` (`swift test`):**
    - Encode/decode header TCP & UDP (round-trip, endianness, invalid magic, oversized length).
-   - Fragmentasi & boundary check tepat di kelipatan 1172 byte, 1 byte, dan payload kosong.
-   - HMAC-SHA256 pairing (PIN benar, PIN salah, nonce berbeda, rate-limit 5 percobaan).
+   - Fragment & boundary check right at 1172 bytes, 1 byte, and the payload is empty.
+   - HMAC-SHA256 piering (PIN is right, PIN is wrong, no different, rate-limit 5 trials).
    - Throttling `REQUEST_IDR` (min 150 ms).
 2. **Unit Test — `android-app` (JUnit):**
-   - Parser/builder protokol byte-per-byte konsisten dengan vektor uji yang sama dengan Swift.
-   - `FrameReassembler`: perakitan fragment acak (*out-of-order*), drop frame usang, deteksi gap → pemicu `needsIdr` & `awaitingKeyframe`, pemulihan setelah keyframe utuh.
-   - Test alokasi/kapasitas buffer ketika paket korup atau `fragCount` melebihi batas (anti-OOM).
-3. **Integration / Loopback Test di Mac:**
-   - Menjalankan `mac-host` lokal, melakukan handshake autentikasi dengan client uji, memastikan `VIDEO_CONFIG` (SPS/PPS), stream H.264 Annex-B, dan `REQUEST_IDR` berjalan stabil, serta memverifikasi `CGVirtualDisplay` muncul di *System Settings → Displays* dan hilang bersih saat `SIGINT`/`SIGTERM`.
-4. **Device Test Nyata di SM-T285 (LineageOS 14.1.1):**
-   - Install APK via `adb` (hanya untuk pemasangan awal; pemakaian harian **full Wi-Fi**).
-   - Verifikasi *auto-discovery* Bonjour dan *fallback* IP manual.
-   - **Uji Latensi *Glass-to-Glass*:** buka *frame counter / stopwatch* milidetik di layar virtual Mac, foto layar Mac + tablet bersamaan untuk mengukur selisih aktual (target ~25–60 ms di 2.4 GHz dekat AP).
-   - **Uji Stabilitas 30 Menit:** memutar gerakan kursor & scroll teks, memantau suhu tablet, pemakaian RAM, *drop count*, serta mematikan/menyalakan Wi-Fi tablet untuk memastikan auto-reconnect berjalan mulus.
-   - **Review Akhir User:** verifikasi visual langsung di SM-T285 (ketajaman teks 1280×800, kenyamanan latensi, dan stabilitas reconnect).
+   - Parser/builder byte-per-byte protocol is consistent with the same test vector as Swift.
+   - `FrameReassembler`: random fragment assembly (*out-of-order*), obsolete frame drop, gap detection → trigger `needsIdr` & `awaitingKeyframe`The recovery after keyframe is intact.
+   - Test allocation/capacity buffer when package corrupt or `fragCount` exceeds limit (anti-OM).
+3. **Integration / Loopback Test on the Mac:**
+   - Run. `mac-host` local, perform a handhake authentication with client test, make sure `VIDEO_CONFIG` (SPS/PPS), H.264 Annex-B stream, and `REQUEST_IDR` stable running, and verifying `CGVirtualDisplay` appears on *System Settings → Displays* and is missing clean when `SIGINT`/`SIGTERM`.
+4. **On-device test on the SM-T285 (LineageOS 14.1.1):**
+   - Install APK via `adb` (only for initial installation; daily use **full Wi-Fi**).
+   - Verify Bonjour and IP manual.
+   - **Latency test *Glass-to-Glass*:** open (frame counter / stopwatch* milliseconds on the virtual Mac screen, the Mac + tablet screen photo together to measure the actual difference (target ~25–60 ms at 2.4 GHz near AP).
+   - **30 Minute Stability Test:** playback of text cursor & scroll motion, monitoring tablet temperature, RAM usage, *drop count*, and disabling Wi-Fi tablets to make sure auto-reconnect is running smoothly.
+   - **User End Review:** visual verification directly at SM-T285 (text sharpness 1280×800, latency comfort, and reconnect stability).
 
 ---
 
-## 8. Risiko yang Diketahui
-- **`CGVirtualDisplay` private API:** bisa berubah di update macOS mayor di masa depan. Dimodelkan terisolasi di `VirtualDisplayManager.swift` agar mudah disesuaikan tanpa menyentuh capture/encoder/jaringan.
-- **Kualitas Wi-Fi 2.4 GHz:** di ruangan dengan banyak router/Bluetooth 2.4 GHz, jitter bisa naik di atas 60 ms. Mitigasi yang disediakan: preset bitrate `1.5 Mbps`, opsi `30 fps`, dan fallback TCP jika UDP banyak drop.
-- **Kompatibilitas hardware codec LineageOS 14.1 SM-T285:** beberapa build custom ROM Exynos/Spreadtrum/Snapdragon 410 memiliki quirk pada `MediaCodec` (misalnya kebutuhan Annex-B start code pada `csd-0`/`csd-1` atau batas 30 fps di 1280×800). Mitigasi: pakai **H.264 Baseline**, sertakan SPS+PPS inline di setiap keyframe, serta auto-fallback 60 → 30 fps.
+## 8. A Known Risk
+- **`CGVirtualDisplay` private API:** could change in future macOS updates. `VirtualDisplayManager.swift` to be easily adjusted without touching the capture/encoder/link.
+- **Wi-Fi 2.4 GHz quality:** in a room with many routers/Btooth 2.4 GHz, jitter can go up over 60 ms. The mitigation provided: preset bitrate `1.5 Mbps`, option `30 fps`, and the TCP fallback if the UDP many drop.
+- **Kompatibilitas hardware codec LineageOS 14.1 SM-T285:** multiple custom build Exynos/Spreadtrum/Snapdragon 410 has quirk on `MediaCodec` (e.g. Annex-B. needs start code on `csd-0`/`csd-1` or 30 fps limit at 1280×800). Mitigation: use **H.264 Baseline**, include SPS+PS inline on each keyframe, as well as auto-fallback 60 → 30 fps.
 
 ---
 
-## 9. Catatan Implementasi & Penyimpangan dari Desain (2026-12-24)
+## 9. Note Implementation & Misdirection of Design (2026-12-24)
 
-Semua butir di bawah sudah diimplementasikan, diuji (`swift test` 43 test, `android-app/test.sh`
-23 + 5 test) dan dicoba di SM-T285 asli.
+All items below are implemented, tested (`swift test` 43 test, `android-app/test.sh`
+23 + 5 test) and tried in the original SM-T285.
 
 ### 9.1 Mac host
 
-| Desain awal | Implementasi | Alasan |
+| Start design | Implementation | Reason |
 |---|---|---|
-| `queueDepth = 1` | `queueDepth = 4` | `queueDepth` adalah ukuran pool surface, bukan antrean kirim. Dengan 1, ScreenCaptureKit kehabisan surface (satu dipegang untuk refinement, satu sedang di-encode, satu sedang dirender). Frame tetap langsung di-encode tanpa antrean. |
-| Profil Baseline | **Constrained Baseline** (fallback Baseline) + `EnableLowLatencyRateControl` + `ReferenceBufferCount = 1` | Rate control low-latency Apple Silicon menjaga ukuran frame stabil; 1 ref frame memperkecil DPB. |
-| — | SPS di-rewrite: VUI `max_num_reorder_frames = 0`, `max_dec_frame_buffering = max(1, refs)` | Petunjuk agar decoder tidak menahan frame. Decoder SM-T285 tetap menahan 1 frame (lihat 9.3). |
-| Keyframe periodik 2 detik | 10 detik + IDR on-demand (throttle 150 ms) | Keyframe 1280x800 besar (~50–100 KB) dan memicu lonjakan di Wi-Fi 2.4 GHz. Pemulihan tetap lewat `REQUEST_IDR`. |
-| Warna tidak ditentukan | BT.601 (matriks capture dan tag VUI sama) | Cocok dengan asumsi default decoder Android lama, jadi warna tidak bergeser. |
-| Grace period 15 detik | Default: layar virtual hidup selama host berjalan (`--grace-seconds N` tetap ada) | macOS 27 menahan setiap layar baru dalam `.noChoiceMade` sampai user memilih Extend/Mirror. Melepas dan membuat ulang layar akan memunculkan pertanyaan itu lagi dan memindahkan jendela. |
-| Mode tunggal non-HiDPI | Default non-HiDPI; `--hidpi` opsional | Teks lebih besar untuk yang membutuhkan. |
-| TXT `name=<hostname>` | TXT `v`, `w`, `h`; nama ada di nama layanan `RevDesk @ <nama Mac>` | Nama layanan sudah tampil di daftar tablet. |
-| — | Refinement idle: setelah 120 ms diam, frame terakhir di-encode ulang hingga 4 kali (jeda 60 ms) | Mempertajam teks yang buram saat gerakan. |
-| — | **Pengulangan frame terakhir** (`flushRepeats = 2`, ~1,25 interval frame setelah perubahan terakhir, dan 1 kali setelah tiap refinement) | Decoder SM-T285 baru mengeluarkan frame N setelah frame N+1 tiba. Tanpa ini, perubahan terakhir (ketikan, posisi kursor, keyframe pemulihan) tertahan sampai refinement ~120 ms kemudian. Hasil ukur: ~106 ms → ~20–40 ms. |
-| — | Power assertion `PreventUserIdleDisplaySleep` selama streaming | Layar Mac tidak tidur selama tablet menampilkannya. |
-| Client kedua selalu BUSY | BUSY hanya bila tablet aktif berasal dari IP lain dan berkomunikasi dalam 4 detik terakhir; IP yang sama boleh langsung mengambil alih | Reconnect tablet yang sama setelah Wi-Fi berkedip tidak perlu menunggu timeout. |
-| — | Setelah kirim gagal, P-frame tidak dikirim sampai IDR berikutnya | Tablet toh tidak bisa men-decode P-frame tanpa referensi, jadi bandwidth dialihkan ke keyframe. |
-| — | `--test-pattern`: pola sintetis tanpa layar virtual dan tanpa rekam layar | Menguji Wi-Fi, decoder dan latensi tanpa izin Screen Recording, tanpa pertanyaan Extend, dan tanpa isi layar keluar dari Mac. |
-| — | Peringatan Local Network | macOS 27 memblokir `sendto` UDP dengan `EHOSTUNREACH` bila aplikasi peluncur host tidak punya izin Local Network (TCP dan Bonjour tetap jalan). Host menulis langkah perbaikan sekali per sesi. |
-| — | Tip AWDL di banner | AWDL memicu jeda Wi-Fi periodik (RTT terukur sampai ~118 ms). |
-| — | Opsi diagnostik `--probe-display`, `--selftest-encode` | Menguji layar virtual dan encoder secara terpisah. |
+| `queueDepth = 1` | `queueDepth = 4` | `queueDepth` is the size of the pool surface, not the send line. With 1, ScreenCatureKit is out of surface (one is held for refinement, one is encoded, one is rendered). Frame remains directly encoded without queued. |
+| Profil Baseline | **Constrained Baseline** (fallback Baseline) + `EnableLowLatencyRateControl` + `ReferenceBufferCount = 1` | Rate control low-latency Apple Silicon maintains steady frame size; 1 ref frame shrinks DPB. |
+| — | Rewritten SPS: VUI `max_num_reorder_frames = 0`, `max_dec_frame_buffering = max(1, refs)` | The indication that the decoder doesn't hold the frame. SM-T285 decoders hold 1 frame (see 9.3). |
+| Periodic keyframe 2 seconds | 10 seconds + IDR on-demand (throttle 150 ms) | A large 1280x800 Keyframe (~50 -100 KB) and triggers a spike in 2.4 GHz Wi-Fi. `REQUEST_IDR`. |
+| No color specified | BT.601 (potature matrix and same VUI tag) | Matches the assumption the default decoder of the old Android, so the color doesn't shift. |
+| Grace period 15 seconds. | Default: virtual screen live as long as host runs (`--grace-seconds N` stay there) | macOS 27 holds each new screen in `.noChoiceMade` until the user chooses the Extend/mirror. Re-creating and recreating the screen will bring up that question again and move the window. |
+| Non-HIDPI single mode | Default non-HiDPI; `--hidpi` opsional | Text is bigger for the needy. |
+| TXT `name=<hostname>` | TXT `v`, `w`, `h`; name is in service name `RevDesk @ <Mac name>` | Service name has already appeared on tablet list. |
+| — | Refined idle: after 120 ms of silence, the last frame was redecoded up to 4 times (60 ms apart) | Sharpens the text in motion. |
+| — | **Repeat the last frame** (`flushRepeats = 2`, ~1.25 frame intervals after the last change and once after each refinement) | The SM-T285 decoder outputs frame N when frame N+1 arrives. Otherwise the last update (keystroke, cursor position, or recovery keyframe) waits for a refinement ~120 ms later. Measured delay dropped from ~106 ms to ~20–40 ms. |
+| — | Power assertion `PreventUserIdleDisplaySleep` during streaming | Mac screens don't sleep as long as tablets show them. |
+| Second client is always BUSY | BUSY only if the tablet is active comes from another IP and communicates in the last 4 seconds; the same IP may directly take over | Reconnect the same tablet after the blinking Wi-Fi doesn't have to wait for the timeout. |
+| — | After sending failed, P-frame was not sent until the next IDR | The tablet can't decode P-frame without reference anyway, so bandwidth is diverted to keyframe. |
+| — | `--test-pattern`: synthetic patterns without virtual screens and without screen recordings | Testing Wi-Fi, decoder and latency without Screen Recording permission, without Extend questions, and without the contents of the screen exiting the Mac. |
+| — | Local Network Warning | macOS 27 block `sendto` UDP with `EHOSTUNREACH` if the host launcher application does not have Local Network (TCP and Bonjour running). Hosts write repair steps once per session. |
+| — | AWDL tip in the banner | AWDL triggers a periodic Wi-Fi pause (RTT measured to ~118 ms). |
+| — | Diagnostic options `--probe-display`, `--selftest-encode` | Testing virtual screens and encoders separately. |
 
-### 9.2 Protokol
+### 9.2 Protocol
 
-| Desain awal | Implementasi | Alasan |
+| Start design | Implementation | Reason |
 |---|---|---|
-| Batas `length` 65.536 untuk semua pesan TCP | `TCP_VIDEO_FRAME` dibatasi `13 + maxFrameBytes` (= 1.200.141); pesan lain tetap 65.536 | Keyframe lewat TCP bisa > 64 KB. `maxFrameBytes` = 1024 fragmen × 1172 B, sama dengan batas UDP. |
-| `AUTH_FAIL` 1–3 | Ditambah `4 = RATE_LIMITED` | Tablet bisa membedakan PIN salah dari IP yang sedang di-cooldown. |
-| Heartbeat tidak ditentukan | PING setiap 1 detik, link dianggap mati setelah 4 detik tanpa data | RTT di HUD responsif dan putus cepat terdeteksi. |
+| `length` capped at 65,536 for all TCP messages | `TCP_VIDEO_FRAME` is capped at `13 + maxFrameBytes` (= 1,200,141). The other messages remain capped at 65,536. | A TCP keyframe can exceed 64 KB. `maxFrameBytes` is 1024 fragments × 1172 B, the same as the UDP limit. |
+| `AUTH_FAIL` 1–3 | Plus `4 = RATE_LIMITED` | The tablet can distinguish the wrong PIN from the IP that's down. |
+| Heartbeat not specified | PING every 1 second, the link is considered dead after 4 seconds without data | RTT in the HUD is responding and breaking up quickly detected. |
 
-### 9.3 Aplikasi Android
+### 9.3 Android Applications
 
-| Desain awal | Implementasi | Alasan |
+| Start design | Implementation | Reason |
 |---|---|---|
-| Build Gradle/AGP atau CLI | CLI SDK: `aapt2` → `javac --release 8` → **D8 9.x dari `cmdline-tools/latest`** → `zipalign` → `apksigner` | D8 8.2 dari build-tools 34 crash (NPE) pada atribut `MethodParameters` buatan javac 21+. |
-| Ikon vector | PNG mipmap (`tools/make_icons.py`) | Launcher API 25 gagal membuat badged icon dari vector. |
-| TCP fallback hanya pilihan manual | Pilihan manual + **otomatis**: `VIDEO_CONFIG` diterima tetapi tidak ada byte UDP dalam 3 detik → sambung ulang lewat TCP | Menangani blokir UDP (Local Network macOS, router) tanpa campur tangan user. |
-| `releaseOutputBuffer(idx, true)` | `releaseOutputBuffer(idx, System.nanoTime())`, hanya output terbaru | Sama-sama render segera; frame usang dilepas tanpa render. |
-| — | HUD menambah `decode … ms (tahan N)` dan menulis baris HUD ke logcat tiap 5 detik (`adb logcat -s RevDesk`) | Membedakan decoder yang menahan frame dari yang lambat; memudahkan uji panjang. |
-| — | Fallback 60 → 30 fps otomatis bila 3 kali input decoder penuh dalam 5 detik, atau bila decoder melaporkan 60 fps tidak didukung | Sesuai §6, dengan kriteria konkret. |
+| Build Gradle/AGP or CLI | CLI SDK: `aapt2` → `javac --release 8` → **D8 9.x from `cmdline-tools/latest`** → `zipalign` → `apksigner` | D8 8.2 from build-tools 34 crash (NPE) on the attribute `MethodParameters` javac 21+. |
+| Ikon vector | PNG mipmap (`tools/make_icons.py`) | Launcher API 25 failed to create badged icon of vector. |
+| TCP fallback is only a manual option | Manual options + **automatic**: `VIDEO_CONFIG` received but no UDP byte in 3 seconds → reconnect via TCP | Dealing with UDP block (Local Network macOS, router) without user interference. |
+| `releaseOutputBuffer(idx, true)` | `releaseOutputBuffer(idx, System.nanoTime())`, only the latest output | Same rendering immediately; obsolete frame unrendered. |
+| — | HUD add `decode … ms (tahan N)` and write HUD lines to logcats every 5 seconds (`adb logcat -s RevDesk`) | Different decoders that hold frames from slow; make long tests easier. |
+| — | Fallback 60 → 30 fps automatic when 3 full decoders input in 5 seconds, or if decoder reports 60 fps unsupported | In accordance with §6, with concrete criteria. |
 
-**Temuan perangkat (SM-T285, `OMX.sprd.h264.decoder`):**
-- Probe `android-app/tools/decoder-probe.sh` (1 frame per langkah) menunjukkan frame N baru keluar setelah frame N+1 masuk, ~35–60 ms kemudian dalam mode ByteBuffer.
-- Hasil itu tidak berubah oleh `level_idc` (3.0, 3.1, 4.0), oleh VUI `max_dec_frame_buffering = 1`, maupun oleh stream x264 dengan POC type 2.
-- Saat gerakan terus-menerus 60 fps di Surface, waktu antre-ke-keluar ~44–49 ms (`tahan` ~3,5).
-- Akibatnya, target ~25–60 ms *motion-to-photon* di §1 tidak tercapai dengan decoder ini. Perkiraan realistis *glass-to-glass* adalah ~70–110 ms, tergantung Wi-Fi; perlu dikonfirmasi dengan uji stopwatch (README, Checklist).
+**Device findings (SM-T285, `OMX.sprd.h264.decoder`):**
+- Probe `android-app/tools/decoder-probe.sh` (1 frame per step) shows the N frame just coming out after the N+1 frame comes in, ~35–60 ms later in ByteBuffer mode.
+- That result is not changed by `level_idc` (3.0, 3.1, 4.0), by VUI `max_dec_frame_buffering = 1`, nor by stream x264 with POC type 2.
+- During a continuous 60 fps in the Surface, time is line-to-out ~44-49 ms (`tahan` ~3.5).
+As a result, target ~25–60 ms *motion-to-photon* in §1 is not reached with this decoder. Realistic estimate (glass-to-glass* is ~70–110 ms, depending on Wi-Fi; needs to be confirmed by stopwatch test (README, Checklist).
 
-## 10. Kontrol Sentuh (2026-12-24, branch `feat/touch-input`)
+## 10 Touch Control (2026-12-24, branch `feat/touch-input`)
 
-Layar sentuh SM-T285 mengontrol Mac seperti mouse: ketuk = klik, ketuk dua kali = klik ganda, sentuh-geser = drag, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll yang mengikuti jari dengan momentum, ketuk tiga jari = HUD (lokal).
+Touch screen SM-T285 controls Mac like a mouse: knock = click, knock twice = double click, touch-shift = drag, hold or knock two fingers = right click, slide two fingers = scroll that follow fingers with momentum, tap three fingers = HUD (local).
 
-**Pembagian kerja.**
-- **Tablet** (`TouchGestures.java`, Java murni yang diuji di desktop) mengenali gerakan, karena di sanalah waktu sentuhan diketahui dengan presisi. Ia baru mengirim klik saat jari diangkat dan baru memulai drag setelah touch slop terlewati, sehingga jari kedua tidak meninggalkan klik nyasar.
-- **Host** (`InputInjector.swift`) hanya mengeksekusi perintah:
-  - `CGEvent` mouse dengan `mouseEventClickState`; jumlah klik dihitung host memakai `NSEvent.doubleClickInterval` dan jarak ≤ 24 pt (`ClickCounter`);
-  - scroll piksel kontinu dengan `scrollPhase` / `momentumPhase` seperti trackpad;
-  - `localEventsSuppressionInterval = 0`, agar trackpad Mac tidak terkunci 0,25 detik setelah setiap event.
-- Posisi dipetakan ke `CGDisplayBounds` layar virtual. Dalam mode mirror, posisi dipetakan ke layar yang dicerminkan.
+**Partition work.**
+- **Tablet** (`TouchGestures.java`, pure Java tested on the desktop) recognizes movement, because that's where the touch is known with precision, and it only sends a click when the finger is lifted and it only starts to drag after the touch slope is passed, so the second finger doesn't leave its stray click.
+- **Host** (`InputInjector.swift`) execute only commands:
+  - `CGEvent` mouse with `mouseEventClickState` ; host click count using `NSEvent.doubleClickInterval` and distance 24 pt (`ClickCounter` );
+  - scroll pixel continuum with `scrollPhase` / `momentumPhase` like trackpad;
+  - `localEventsSuppressionInterval = 0`, so that the Mac trackpad is unlocked 0.25 seconds after each event.
+- Position mapped to `CGDisplayBounds` virtual screen. In mirror mode, the position is mapped to the reflected screen.
 
-**Negosiasi dan kompatibilitas.**
-- Tablet meminta sentuh lewat bit `capabilities` di `HELLO`.
-- Host menjawab `inputState` di `AUTH_OK`:
-  - `unavailable` bila `--no-input` atau tablet tidak meminta;
-  - `dryRun` bila `--test-pattern`: sentuhan hanya dicatat di log;
-  - `needsPermission` tanpa izin Accessibility;
-  - `active` bila semua syarat terpenuhi.
-- Bila izin diberikan saat host berjalan, host (yang memeriksa tiap detik) mengirim `INPUT_STATUS active` tanpa sambung ulang.
-- Host lama mengabaikan byte capabilities dan tidak mengirim `inputState`, sehingga tablet baru menganggapnya `unavailable`. Ketuk dua kali tetap membuka HUD.
-- Tablet lama tidak mengirim capabilities, sehingga host baru tidak pernah mengirim `INPUT_STATUS` kepadanya.
+**Negotiations and compatibility.**
+- Tablet requests touch via bit `capabilities` at `HELLO`.
+- Host answers `inputState` at `AUTH_OK` :
+  - `unavailable` if `--no-input` or tablet does not ask;
+  - `dryRun` if `--test-pattern`: touch is only recorded in log;
+  - `needsPermission` without Accessibility;
+  - `active` if all conditions are met.
+- If permission is given on run hosts, hosts (who check every second) send `INPUT_STATUS active` without reconnecting.
+- The old host ignored byte capabilitys and didn't send `inputState`, so the new tablet considered it `unavailable`. Knock twice still opens the HUD.
+- The old tablet doesn't send capabilities, so the new host never sends `INPUT_STATUS` to him.
 
-**Latensi.**
-- Sentuhan memakai jalur TCP_NODELAY yang sudah ada, satu pesan 14–17 byte per sampel.
-- `View.requestUnbufferedDispatch` mematikan batching dan *resampling* sentuhan Android ke vsync. Tanpanya ada tambahan hingga 16 ms, dan posisi akhir drag diekstrapolasi beberapa piksel melewati jari.
+**Latency.**
+- Touches using existing TCP_NODEPLAY lines, a 14-to17 byte per sample message.
+- `View.requestUnbufferedDispatch` shuts down the batching and resampling the Android touch to vsync. Without it there is an extra to 16 ms, and the final position of the drag is extrapolated some pixels through the fingers.
 
-**Izin dan keamanan.**
-- Memposting event membutuhkan izin Accessibility untuk aplikasi peluncur host. Host meminta sekali per jalan via `CGRequestPostEventAccess()`.
-- Perintah sentuh hanya diterima setelah autentikasi dan hanya dari client yang memintanya.
-- Ancaman yang tetap ada sama dengan video: kanal tidak terenkripsi, dan PIN 6 digit bisa ditebak offline dari handshake yang disadap. Akibatnya kini lebih besar (kontrol Mac), maka README menyarankan `--no-input` di jaringan yang tidak dipercaya.
-- Perbaikan yang bisa dilakukan berikutnya: pertukaran kunci (mis. ECDH + PIN sebagai PAKE) dan enkripsi kanal kontrol.
+**Permission and security.**
+- Posting event requires Accessibility permission for host launcher applications. Host requests one per walk via `CGRequestPostEventAccess()`.
+- Touch command received only after authentication and only from client requested it.
+- The constant threat is the same as the video: the canal is unencrypted, and the 6-digit PIN can be predicted offline from the bugged handshake. The result is now greater ( Mac control), so README recommends `--no-input` on an untrusted network.
+- Next possible improvements: key exchange (e.g. ECDH + PIN as PAKE) and control channel encryption.
 
-**Verifikasi.**
+**Verify.**
 - Unit test:
-  - `swift test`: 53 test, termasuk `ClickCounter`, `InputMapping` dan vektor bersama payload input;
-  - `android-app/test.sh`: 24 + 6 + 19 test, termasuk loopback negosiasi sentuh dan 19 skenario gerakan (momentum, pinch, jari terangkat, cancel, dan tanpa drift pembulatan).
-- Di SM-T285, terhadap host `--test-pattern` (dry run), lewat `adb shell input` dan `tools/touch-probe.sh`:
-  - koordinat tepat 1:1;
-  - tap, klik ganda (`klik ke-2`), drag, long press, ketuk dua jari (klik kanan di titik tengah), scroll (−300 pt tepat), flick dengan momentum, dan pinch (tidak ada aksi);
-  - ketuk tiga jari membuka dan menutup HUD;
-  - tablet baru terhadap host lama: layar jalan, `sentuh: tidak didukung host`, dan ketuk dua kali tetap membuka HUD.
-- Sudah dicek: `NSEvent(cgEvent:)` membaca `wheel1 = +dy` sebagai `scrollingDeltaY` positif (konten turun searah jari), dengan fase yang benar.
-**Swipe tiga jari (2026-12-24).**
-- Tablet mengenali geser 3 jari dengan ambang `max(3 * touchSlop, 40 dp)` pada sumbu dominan, dan mengirim `INPUT_SWIPE` sekali per gerakan lalu beralih ke `IGNORING` sehingga saat jari diangkat tidak memicu HUD (`toggleHud()` tetap hanya untuk ketuk 3 jari yang diam).
-- Host (`InputInjector.swift`) memindahkan kursor ke layar tujuan (agar Mission Control / Spaces aktif di display RevDesk) lalu mengirim shortcut macOS standar via `CGEvent` dengan sumber `.hidSystemState` (`kVK_Control` ditekan terpisah sebagai event sendiri + arrow key dengan `[.maskControl, .maskNumericPad, .maskSecondaryFn]`):
-  - atas → `Ctrl+↑` (`126`, Mission Control);
-  - bawah → `Ctrl+↓` (`125`, App Exposé);
-  - kiri → `Ctrl+→` (`124`, Space kanan — searah trackpad Mac);
-  - kanan → `Ctrl+←` (`123`, Space kiri).
-- Catatan: pemetaan shortcut mengasumsikan *System Settings → Keyboard Shortcuts → Mission Control* default aktif (`32`, `33`, `79`, `81`).
+  - `swift test`: 53 tests, including `ClickCounter`, `InputMapping` and vector along load input;
+  - `android-app/test.sh` : 24 + 6 + 19 Tests, including touch-negotiating loopbacks and 19 motion scenarios (momentum, pinch, finger raised, cancel, and no drift round).
+- In SM-T285, against host `--test-pattern` (dry run), via `adb shell input` and `tools/touch-probe.sh` :
+  - coordinates exactly 1:1;
+  - Tap, double click (`second click`), drag, long press, two-finger tap (right-click at center), scroll (just 300 pt), flick with momentum, and pinch (no action);
+  - A three-finger tap opens and closes HUD;
+  - New tablets against old hosts: road screen, `touch: not supported by host`, and knock twice keep the HUD open.
+- Checked: `NSEvent(cgEvent:)` reading `wheel1 = +dy` as `scrollingDeltaY` positive (contents down fingers), with the correct phase.
+**Swipe three fingers (2026-12-24).**
+- The tablet recognizes a three-finger swipe at a threshold of `max(3 * touchSlop, 40 dp)` on the dominant axis. It sends `INPUT_SWIPE` once per gesture and switches to `IGNORING` so lifting the fingers does not toggle the HUD. `toggleHud()` still requires a stationary three-finger tap.
+- Host (`InputInjector.swift`) move the cursor to the destination screen (for Mission Control / Spaces to activate in RevDesk display) and then send standard MacOS shortcut via `CGEvent` with sources `.hidSystemState` (`kVK_Control` pressed apart as its own event + arrow key with `[.maskControl, .maskNumericPad, .maskSecondaryFn]`):
+  - → `Ctrl+↑` (`126`, Mission Control);
+  - under → `Ctrl+↓` (`125`, App Exposé);
+  - left → `Ctrl+→` (`124`, right space → trackpad Mac);
+  - Right → `Ctrl+←` (`123`, Space left).
+- Note: Shortcut mapping assumes *System Settings → Keyboard Shortcuts → Mission Control* default active (`32`, `33`, `79`, `81`).
 
-**Mode Trackpad relatif vs Mode Sentuh (2026-12-24).**
-- Tablet menyediakan dua mode yang bisa ditukar langsung dari tombol **Mode: Trackpad / Mode: Sentuh** di HUD (ketuk 3 jari), default **Trackpad**.
-- Dalam **Mode Trackpad**, sentuhan 1 jari tidak melompatkan kursor: `MSG_INPUT_MOVE_REL (0x11)` menggerakkan kursor relatif (`scale 1.25×`, bebas melintasi semua display online lalu di-clamp ke display terdekat); klik dan scroll memakai `POINTER_DOWN_HERE (3)` / `POINTER_UP_HERE (4)` dan `SCROLL_BEGAN_AT_CURSOR (7)` di posisi kursor macOS saat ini; *tap-then-drag* (jeda ≤ 280 ms) menahan tombol kiri untuk drag jendela atau blok teks.
-- Dalam **Mode Sentuh**, perilaku absolut sebelumnya tetap utuh tanpa perubahan.
+**Trackpad Mode relative vs Touch Mode (2026-12-24).**
+- Tablets provide two exchangeable modes directly from the button. **Mode: Trackpad / Mode: Touch** at HUD (knock 3 fingers), default **Trackpad**.
+- In. **Mode Trackpad**, touch 1 finger does not jump cursor: `MSG_INPUT_MOVE_REL (0x11)` moving relative cursor (`scale 1.25×`, free to cross all online display and then clamp to the nearest display); click and scroll using `POINTER_DOWN_HERE (3)` / `POINTER_UP_HERE (4)` and `SCROLL_BEGAN_AT_CURSOR (7)` at the current macOS cursor; *tap-then-drag* (gap of up to 280 ms) holds the left button for drag windows or text blocks.
+- In. **Touch Mode**, previous absolute behavior remains intact without change.
 
 **Keyboard virtual tablet (2026-12-24).**
-- Compose bar melayang di atas soft keyboard Android (`Dialog` bottom-gravity `ADJUST_RESIZE` tanpa dim + `FLAG_NOT_TOUCH_MODAL`, sementara `MainActivity` memakai `SOFT_INPUT_ADJUST_NOTHING` agar `SurfaceView` tidak berubah ukuran/bergeser di Android 7.1 `IMMERSIVE_STICKY`), dibuka dari tombol `⌨` di pojok kanan bawah dan bisa diaktifkan/dimatikan dari HUD ketuk 3 jari maupun panel sambung.
-- Teks diketik & dipratinjau dulu di tablet, lalu dikirim via `INPUT_TEXT (0x12)` saat user menekan **Kirim** (`kbdInput` langsung dikosongkan dan tidak pernah di-log maupun disimpan ke disk). Host memecah Unicode ke chunk ≤ 16 UTF-16 unit (aman untuk emoji/surrogate pair) dan mengubah `\r\n`/`\n` menjadi event `Return`. Tombol `↵` / `⌫` memakai `INPUT_KEY (0x13)`.
-- Setelah klik kiri dari tablet (bukan drag), host menunggu 90 ms lalu mengecek metadata AX elemen yang fokus (`AXRole`, `AXSubrole`, `AXEnabled`, `AXEditableAncestor` — tanpa membaca `kAXValueAttribute`). Jika elemen dapat diedit, host mengirim `SHOW_KEYBOARD (0x14)` sehingga *compose bar* terbuka otomatis saat mode keyboard aktif; tombol `⌨` tetap tersedia untuk input berbasis canvas yang tidak mengekspos metadata AX.
+- Compose bar floated over soft keyboard Android (`Dialog` bottom-gravity `ADJUST_RESIZE` without dim + `FLAG_NOT_TOUCH_MODAL`, temporary `MainActivity` using `SOFT_INPUT_ADJUST_NOTHING` order `SurfaceView` unsize/shifted on Android 7.1. `IMMERSIVE_STICKY`), open from the button `⌨` in the lower right corner and can be activated/disabled from HUD tap 3 fingers as well as dial panes.
+- Typed text & previewd first on tablet, then sent via `INPUT_TEXT (0x12)` when user presses **Send** (`kbdInput` immediately blanked and never logged nor saved to disk). Host split Unicode to chunk 16 UTF-16 units (safe for emoji/surrogate pair) and changed `\r\n`/`\n` be an event `Return`Button. `↵` / `⌫` using `INPUT_KEY (0x13)`.
+- After the left click of the tablet (not drag), the host waits 90 ms and checks the focus element AX metadata (`AXRole`, `AXSubrole`, `AXEnabled`, `AXEditableAncestor` — Without reading `kAXValueAttribute`). If elements can be edited, hosts send `SHOW_KEYBOARD (0x14)` so *compose bar* opens automatically when keyboard mode is active; keys `⌨` remains available for canva-based inputs that do not expose AX metadata.

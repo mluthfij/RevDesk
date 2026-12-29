@@ -134,9 +134,9 @@ final class ControlServer {
         listener.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
-                Log.info("Control server siap di port \(self?.port ?? 0) (Bonjour \(ProtocolConstants.serviceType))")
+                Log.info("Control server listening on port \(self?.port ?? 0) (Bonjour \(ProtocolConstants.serviceType))")
             case .failed(let error):
-                self?.onFatalError?("Control server gagal: \(error.localizedDescription)")
+                self?.onFatalError?("Control server failed: \(error.localizedDescription)")
             default:
                 break
             }
@@ -174,9 +174,9 @@ final class ControlServer {
         listener.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
-                Log.info("WebSocket tunnel listener siap di 127.0.0.1:\(wsPort) (loopback saja, tanpa Bonjour)")
+                Log.info("WebSocket tunnel listener ready at 127.0.0.1: \(wsPort) (loopback only, no Bonjour)")
             case .failed(let error):
-                self?.onFatalError?("WebSocket listener gagal: \(error.localizedDescription)")
+                self?.onFatalError?("WebSocket listener failed: \(error.localizedDescription)")
             default:
                 break
             }
@@ -189,7 +189,7 @@ final class ControlServer {
     func stop() {
         queue.sync {
             if let active { send(.disconnect, to: active) }
-            for client in Array(connections.values) { close(client, reason: "host berhenti", notify: false) }
+            for client in Array(connections.values) { close(client, reason: "host stopped", notify: false) }
             heartbeat?.cancel()
             heartbeat = nil
             wsListener?.cancel()
@@ -339,13 +339,13 @@ final class ControlServer {
         connection.stateUpdateHandler = { [weak self, weak client] state in
             guard let self, let client else { return }
             switch state {
-            case .failed(let error): self.close(client, reason: "koneksi gagal: \(error.localizedDescription)")
-            case .cancelled: self.close(client, reason: "koneksi ditutup")
+            case .failed(let error): self.close(client, reason: "connection failed: \(error.localizedDescription)")
+            case .cancelled: self.close(client, reason: "connection closed")
             default: break
             }
         }
         connection.start(queue: queue)
-        Log.info("Tablet terhubung dari \(client.ip)\(isWebSocket ? " (WSS tunnel)" : ""), menunggu autentikasi…")
+        Log.info("Tablet is connected from \(client.ip) \(isWebSocket ? " (WSS tunnel)" : ""), awaiting authentication…")
         receive(client)
     }
 
@@ -359,8 +359,8 @@ final class ControlServer {
                     case .binary:
                         if let data, !data.isEmpty {
                             guard client.buffer.count + data.count <= TunnelConfig.maxWebSocketMessageBytes else {
-                                Log.warn("Menutup koneksi WS \(client.ip): buffer melewati batas 2 MB.")
-                                self.close(client, reason: "pesan terlalu besar")
+                                Log.warn("Closing WS connection \(client.ip) : buffer over 2 MB limit.")
+                                self.close(client, reason: "message too large")
                                 return
                             }
                             client.buffer.append(data)
@@ -371,15 +371,15 @@ final class ControlServer {
                         // autoReplyPing answers pings automatically; keep payloads out of the TM decoder.
                         break
                     case .close:
-                        self.close(client, reason: "tablet menutup koneksi")
+                        self.close(client, reason: "tablet closed the connection")
                         return
                     case .text:
-                        Log.warn("Menutup koneksi WS \(client.ip): frame teks tidak didukung.")
-                        self.close(client, reason: "frame teks tidak didukung")
+                        Log.warn("Closing WS connection \(client.ip) : unsupported text frame.")
+                        self.close(client, reason: "unsupported text frame")
                         return
                     default:
-                        Log.warn("Menutup koneksi WS \(client.ip): opcode \(metadata.opcode) tidak didukung.")
-                        self.close(client, reason: "opcode WebSocket tidak didukung")
+                        Log.warn("Closing WS \(client.ip) connection: opcode \(metadata.opcode) not supported.")
+                        self.close(client, reason: "unsupported WebSocket opcode")
                         return
                     }
                 }
@@ -387,11 +387,11 @@ final class ControlServer {
                 // For NWProtocolWebSocket, `isComplete` marks one logical WS message (not EOF).
                 // Connection closure arrives as opcode == .close, non-nil `error`, or a final empty context.
                 if let error {
-                    self.close(client, reason: "error jaringan: \(error.localizedDescription)")
+                    self.close(client, reason: "network error: \(error.localizedDescription)")
                     return
                 }
                 if isComplete && metadata == nil && (data == nil || data?.isEmpty == true) && context?.isFinal == true {
-                    self.close(client, reason: "tablet menutup koneksi")
+                    self.close(client, reason: "tablet closed the connection")
                     return
                 }
                 self.receive(client)
@@ -407,7 +407,7 @@ final class ControlServer {
             }
             if client.closed { return }
             if isComplete || error != nil {
-                self.close(client, reason: error.map { "error jaringan: \($0.localizedDescription)" } ?? "tablet menutup koneksi")
+                self.close(client, reason: error.map { "network error: \($0.localizedDescription)" } ?? "tablet closed the connection")
                 return
             }
             self.receive(client)
@@ -421,18 +421,18 @@ final class ControlServer {
                 if client.buffer.count >= 4,
                    let type = ControlMessageType(rawValue: client.buffer[client.buffer.startIndex + 3]),
                    !Self.fromClient.contains(type) {
-                    throw ProtocolError.invalidValue("type \(type) tidak boleh dari tablet")
+                    throw ProtocolError.invalidValue("type \(type) must not be from tablet")
                 }
                 guard let (frame, consumed) = try ControlFrame.decode(from: client.buffer) else { return }
                 client.buffer.removeFirst(consumed)
                 try handle(frame, from: client)
             }
         } catch ProtocolError.unsupportedVersion(let version) {
-            Log.warn("Tablet \(client.ip) memakai protokol v\(version); host memakai v\(ProtocolConstants.version).")
+            Log.warn("Tablet \(client.ip) uses protocol v \(version) ; host uses v \(ProtocolConstants.version).")
             fail(client, .badVersion)
         } catch {
-            Log.warn("Pesan tidak valid dari \(client.ip): \(error)")
-            close(client, reason: "pesan tidak valid")
+            Log.warn("Invalid message from \(client.ip) : \(error)")
+            close(client, reason: "invalid message")
         }
     }
 
@@ -443,14 +443,14 @@ final class ControlServer {
         case (.awaitingHello, .hello):
             let hello = try HelloPayload.decode(frame.payload)
             if activeLimiter.isBlocked(ip: client.ip, nowMs: Self.nowMs()) {
-                Log.warn("Tablet \(client.ip) diblokir sementara (terlalu banyak kunci salah).")
+                Log.warn("The \(client.ip) tablet is temporarily blocked (too many wrong keys).")
                 return fail(client, .rateLimited)
             }
             // Another live tablet keeps the slot. The same address reconnecting (Wi-Fi blip, app
             // restart) may take over at once; it still has to prove the secret.
             if let active, active !== client, active.ip != client.ip,
                Self.now() &- active.lastInboundNs < activePolicy.staleAfterNs {
-                Log.warn("Menolak \(client.ip): sudah ada tablet aktif (\(active.ip)).")
+                Log.warn("Rejecting \(client.ip) : active tablet already exists (\(active.ip)).")
                 return fail(client, .busy)
             }
             let nonce = PairingCrypto.generateNonce32()
@@ -479,7 +479,7 @@ final class ControlServer {
                         let key = DevicePairing.deriveDeviceKey(
                             secret: pin, nonce: nonce, deviceId: identity.deviceId, hostId: pairing.hostId)
                         pairing.remember(deviceId: identity.deviceId, name: identity.name, key: key)
-                        Log.info("Perangkat baru disimpan: \(identity.name).")
+                        Log.info("New device saved: \(identity.name).")
                         pairingStatus = .newlyPaired
                     } else {
                         pairingStatus = .notSaved
@@ -487,22 +487,22 @@ final class ControlServer {
                 }
                 if pairingStatus == nil {
                     activeLimiter.recordFailure(ip: client.ip, nowMs: Self.nowMs())
-                    Log.warn("Kunci pairing salah dari \(client.ip) (\(identity.name)).")
+                    Log.warn("Invalid pairing key from \(client.ip) (\(identity.name)).")
                     return fail(client, .badPin)
                 }
             } else {
                 guard PairingCrypto.verifyProof(pin: pin, nonce: nonce, proof: frame.payload) else {
                     activeLimiter.recordFailure(ip: client.ip, nowMs: Self.nowMs())
-                    Log.warn("Kunci pairing salah dari \(client.ip).")
+                    Log.warn("Invalid pairing key from \(client.ip).")
                     return fail(client, .badPin)
                 }
             }
             request.connectionKind = Self.connectionKind(ip: client.ip, viaTunnel: client.isWebSocket)
             activeLimiter.recordSuccess(ip: client.ip)
             if let previous = active, previous !== client {
-                close(previous, reason: "digantikan koneksi baru")
+                close(previous, reason: "replaced by a new connection")
             }
-            guard let delegate else { return close(client, reason: "host belum siap") }
+            guard let delegate else { return close(client, reason: "host not ready") }
             let stream = delegate.controlServer(self, negotiate: request)
             let sessionId = PairingCrypto.generateSessionId()
             client.state = .authenticated(sessionId: sessionId)
@@ -666,10 +666,10 @@ final class ControlServer {
             break
 
         case (_, .disconnect):
-            close(client, reason: "tablet memutuskan koneksi")
+            close(client, reason: "tablet disconnected")
 
         default:
-            throw ProtocolError.invalidValue("\(frame.type) tidak sah pada tahap ini")
+            throw ProtocolError.invalidValue("Invalid \(frame.type) at this stage")
         }
     }
 
@@ -694,7 +694,7 @@ final class ControlServer {
 
     private func fail(_ client: ClientConnection, _ reason: AuthFailReason) {
         sendBytes(ControlFrame(type: .authFail, payload: Data([reason.rawValue])).encode(), to: client) { [weak self] _ in
-            self?.queue.asyncAfter(deadline: .now() + 0.2) { self?.close(client, reason: "autentikasi ditolak") }
+            self?.queue.asyncAfter(deadline: .now() + 0.2) { self?.close(client, reason: "authentication denied") }
         }
         client.state = .rejected
     }
@@ -707,7 +707,7 @@ final class ControlServer {
         connections[ObjectIdentifier(client)] = nil
         if active === client {
             setActive(nil)
-            Log.info("Sesi tablet \(client.ip) berakhir: \(reason)")
+            Log.info("Tablet session from \(client.ip) ended: \(reason)")
             if notify, let sessionId = client.sessionId {
                 delegate?.controlServer(self, sessionDidEnd: sessionId, reason: reason)
             }
@@ -718,7 +718,7 @@ final class ControlServer {
     func revoke(deviceIdHex: String) {
         queue.async { [self] in
             guard let active, let id = active.deviceIdHex, id == deviceIdHex else { return }
-            close(active, reason: "perangkat dihapus dari daftar")
+            close(active, reason: "device deleted from list")
         }
     }
 
@@ -753,7 +753,7 @@ final class ControlServer {
             let seconds = activePolicy.staleAfterNs / 1_000_000_000
             if client === active {
                 if now &- client.lastInboundNs > activePolicy.staleAfterNs {
-                    close(client, reason: "timeout (tidak ada heartbeat \(seconds) detik)")
+                    close(client, reason: "timeout (no heartbeat for \(seconds) seconds)")
                 }
             } else if now &- client.createdNs > activePolicy.handshakeTimeoutNs {
                 close(client, reason: "handshake timeout")

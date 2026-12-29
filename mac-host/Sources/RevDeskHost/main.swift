@@ -34,40 +34,40 @@ struct CLIOptions {
     var lockTestSeconds = LockTest.defaultSeconds
 
     static let usage = """
-        revdesk-host — jadikan tablet Android (SM-T285) layar kedua MacBook lewat Wi-Fi
+        revdesk-host — use an Android tablet (SM-T285) as a second MacBook screen over Wi-Fi
 
-        Pemakaian: revdesk-host [opsi]
+        Usage: revdesk-host [options]
 
-          --port N             port TCP kontrol (default \(ProtocolConstants.defaultPort))
-          --width N --height N resolusi layar virtual (default 1280x800, sama dengan panel SM-T285)
-          --fps 15|30|60       fps default bila tablet tidak meminta (default 60; 30 pada --remote/--tunnel)
-          --bitrate KBPS       bitrate default 500–6000 (default 2500; 1000 pada --remote/--tunnel)
-          --remote-access      izinkan tablet tersimpan membuka file Home & terminal Mac (halaman File & Terminal)
-          --remote-root DIR    folder yang dilihat file manager tablet (default: Home; untuk uji)
-          --no-clipboard       jangan taruh teks yang disalin di tablet ke clipboard Mac
-          --mirror             tablet langsung menampilkan salinan layar Mac (tanpa memilih Extend/Share di macOS)
-          --hidpi              mode Retina: tampilan "seperti" width/2 x height/2, teks lebih besar & tajam
-          --grace-seconds N    lepas layar virtual N detik setelah tablet putus (default: tetap ada selama host jalan)
-          --pin NNNNNN         PIN tetap 6 digit (default: acak setiap start; dilarang saat mode tunnel aktif)
-          --secret TEKS        kunci pairing >= 12 karakter (atau set env REVDESK_SECRET agar tidak tampil di ps)
-          --remote             optimasi lintas jaringan/VPN (timeout 12 dtk, rate limit ketat, default 30 fps / 1000 kbps)
-          --tunnel             jalankan Cloudflare Quick Tunnel (trycloudflare.com, wss:// ke 127.0.0.1:<tunnel-port>)
-          --tunnel-name NAMA   jalankan Cloudflare Named Tunnel dari ~/.cloudflared/config.yml
-          --tunnel-token-env   jalankan Cloudflare Named Tunnel memakai env CLOUDFLARED_TUNNEL_TOKEN
-          --tunnel-port N      port WebSocket loopback lokal untuk cloudflared (default: port + 1)
-          --tunnel-url URL     tampilkan URL wss:// manual bila cloudflared dijalankan terpisah
-          --usb                aktifkan jembatan kabel USB (adb reverse tcp:<port> tcp:<port>)
-          --usb-serial SERIAL  pilih serial adb tertentu bila lebih dari 1 perangkat terhubung
-          --name TEKS          nama Bonjour (default: "RevDesk @ <nama Mac>")
-          --no-input           tablet hanya menampilkan layar; sentuhan tidak mengontrol Mac
-          --mic                minta mic tablet dan putar ke input 'RevDesk Mic' (driver harus terpasang)
-          --verbose            log debug
-          --test-pattern       kirim pola bergerak sintetis (tanpa layar virtual, tanpa rekam layar):
-                               uji Wi-Fi, decoder dan latensi tablet
-          --probe-display      uji layar virtual saja, lalu keluar (--probe-seconds N, default 60)
-          --selftest-encode F  encode frame sintetis ke file Annex-B F (cek encoder), lalu keluar
-          --lock-test          uji kunci keyboard/trackpad Mac tanpa tablet, maks \(LockTest.maxSeconds) detik
-                               (--lock-seconds N, default \(LockTest.defaultSeconds)); buka dengan Ctrl+C atau 5 klik cepat
+          --port N             TCP control port (default \(ProtocolConstants.defaultPort))
+          --width N --height N virtual display resolution (default 1280x800, matching the SM-T285)
+          --fps 15|30|60       frame rate if the tablet does not request one (default 60; 30 with --remote/--tunnel)
+          --bitrate KBPS       bitrate from 500 to 6000 kbps (default 2500; 1000 with --remote/--tunnel)
+          --remote-access      allow paired tablets to access Mac Home files and Terminal (File & Terminal page)
+          --remote-root DIR    root folder shown in the tablet file manager (default: Home; for testing)
+          --no-clipboard       disable copying text from the tablet to the Mac clipboard
+          --mirror             mirror the Mac screen automatically, without choosing Extend or Share in macOS
+          --hidpi              Retina mode: looks like width/2 x height/2, with larger, sharper text
+          --grace-seconds N    release the virtual display N seconds after disconnect (default: keep it while the host is running)
+          --pin NNNNNN         fixed 6-digit PIN (default: random on each start; unavailable in tunnel mode)
+          --secret TEXT        pairing key of at least 12 characters (set REVDESK_SECRET to keep it out of the process list)
+          --remote             optimize for VPN and cross-network access (12 s timeout, strict rate limit, default 30 fps / 1000 kbps)
+          --tunnel             run a Cloudflare Quick Tunnel (trycloudflare.com, wss:// to 127.0.0.1:<tunnel-port>)
+          --tunnel-name NAME   run a Cloudflare Named Tunnel from ~/.cloudflared/config.yml
+          --tunnel-token-env   run a Cloudflare Named Tunnel using CLOUDFLARED_TUNNEL_TOKEN
+          --tunnel-port N      local loopback WebSocket port for cloudflared (default: port + 1)
+          --tunnel-url URL     show a wss:// URL for a separately managed cloudflared process
+          --usb                enable the USB cable bridge (adb reverse tcp:<port> tcp:<port>)
+          --usb-serial SERIAL  select an adb device by serial number if multiple devices are connected
+          --name TEXT          Bonjour service name (default: "RevDesk @ <Mac name>")
+          --no-input           show the display on the tablet without touch control
+          --mic                request the tablet microphone and route it to 'RevDesk Mic' (requires driver)
+          --verbose            enable debug logging
+          --test-pattern       send a synthetic moving pattern (no virtual display or screen recording):
+                               test Wi-Fi, decoding and tablet latency
+          --probe-display      test only the virtual display and exit (--probe-seconds N, default 60)
+          --selftest-encode F  encode synthetic frames to Annex B file F to test the encoder, then exit
+          --lock-test          test the Mac keyboard and trackpad lock without a tablet for up to \(LockTest.maxSeconds) seconds
+                               (--lock-seconds N, default \(LockTest.defaultSeconds)); unlock with Ctrl+C or 5 quick clicks
           --help
         """
 
@@ -78,12 +78,12 @@ struct CLIOptions {
         var iterator = arguments.dropFirst().makeIterator()
 
         func value(_ flag: String) throws -> String {
-            guard let next = iterator.next() else { throw CLIError("\(flag) butuh nilai") }
+            guard let next = iterator.next() else { throw CLIError("\(flag) requires a value") }
             return next
         }
         func integer(_ flag: String, _ range: ClosedRange<Int>) throws -> Int {
             let raw = try value(flag)
-            guard let number = Int(raw), range.contains(number) else { throw CLIError("\(flag) harus \(range.lowerBound)…\(range.upperBound), bukan \(raw)") }
+            guard let number = Int(raw), range.contains(number) else { throw CLIError("\(flag) must be in the range \(range.lowerBound)…\(range.upperBound) (got \(raw))") }
             return number
         }
 
@@ -94,7 +94,7 @@ struct CLIOptions {
             case "--height": options.height = try integer(argument, ProtocolConstants.heightRange)
             case "--fps":
                 options.fps = try integer(argument, 15...60)
-                guard ProtocolConstants.validFps.contains(options.fps) else { throw CLIError("--fps harus 15, 30, atau 60") }
+                guard ProtocolConstants.validFps.contains(options.fps) else { throw CLIError("--fps must be 15, 30, or 60") }
                 fpsExplicit = true
             case "--bitrate":
                 options.bitrateKbps = try integer(argument, ProtocolConstants.bitrateRangeKbps)
@@ -102,33 +102,33 @@ struct CLIOptions {
             case "--grace-seconds": options.graceSeconds = try integer(argument, -1...86_400)
             case "--pin":
                 let pin = try value(argument)
-                guard PairingCrypto.isValidPin(pin) else { throw CLIError("--pin harus tepat 6 digit angka") }
+                guard PairingCrypto.isValidPin(pin) else { throw CLIError("--pin must be exactly 6 digits") }
                 options.pin = pin
             case "--secret":
                 let secret = try value(argument)
                 guard PairingCrypto.isValidSecret(secret) else {
-                    throw CLIError("--secret harus PIN 6 digit atau passphrase 12–128 karakter tanpa karakter kontrol")
+                    throw CLIError("--secret must be a 6-digit PIN or a 12–128 character passphrase without control characters")
                 }
                 options.pin = secret
             case "--remote":
                 options.remoteMode = true
             case "--tunnel":
-                guard options.tunnelMode == .off else { throw CLIError("pilih satu mode tunnel saja") }
+                guard options.tunnelMode == .off else { throw CLIError("Select only one tunnel mode") }
                 options.tunnelMode = .quick
             case "--tunnel-name":
-                guard options.tunnelMode == .off else { throw CLIError("pilih satu mode tunnel saja") }
+                guard options.tunnelMode == .off else { throw CLIError("Select only one tunnel mode") }
                 options.tunnelMode = .namedConfig(name: try value(argument))
             case "--tunnel-token-env":
-                guard options.tunnelMode == .off else { throw CLIError("pilih satu mode tunnel saja") }
+                guard options.tunnelMode == .off else { throw CLIError("Select only one tunnel mode") }
                 options.tunnelMode = .namedToken
             case "--tunnel-port":
                 options.tunnelPort = UInt16(try integer(argument, 1_024...65_535))
             case "--tunnel-url":
                 let raw = try value(argument)
                 guard let endpoint = TunnelConfig.parseTunnelUrl(raw) else {
-                    throw CLIError("--tunnel-url harus URL wss:// yang valid")
+                    throw CLIError("--tunnel-url must be a valid wss:// URL")
                 }
-                guard options.tunnelMode == .off else { throw CLIError("pilih satu mode tunnel saja") }
+                guard options.tunnelMode == .off else { throw CLIError("Select only one tunnel mode") }
                 options.tunnelMode = .manual(url: endpoint.urlString)
                 options.tunnelUrl = endpoint.urlString
             case "--usb":
@@ -157,26 +157,26 @@ struct CLIOptions {
                 print(usage)
                 exit(0)
             default:
-                throw CLIError("opsi tidak dikenal: \(argument)")
+                throw CLIError("Unknown option: \(argument)")
             }
         }
         if options.tunnelMode != .off {
             options.remoteMode = true
             if let explicitPin = options.pin, PairingCrypto.isValidPin(explicitPin) {
-                throw CLIError("--pin 6 digit tidak boleh dipakai bersama tunnel; gunakan --secret / REVDESK_SECRET >= 12 karakter atau biarkan dibuat otomatis.")
+                throw CLIError("A 6-digit --pin is unavailable in tunnel mode. Use --secret or REVDESK_SECRET with at least 12 characters, or let RevDesk generate a passphrase.")
             }
             let resolvedWsPort = options.tunnelPort ?? TunnelConfig.defaultTunnelPort(for: options.port)
             guard resolvedWsPort != options.port else {
-                throw CLIError("--tunnel-port harus berbeda dari --port kontrol")
+                throw CLIError("--tunnel-port must differ from the control --port")
             }
         }
         if options.remoteMode {
             if !fpsExplicit { options.fps = 30 }
             if !bitrateExplicit { options.bitrateKbps = 1_000 }
         }
-        guard options.width % 2 == 0, options.height % 2 == 0 else { throw CLIError("--width/--height harus genap") }
+        guard options.width % 2 == 0, options.height % 2 == 0 else { throw CLIError("--width and --height must be even") }
         if options.hiDPI, options.width % 4 != 0 || options.height % 4 != 0 {
-            throw CLIError("--hidpi butuh width/height kelipatan 4")
+            throw CLIError("--hidpi requires width and height to be multiples of 4")
         }
         return options
     }
@@ -214,25 +214,25 @@ if options.probeDisplay {
         do {
             manager.rememberOwnModes()
             let displayID = try manager.start()
-            Log.info("Layar virtual dibuat: displayID=\(displayID). Jika macOS bertanya cara memakai 'RevDesk SM-T285', pilih Extend/Perluas atau Share entire screen.")
+            Log.info("Virtual display created: displayID=\(displayID). If macOS asks how to use 'RevDesk SM-T285', choose Extend or Share entire screen.")
             var mirrored = false
-            manager.waitUntilOnline(onReminder: { Log.info("Masih menunggu pilihan Extend atau Share entire screen di macOS…") },
+            manager.waitUntilOnline(onReminder: { Log.info("Waiting for Extend or Share entire screen in macOS…") },
                                     whileOffline: {
                 guard options.mirror, !mirrored else { return }
                 mirrored = manager.mirrorMac()
-                if mirrored { Log.info("Mirror otomatis diterapkan.") }
+                if mirrored { Log.info("Automatic mirroring applied.") }
             }) { online in
                 guard online else { return }
                 manager.reconcile(firstLook: true)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     Log.info("Online. \(manager.describe(manager.reconcile(firstLook: false)))")
                     manager.stop()
-                    Log.info("Layar virtual dilepas.")
+                    Log.info("Virtual display released.")
                     exit(0)
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + options.probeSeconds) {
-                Log.warn("Layar belum dipakai setelah \(Int(options.probeSeconds)) detik (Extend atau Share entire screen belum dipilih di macOS).")
+                Log.warn("Display still unused after \(Int(options.probeSeconds)) seconds. Choose Extend or Share entire screen in macOS.")
                 manager.stop()
                 exit(2)
             }
@@ -262,8 +262,8 @@ if let cliPin = options.pin {
     guard valid else {
         fputs(
             tunnelActive
-                ? "Error: REVDESK_SECRET untuk tunnel harus passphrase 12–128 karakter (bukan PIN 6 digit)\n"
-                : "Error: REVDESK_SECRET harus PIN 6 digit atau passphrase 12–128 karakter tanpa karakter kontrol\n",
+                ? "Error: REVDESK_SECRET must be a 12–128 character passphrase for tunnel mode.\n"
+                : "Error: REVDESK_SECRET must be a 6-digit PIN or a 12–128 character passphrase without control characters.\n",
             stderr)
         exit(64)
     }
@@ -273,7 +273,7 @@ if let cliPin = options.pin {
 }
 let tunnelToken = ProcessInfo.processInfo.environment["CLOUDFLARED_TUNNEL_TOKEN"]
 if case .namedToken = options.tunnelMode, (tunnelToken ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-    fputs("Error: CLOUDFLARED_TUNNEL_TOKEN belum diisi untuk --tunnel-token-env\n", stderr)
+    fputs("Error: set CLOUDFLARED_TUNNEL_TOKEN to use --tunnel-token-env.\n", stderr)
     exit(64)
 }
 let autoGeneratedTunnelSecret = tunnelActive && resolvedSecret == nil
@@ -299,63 +299,63 @@ hostConfig.remoteAccessEnabled = options.remoteAccess
 hostConfig.clipboardFromTabletEnabled = options.clipboard
 hostConfig.remoteRoot = options.remoteRoot.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
 if options.micEnabled && MicDriver.device(uid: MicDriver.feedUID) == nil {
-    Log.warn("--mic: driver 'RevDesk Mic' belum terpasang (pasang dari menu RevDesk, atau mac-host/Drivers/RevDeskMic).")
+    Log.warn("--mic: the 'RevDesk Mic' driver is missing. Install it from the RevDesk menu or from mac-host/Drivers/RevDeskMic.")
 }
 let session = HostSession(config: hostConfig)
 
 let touchLine: String
 if !options.inputEnabled {
-    touchLine = "mati (--no-input): tablet hanya menampilkan layar"
+    touchLine = "off (--no-input): the tablet shows the display only"
 } else if options.testPattern {
-    touchLine = "mode uji: gerakan tablet hanya dicatat di log"
+    touchLine = "test mode: tablet input is logged only"
 } else if InputInjector.isPermitted {
-    touchLine = "siap: ketuk = klik, tahan = klik kanan, dua jari = scroll"
+    touchLine = "ready: tap to click, hold to right-click, two fingers to scroll"
 } else {
-    touchLine = "perlu izin Accessibility untuk aplikasi terminal ini (diminta saat tablet tersambung)"
+    touchLine = "Accessibility permission required for this terminal app (requested when the tablet connects)"
 }
 
 let addresses = NetworkInfo.lanAddresses()
 let vpnAddresses = NetworkInfo.vpnAddresses()
 let vpnLine = vpnAddresses.isEmpty
-    ? "(tidak ada VPN/ZeroTier/WireGuard aktif)"
+    ? "(no active VPN/ZeroTier/WireGuard)"
     : vpnAddresses.map { "\($0.isIPv6 ? "[\($0.address)]" : $0.address) (\($0.name))" }.joined(separator: ", ")
 let tunnelLine: String
 switch options.tunnelMode {
-case .off: tunnelLine = "(mati)"
+case .off: tunnelLine = "(off)"
 case .quick:
-    tunnelLine = tunnelRelay.map { "\($0.url) (relay tetap) -> Cloudflare Quick Tunnel -> 127.0.0.1:\(resolvedTunnelPort ?? 0)" }
-        ?? "Cloudflare Quick Tunnel -> 127.0.0.1:\(resolvedTunnelPort ?? 0) (URL dicetak saat siap)"
+    tunnelLine = tunnelRelay.map { "\($0.url) (fixed relay) -> Cloudflare Quick Tunnel -> 127.0.0.1:\(resolvedTunnelPort ?? 0)" }
+        ?? "Cloudflare Quick Tunnel -> 127.0.0.1:\(resolvedTunnelPort ?? 0) (prints the URL when ready)"
 case .namedToken: tunnelLine = "Cloudflare Named Tunnel (token env) -> 127.0.0.1:\(resolvedTunnelPort ?? 0)"
 case .namedConfig(let name): tunnelLine = "Cloudflare Named Tunnel '\(name)' -> 127.0.0.1:\(resolvedTunnelPort ?? 0)"
 case .manual(let url): tunnelLine = "\(url) -> 127.0.0.1:\(resolvedTunnelPort ?? 0)"
 }
 let usbLine = options.usbEnabled
-    ? "aktif (adb reverse tcp:\(options.port) -> 127.0.0.1:\(options.port)\(options.usbSerial.map { ", serial \($0)" } ?? ""))"
-    : "(mati)"
-let pairingLine = isCustomPassphrase ? "(passphrase kustom dari --secret/REVDESK_SECRET)" : pin
+    ? "on (adb reverse tcp:\(options.port) -> 127.0.0.1:\(options.port)\(options.usbSerial.map { ", serial \($0)" } ?? ""))"
+    : "(off)"
+let pairingLine = isCustomPassphrase ? "(custom passphrase from --secret/REVDESK_SECRET)" : pin
 let securityLine = tunnelActive
-    ? "jalur tunnel WSS dienkripsi TLS Cloudflare; LAN langsung tetap tanpa enkripsi."
-    : "video/audio\(options.inputEnabled ? " dan sentuhan" : "") tidak dienkripsi oleh RevDesk — wajib lewat ZeroTier/WireGuard/tunnel saat di luar LAN."
+    ? "Cloudflare TLS encrypts the WSS tunnel. Direct LAN traffic remains unencrypted."
+    : "RevDesk sends video/audio\(options.inputEnabled ? " and touch input" : "") without encryption. Use ZeroTier, WireGuard, or a tunnel outside the LAN."
 print("""
 
-    ┌─ RevDesk host (protokol v\(ProtocolConstants.version)) — layar kedua SM-T285 lewat Wi-Fi
-    │  Alamat LAN : \(addresses.isEmpty ? "(tidak ada jaringan LAN aktif)" : addresses.map { "\($0.address) (\($0.name))" }.joined(separator: ", "))
-    │  Alamat VPN : \(vpnLine)
+    ┌─ RevDesk host (protocol v\(ProtocolConstants.version)) — SM-T285 second display over Wi-Fi
+    │  LAN address: \(addresses.isEmpty ? "(no active LAN network)" : addresses.map { "\($0.address) (\($0.name))" }.joined(separator: ", "))
+    │  VPN address : \(vpnLine)
     │  Tunnel WSS : \(tunnelLine)
-    │  Kabel USB  : \(usbLine)
+    │  USB cable  : \(usbLine)
     │  Port       : \(options.port)   Bonjour: "\(serviceName)"
-    │  Mode       : \(tunnelActive ? "TUNNEL WSS / WAN (TCP-only, timeout 12 dtk, rate limit ketat)" : (options.remoteMode ? "REMOTE / WAN (timeout 12 dtk, rate limit ketat)" : "LAN"))
+    │  Mode       : \(tunnelActive ? "TUNNEL WSS / WAN (TCP-only, 12 s timeout, strict rate limit)" : (options.remoteMode ? "REMOTE / WAN (12 s timeout, strict rate limit)" : "LAN"))
     │  Pairing    : \(pairingLine)
-    │  Layar      : \(options.testPattern ? "TEST PATTERN " : "")\(options.width)x\(options.height)\(options.hiDPI ? " HiDPI" : "") @ 60 Hz, default \(options.fps) fps / \(options.bitrateKbps) kbps
-    │  Sentuhan   : \(touchLine)
+    │  Display    : \(options.testPattern ? "TEST PATTERN " : "")\(options.width)x\(options.height)\(options.hiDPI ? " HiDPI" : "") @ 60 Hz, default \(options.fps) fps / \(options.bitrateKbps) kbps
+    │  Touch      : \(touchLine)
     │  Keamanan   : \(securityLine)
-    │  Izin macOS : Screen Recording + Local Network\(options.inputEnabled ? " + Accessibility" : "") untuk aplikasi terminal ini.
-    └─ Ctrl+C untuk berhenti.
+    │  Permissions: Screen Recording + Local Network\(options.inputEnabled ? " + Accessibility" : "") for this terminal app.
+    └─ Press Ctrl+C to stop.
 
     """)
 if NetworkInfo.isAwdlActive {
-    Log.info("Tip latensi: AWDL (AirDrop/Handoff) aktif dan bisa memicu lag Wi-Fi periodik. "
-        + "Matikan sementara: sudo ifconfig awdl0 down (aktif lagi otomatis saat AirDrop dipakai).")
+    Log.info("Latency tip: AWDL (AirDrop/Handoff) is active and may cause periodic Wi-Fi lag. "
+        + "Temporarily disable it with sudo ifconfig awdl0 down. AirDrop re-enables it automatically.")
 }
 
 signal(SIGINT, SIG_IGN)
@@ -364,9 +364,9 @@ var signalSources = [DispatchSourceSignal]()
 for signalNumber in [SIGINT, SIGTERM] {
     let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
     source.setEventHandler {
-        Log.info("Berhenti…")
+        Log.info("Stopping…")
         session.shutdown {
-            Log.info("Layar virtual dilepas. Sampai jumpa.")
+            Log.info("Virtual display released.")
             exit(0)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }  // never hang on shutdown
@@ -379,7 +379,7 @@ DispatchQueue.main.async {
     do {
         try session.start()
     } catch {
-        Log.error("Gagal memulai: \(error.localizedDescription)")
+        Log.error("Failed to start: \(error.localizedDescription)")
         exit(1)
     }
 }

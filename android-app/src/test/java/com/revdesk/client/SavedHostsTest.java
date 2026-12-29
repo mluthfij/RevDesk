@@ -29,17 +29,17 @@ public final class SavedHostsTest {
 
     static void roundTrip() {
         List<SavedHostsStore.Entry> list = new ArrayList<>();
-        list.add(new SavedHostsStore.Entry("Mac\tRumah\n1", "[fd00::1]", 47910, true));
-        list.add(new SavedHostsStore.Entry("Kantor", "192.168.10.7", 48000, false));
+        list.add(new SavedHostsStore.Entry("Home\tMac\n1", "[fd00::1]", 47910, true));
+        list.add(new SavedHostsStore.Entry("Office", "192.168.10.7", 48000, false));
         String serialized = SavedHostsStore.serialize(list);
         check(!serialized.contains("\t") || serialized.split("\n").length == 2, "one record per line");
         List<SavedHostsStore.Entry> parsed = SavedHostsStore.deserialize(serialized);
         assertEq(parsed.size(), 2, "size");
-        assertEq(parsed.get(0).label, "Mac Rumah 1", "control chars sanitized");
+        assertEq(parsed.get(0).label, "Home Mac 1", "control chars sanitized");
         assertEq(parsed.get(0).host, "fd00::1", "IPv6 brackets stripped");
         assertEq(parsed.get(0).port, 47910, "port");
         check(parsed.get(0).remotePreset, "remotePreset preserved");
-        assertEq(parsed.get(1).label, "Kantor", "second label");
+        assertEq(parsed.get(1).label, "Office", "second label");
         check(!parsed.get(1).remotePreset, "LAN preset preserved");
     }
 

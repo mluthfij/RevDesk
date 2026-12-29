@@ -33,7 +33,7 @@ final class AudioEncoder {
         let frames = CMSampleBufferGetNumSamples(sampleBuffer)
         guard frames > 0, asbd.mFormatID == kAudioFormatLinearPCM else { return }
         if Int(asbd.mSampleRate.rounded()) != AudioConstants.sampleRate {
-            warnOnce("AudioEncoder melewati sample rate tidak didukung: \(asbd.mSampleRate) Hz (diharapkan \(AudioConstants.sampleRate) Hz)")
+            warnOnce("Audio encoding over sample rate not supported: \(asbd.mSampleRate) Hz (expected \(AudioConstants.sampleRate) Hz)")
             return
         }
 
@@ -69,7 +69,7 @@ final class AudioEncoder {
         } else if isSignedInt && bits == 16 {
             appendInt16(buffers: buffers, frames: frames, channels: channels, nonInterleaved: isNonInterleaved)
         } else {
-            warnOnce("AudioEncoder melewati format PCM tidak didukung (flags=\(asbd.mFormatFlags), bits=\(bits))")
+            warnOnce("AudioEncoder skips unsupported PCM format (flags= \(asbd.mFormatFlags), bits= \(bits) )")
             return
         }
 

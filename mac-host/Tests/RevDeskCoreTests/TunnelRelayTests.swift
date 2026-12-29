@@ -19,7 +19,7 @@ final class TunnelRelayTests: XCTestCase {
         XCTAssertNil(TunnelRelayConfig.quickTunnelHost("wss://api.trycloudflare.com"))
         XCTAssertNil(TunnelRelayConfig.quickTunnelHost("wss://revdesk.example.com"))
         XCTAssertNil(TunnelRelayConfig.quickTunnelHost("wss://evil.trycloudflare.com.example.com"))
-        XCTAssertNil(TunnelRelayConfig.quickTunnelHost("Named Tunnel aktif"))
+        XCTAssertNil(TunnelRelayConfig.quickTunnelHost("Named Tunnel active"))
     }
 
     func testRegisterRequest() throws {

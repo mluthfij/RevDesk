@@ -192,7 +192,7 @@ public final class H264DecoderRenderer {
     private void startCodecLocked(byte[] sps, byte[] pps) {
         List<String> candidates = candidates();
         if (candidates.isEmpty()) {
-            callback.onDecoderError("Tidak ada decoder H.264 di perangkat ini");
+            callback.onDecoderError("This device has no H.264 decoder");
             return;
         }
         for (int i = 0; i < candidates.size(); i++) {
@@ -215,7 +215,7 @@ public final class H264DecoderRenderer {
             return;
         }
         failedCandidates++;
-        callback.onDecoderError("Decoder H.264 gagal dikonfigurasi untuk " + width + "x" + height);
+        callback.onDecoderError("Could not configure the H.264 decoder for " + width + "x" + height);
     }
 
     private MediaCodec configure(String name, byte[] sps, byte[] pps, boolean withOperatingRate) {

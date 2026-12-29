@@ -175,7 +175,7 @@ public final class RemoteTerminalView extends View {
         invalidate();
     }
 
-    /** Local text in the terminal (shown, not sent), e.g. "[shell selesai]". */
+    /** Local text in the terminal (shown, not sent), e.g. "[shell finished]". */
     public void appendLocal(String text) {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         append(bytes, bytes.length);
@@ -199,7 +199,7 @@ public final class RemoteTerminalView extends View {
         }
     }
 
-    /** The visible screen as text (for "Salin"). */
+    /** The visible screen as text. */
     public String screenText() {
         if (emulator == null) return "";
         return emulator.getScreen().getSelectedText(0, topRow, emulator.mColumns, topRow + emulator.mRows - 1).trim();

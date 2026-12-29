@@ -33,7 +33,7 @@ public final class SessionService extends Service {
 
     /** What MainActivity does when the session is ended from outside it. */
     interface Controller {
-        /** "Putuskan" in the notification. */
+        /** "Disconnect" in the notification. */
         void onDisconnectRequested();
 
         /** RevDesk was swiped away in Recents: the session ends with it. */
@@ -80,7 +80,7 @@ public final class SessionService extends Service {
             starting = true;
             return true;
         } catch (RuntimeException e) { // background start refused (API 31+), or a ROM's own limits
-            Log.w(TAG, "sesi latar belakang tidak bisa dimulai", e);
+            Log.w(TAG, "Could not start background session", e);
             return false;
         }
     }
@@ -129,7 +129,7 @@ public final class SessionService extends Service {
                     startForeground(NOTIFICATION_ID, notification, foregroundTypes());
                 } catch (RuntimeException e) {
                     // Android 14+ refuses a microphone or camera type it does not allow right now.
-                    Log.w(TAG, "layanan sesi tanpa tipe mic/kamera", e);
+                    Log.w(TAG, "Session service without microphone or camera types", e);
                     startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
                 }
             } else {
@@ -138,7 +138,7 @@ public final class SessionService extends Service {
             inForeground = true;
             return true;
         } catch (RuntimeException e) {
-            Log.w(TAG, "layanan sesi ditolak Android", e);
+            Log.w(TAG, "Android rejected the session service", e);
             return false;
         }
     }
@@ -186,9 +186,9 @@ public final class SessionService extends Service {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
-                NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Sesi layar Mac",
+                NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Mac display session",
                         NotificationManager.IMPORTANCE_LOW);
-                channel.setDescription("Tetap tersambung ke Mac selama RevDesk tidak di layar.");
+                channel.setDescription("Stay connected to the Mac while RevDesk is in the background.");
                 channel.setShowBadge(false);
                 manager.createNotificationChannel(channel);
             }
@@ -211,7 +211,7 @@ public final class SessionService extends Service {
                 .setContentTitle(title)
                 .setContentText(text)
                 .setContentIntent(openIntent)
-                .addAction(new Notification.Action.Builder(icon, "Putuskan", disconnectIntent).build())
+                .addAction(new Notification.Action.Builder(icon, "Disconnect", disconnectIntent).build())
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)

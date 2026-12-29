@@ -8,7 +8,7 @@ final class RemoteSupportTests: XCTestCase {
         XCTAssertTrue(PairingCrypto.isValidSecret("revdesk-rumah-aman-2026"))
         XCTAssertTrue(PairingCrypto.isValidSecret(String(repeating: "a", count: 12)))
         XCTAssertTrue(PairingCrypto.isValidSecret(String(repeating: "k", count: 128)))
-        XCTAssertTrue(PairingCrypto.isValidSecret("rahasia dengan spasi 99"))
+        XCTAssertTrue(PairingCrypto.isValidSecret("secret with spaces 99"))
 
         XCTAssertFalse(PairingCrypto.isValidSecret(""))
         XCTAssertFalse(PairingCrypto.isValidSecret("12345"))

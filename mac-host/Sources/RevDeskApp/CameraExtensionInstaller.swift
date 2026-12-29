@@ -74,7 +74,7 @@ final class CameraExtensionInstaller: NSObject, OSSystemExtensionRequestDelegate
     }
 
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
-        set(result == .completed ? .installed : .failed("aktif setelah Mac dinyalakan ulang"))
+        set(result == .completed ? .installed : .failed("Active after the Mac restarts"))
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
@@ -83,7 +83,7 @@ final class CameraExtensionInstaller: NSObject, OSSystemExtensionRequestDelegate
         switch code {
         case .unsupportedParentBundleLocation: set(.notInApplications)
         case .missingEntitlement, .codeSignatureInvalid, .validationFailed:
-            set(.failed("tanda tangan RevDesk tidak memuat izin System Extension"))
+            set(.failed("The RevDesk signature lacks the System Extension entitlement"))
         default: set(.failed(error.localizedDescription))
         }
     }

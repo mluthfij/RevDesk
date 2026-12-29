@@ -1423,8 +1423,8 @@ public enum InputMapping {
         switch direction {
         case .up: return (126, "Mission Control (Ctrl+↑)")
         case .down: return (125, "App Exposé (Ctrl+↓)")
-        case .left: return (124, "Space kanan (Ctrl+→)")
-        case .right: return (123, "Space kiri (Ctrl+←)")
+        case .left: return (124, "Space to the right (Ctrl+→)")
+        case .right: return (123, "Space to the left (Ctrl+←)")
         }
     }
 

@@ -95,7 +95,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final long BACKGROUND_RECONNECT_WAKE_MS = 2 * 60_000L;
     /** Back in RevDesk: say what is happening only if the picture takes longer than this. */
     private static final long RETURN_HINT_DELAY_MS = 700;
-    private static final String RETURN_HINT = "Menampilkan layar Mac…";
+    private static final String RETURN_HINT = "Showing the Mac screen…";
 
     /** Network threads get display-level priority; the frame path gets the highest an app may ask for. */
     private static final ThreadConfigurator PRIORITIES = new ThreadConfigurator() {
@@ -181,7 +181,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Button kbdSendButton;
     private Button kbdDirectButton;
     private final Button[] kbdModifierButtons = new Button[4];
-    /** "Ketik langsung": every keystroke goes to the Mac at once instead of after Kirim. */
+    /** In direct typing mode, each keystroke goes to the Mac without tapping Send. */
     private boolean kbdDirect;
     /** The input box takes raw keystrokes (no suggestions) while typing directly or a modifier waits. */
     private boolean kbdRawInput;
@@ -211,11 +211,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private CheckBox autoConnectCheck;
     /** Replaced (never mutated) on the UI thread; read by the control thread for keys. */
     private volatile List<PairedMacsStore.Entry> pairedMacs = new ArrayList<>();
-    /** Paired Mac being connected by Sambung / auto-connect, until AUTH_OK: Bonjour may still find it elsewhere. */
+    /** Painted Mac being connected by Connect / auto-connect, until AUTH_OK: Bonjour may still find it elsewhere. */
     private PairedMacsStore.Entry pairedTarget;
     /** LAN paired Mac this stream belongs to: if the link drops, look for it over Bonjour again. */
     private PairedMacsStore.Entry pairedSession;
-    /** How long Sambung waits for the Mac to show up over Bonjour before trying its saved address. */
+    /** How long Connect waits for the Mac to show up over Bonjour before trying its saved address. */
     private static final long PAIRED_DISCOVERY_WAIT_MS = 3_000;
     private final Runnable pairedFallback = new Runnable() {
         @Override
@@ -224,7 +224,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (entry == null || streaming) return;
             if (entry.lastHost.isEmpty()) {
                 // Keep waiting: discovery connects as soon as the Mac appears.
-                showInfo(entry.name + " belum terlihat di jaringan. Pastikan RevDesk menyala di Mac; tablet menyambung otomatis begitu Mac muncul.");
+                showInfo(entry.name + " is not visible on the network yet. Make sure RevDesk is running on the Mac. The tablet will connect when it appears.");
                 return;
             }
             connectPairedAt(entry, entry.lastHost, entry.lastPort);
@@ -343,7 +343,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private volatile boolean hostTakesHardwareKeys;
     /** The host moves the macOS cursor from raw mouse counts (FEATURE_MOUSE_REL). */
     private volatile boolean hostTakesMouseRel;
-    /** revdesk-inputd: grabs the tablet's Bluetooth mice / keyboards for "Kontrol penuh Mac". */
+    /** revdesk-inputd: grabs the tablet's Bluetooth mice / keyboards for "Full Mac control". */
     private InputDaemonClient inputDaemon;
     private volatile boolean daemonConnected;
     private volatile List<InputDaemonClient.Device> daemonDevices = new ArrayList<>();
@@ -393,7 +393,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     startActivityForResult(intent, requestCode);
                 } catch (android.content.ActivityNotFoundException e) {
                     remotePickerOpen = false;
-                    android.widget.Toast.makeText(MainActivity.this, "Tidak ada aplikasi untuk itu di tablet.",
+                    android.widget.Toast.makeText(MainActivity.this, "No app on the tablet can open this.",
                             android.widget.Toast.LENGTH_LONG).show();
                 }
             }
@@ -535,7 +535,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 fpsGroup.check(R.id.fps60);
                 syncEndpointMode(false);
                 if (Protocol.isValidSecret(pinInput.getText().toString().trim()) || !pairedMacs.isEmpty()) {
-                    // PIN already typed: "Kabel USB" means "connect over the cable now".
+                    // PIN already typed: "USB cable" means "connect over the cable now".
                     onConnectClicked();
                     return;
                 }
@@ -582,8 +582,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 gestures.setMode(trackpadMode ? TouchGestures.MODE_TRACKPAD : TouchGestures.MODE_TOUCH);
                 prefs.edit().putBoolean("trackpad_mode", trackpadMode).apply();
                 Toast.makeText(MainActivity.this,
-                        trackpadMode ? "Mode Trackpad: geser 1 jari gerakkan kursor dari mana saja."
-                                : "Mode Sentuh: klik & geser langsung di posisi jari.",
+                        trackpadMode ? "Trackpad mode: swipe anywhere with one finger to move the pointer."
+                                : "Touch mode: tap or drag directly on the display.",
                         Toast.LENGTH_SHORT).show();
                 updateHud();
             }
@@ -626,8 +626,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onClick(View v) {
                 setZoomEnabled(!zoomEnabled);
                 Toast.makeText(MainActivity.this,
-                        zoomEnabled ? "Zoom cubit aktif (cubit 2 jari untuk zoom)."
-                                : "Zoom dimatikan, layar kembali ke 1,0×.",
+                        zoomEnabled ? "Pinch to zoom is on. Pinch with two fingers to zoom."
+                                : "Zoom is off. The display is back to 1.0×.",
                         Toast.LENGTH_SHORT).show();
                 updateHud();
             }
@@ -813,7 +813,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
      * sending video and the session stays logged in, so coming back shows the Mac at once.
      */
     private void sessionToBackground() {
-        Log.i("RevDesk", "RevDesk di latar belakang: sesi tetap tersambung, video dijeda");
+        Log.i("RevDesk", "RevDesk moved to the background: the session stays connected, and video is paused");
         closeKeyboardBar();
         stopTouch();
         releaseHardwareInput();
@@ -825,7 +825,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void sessionToForeground() {
-        Log.i("RevDesk", "RevDesk kembali ke layar: video lanjut tanpa sambung ulang");
+        Log.i("RevDesk", "RevDesk returned to the foreground: resuming video without reconnecting");
         updateBackgroundLocks();
         if (wifiLock != null) wifiLock.acquire();
         enterImmersive();
@@ -965,11 +965,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private String sessionTitle() {
-        return linkUp ? "Tersambung ke " + sessionMacName : "Menyambung ke " + sessionMacName + "…";
+        return linkUp ? "Connected to " + sessionMacName : "Connecting to " + sessionMacName + "…";
     }
 
     private String sessionText() {
-        return "Ketuk untuk kembali ke layar Mac. Tutup RevDesk dari Recents untuk memutus.";
+        return "Tap to return to the Mac screen. Dismiss RevDesk from Recents to disconnect.";
     }
 
     // Deprecated from API 33 (OnBackInvokedCallback); it is the back API on the SM-T285's API 25.
@@ -1014,31 +1014,31 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             port = looksLikeWs ? (lowerHost.startsWith("wss://") ? 443 : 80) : -1;
         }
         if (rawHost.isEmpty()) {
-            showStatus("Isi IP Mac, URL wss://, atau pilih Mac dari daftar.");
+            showStatus("Enter the Mac's IP address or wss:// URL, or select a Mac from the list.");
             return;
         }
         if (!looksLikeWs && (port < 1 || port > 65_535)) {
-            showStatus("Port tidak valid (default " + Protocol.DEFAULT_PORT + ").");
+            showStatus("Invalid port (default " + Protocol.DEFAULT_PORT + ").");
             return;
         }
         Protocol.Endpoint endpoint = Protocol.parseEndpoint(rawHost, looksLikeWs ? 443 : port);
         if (endpoint == null) {
             showStatus(lowerHost.startsWith("ws://")
-                    ? "URL ws:// tanpa TLS hanya diizinkan untuk loopback. Gunakan wss://…"
-                    : "Alamat atau URL wss:// tidak valid.");
+                    ? "Unencrypted ws:// URLs are allowed only for loopback addresses. Use wss://…"
+                    : "Invalid address or wss:// URL.");
             return;
         }
         if (pin.isEmpty() && !pairedMacs.isEmpty()) {
             // Key-only: the Mac proves it remembers this tablet, or tells us to enter the PIN.
         } else if (endpoint.useWebSocket) {
             if (!Protocol.isValidTunnelSecret(pin)) {
-                showStatus("Passphrase tunnel wajib 12–128 karakter tanpa karakter kontrol (bukan PIN 6 digit).");
+                showStatus("A tunnel passphrase must be 12–128 characters without control characters.");
                 return;
             }
         } else if (!Protocol.isValidSecret(pin)) {
             showStatus(remoteCheck.isChecked()
-                    ? "Masukkan PIN 6 digit atau passphrase 12–128 karakter tanpa karakter kontrol."
-                    : "PIN harus 6 digit angka, lihat terminal Mac.");
+                    ? "Enter a 6-digit PIN or a 12–128 character passphrase without control characters."
+                    : "Enter the 6-digit PIN shown on the Mac.");
             return;
         }
         int fpsId = fpsGroup.getCheckedRadioButtonId();
@@ -1208,7 +1208,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /**
-     * Sambung on a paired Mac. A Mac last reached on the LAN is looked up over Bonjour first, so a new
+     * * A Mac last reached on the LAN is looked up over Bonjour first, so a new
      * DHCP address does not leave the tablet knocking on yesterday's IP; the saved address is the
      * fallback, and a Mac that shows up elsewhere while that attempt is still connecting takes over.
      */
@@ -1217,7 +1217,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         pairedTarget = null;
         if (!PairedMacsStore.findsOnLan(entry)) {
             if (entry.lastHost.isEmpty()) {
-                showInfo("Belum ada alamat untuk " + entry.name + ". Pilih Mac atau isi alamat, lalu Hubungkan tanpa PIN.");
+                showInfo("No address yet for " + entry.name + ". Select a Mac or enter its address, then tap Connect.");
                 return;
             }
             connectPairedAt(entry, entry.lastHost, entry.lastPort);
@@ -1231,7 +1231,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         if (!streaming) {
             if (!discovery.isRunning()) discovery.start(this); // keeps the list it already has
-            showInfo("Mencari " + entry.name + " di jaringan…");
+            showInfo("Searching for " + entry.name + " on the network…");
         }
         ui.postDelayed(pairedFallback, PAIRED_DISCOVERY_WAIT_MS);
     }
@@ -1297,9 +1297,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             title.setTextColor(0xFFECEFF1);
             title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             TextView detail = new TextView(this);
-            String where = entry.lastHost.isEmpty() ? "" : " · terakhir via " + (entry.lastKind.isEmpty() ? "" : entry.lastKind + " ")
-                    + ("USB".equals(entry.lastKind) ? "kabel" : entry.lastHost + ":" + entry.lastPort);
-            detail.setText("Terpasang " + date.format(new Date(entry.pairedAtMs)) + where);
+            String where = entry.lastHost.isEmpty() ? "" : " · last connected via " + (entry.lastKind.isEmpty() ? "" : entry.lastKind + " ")
+                    + ("USB".equals(entry.lastKind) ? "cable" : entry.lastHost + ":" + entry.lastPort);
+            detail.setText("Paired " + date.format(new Date(entry.pairedAtMs)) + where);
             detail.setTextSize(12);
             detail.setTextColor(0xFF90A4AE);
             texts.addView(title);
@@ -1313,7 +1313,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             Button connect = new Button(this, null, android.R.attr.borderlessButtonStyle);
-            connect.setText("Sambung");
+            connect.setText("Connect");
             connect.setTextColor(0xFF4FC3F7);
             connect.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -1324,16 +1324,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             row.addView(connect);
 
             Button remove = new Button(this, null, android.R.attr.borderlessButtonStyle);
-            remove.setText("Hapus");
+            remove.setText("Remove");
             remove.setTextColor(0xFFFF8A65);
             remove.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Hapus " + entry.name + "?")
-                            .setMessage("Kunci pairing di tablet ini dihapus; untuk tersambung lagi perlu PIN. "
-                                    + "Hapus juga tablet ini di daftar Perangkat pada Mac bila tidak dipakai lagi.")
-                            .setPositiveButton("Hapus", new DialogInterface.OnClickListener() {
+                            .setTitle("Remove " + entry.name + "?")
+                            .setMessage("Removing this pairing key requires you to enter the PIN the next time you connect. "
+                                    + "If you no longer use this tablet, also remove it from Saved Devices on the Mac.")
+                            .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
                                 @Override
                                 public void onClick(DialogInterface dialog, int which) {
                                     pairedMacs = PairedMacsStore.remove(pairedMacs, entry.hostIdHex);
@@ -1341,7 +1341,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                     renderPairedMacs();
                                 }
                             })
-                            .setNegativeButton("Batal", null)
+                            .setNegativeButton("Cancel", null)
                             .show();
                 }
             });
@@ -1449,9 +1449,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 @Override
                 public boolean onLongClick(View v) {
                     new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Hapus host tersimpan?")
+                            .setTitle("Remove saved host?")
                             .setMessage(entry.label + " (" + entry.host + ":" + entry.port + ")")
-                            .setPositiveButton("Hapus", new DialogInterface.OnClickListener() {
+                            .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
                                 @Override
                                 public void onClick(DialogInterface dialog, int which) {
                                     savedHosts = SavedHostsStore.remove(savedHosts, entry.host, entry.port);
@@ -1459,7 +1459,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                     renderSavedHosts();
                                 }
                             })
-                            .setNegativeButton("Batal", null)
+                            .setNegativeButton("Cancel", null)
                             .show();
                     return true;
                 }
@@ -1482,8 +1482,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Protocol.Endpoint endpoint = Protocol.parseEndpoint(raw, looksLikeWs ? 443 : parsedPort);
         if (endpoint == null || (!looksLikeWs && (parsedPort < 1 || parsedPort > 65_535))) {
             showStatus(lower.startsWith("ws://")
-                    ? "URL ws:// tanpa TLS hanya diizinkan untuk loopback. Gunakan wss://…"
-                    : "Isi IP/hostname/URL wss:// dan port yang valid sebelum menyimpan.");
+                    ? "Unencrypted ws:// URLs are allowed only for loopback addresses. Use wss://…"
+                    : "Enter a valid IP address, hostname or wss:// URL and port before saving.");
             return;
         }
         final String host = endpoint.displayHost();
@@ -1494,10 +1494,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         labelField.setText(endpoint.useWebSocket ? endpoint.host : host);
         labelField.setSelectAllOnFocus(true);
         new AlertDialog.Builder(this)
-                .setTitle("Simpan host")
-                .setMessage("PIN/passphrase tidak ikut disimpan.")
+                .setTitle("Save host")
+                .setMessage("RevDesk does not save the PIN or passphrase.")
                 .setView(labelField)
-                .setPositiveButton("Simpan", new DialogInterface.OnClickListener() {
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         SavedHostsStore.Entry entry = new SavedHostsStore.Entry(
@@ -1507,7 +1507,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         renderSavedHosts();
                     }
                 })
-                .setNegativeButton("Batal", null)
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -1653,7 +1653,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         discovery.stop();
         panel.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
-        showOverlay("Menghubungkan ke " + r.host + "…");
+        showOverlay("Connecting to " + r.host + "…");
         setStreamingSoftInputMode();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         enterImmersive();
@@ -1776,7 +1776,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (remotePanel.isShowing()) return false; // video is paused behind the page: silence is expected
         long silenceLimit = request.remoteMode ? REMOTE_UDP_SILENCE_FALLBACK_NS : UDP_SILENCE_FALLBACK_NS;
         if (System.nanoTime() - configAt < silenceLimit || receiver.bytesReceived() > udpBytesAtVideoConfig) return false;
-        Toast.makeText(this, "Paket UDP tidak sampai ke tablet. Beralih ke TCP.", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, "UDP packets did not reach the tablet. Switching to TCP.", Toast.LENGTH_LONG).show();
         restartStreaming(request.withTcp());
         return true;
     }
@@ -1804,10 +1804,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String transportLabel = (request != null && request.endpoint.useWebSocket) ? "WSS"
                 : (transport == Protocol.TRANSPORT_UDP ? "UDP" : "TCP");
         hudText.setText(String.format(Locale.US,
-                "%s  %d fps diminta  %.1f Mbps\nRTT %s  decode %.1f ms (tahan %.1f)  tampil %.0f fps\n%s%s\nhilang %d  lewati %d  input penuh %d\nsentuh: %s  |  audio: %s  |  mic: %s  |  BT: %s",
+                "%s  %d fps requested  %.1f Mbps\nRTT %s  decode %.1f ms (hold %.1f)  display %.0f fps\n%s%s\nlost %d  skipped %d  input full %d\ntouch: %s  |  audio: %s  |  mic: %s  |  BT: %s",
                 transportLabel, currentFps, mbps,
                 rttMs < 0 ? "-" : rttMs + " ms", decodeUs / 1000.0, decoder.lastAverageDecodeDepth(), shownFps,
-                codec.isEmpty() ? "decoder belum aktif" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
+                codec.isEmpty() ? "decoder inactive" : codec, codec.isEmpty() ? "" : decoder.isHardware() ? " (HW)" : " (SW)",
                 receiver.gapCount(), decoder.framesSkipped(), decoder.inputDrops(), touchLabel(), audioLabel(), micLabel(), bluetoothLabel()));
         if (++hudTicks % 5 == 0) Log.i("RevDesk", hudText.getText().toString().replace("\n", " | ")); // adb logcat -s RevDesk
         hudMode.setText(trackpadMode ? R.string.hud_mode_trackpad : R.string.hud_mode_touch);
@@ -1823,7 +1823,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudZoomToggle.setText(zoomEnabled ? R.string.hud_zoom_on : R.string.hud_zoom_off);
         hudZoomOut.setEnabled(zoomEnabled && zoomScale > ZOOM_MIN);
         hudZoomIn.setEnabled(zoomEnabled && zoomScale < ZOOM_MAX);
-        hudZoomReset.setText(String.format(Locale.US, "%.1f×", zoomScale).replace('.', ','));
+        hudZoomReset.setText(String.format(Locale.US, "%.1f×", zoomScale));
         hudZoomReset.setEnabled(zoomScale > ZOOM_MIN);
         updateKeyboardControlsVisibility();
         hudFps.setText(currentFps + " fps");
@@ -1953,7 +1953,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     };
 
-    // ---- "Kontrol penuh Mac": grabbed Bluetooth mouse / keyboard via revdesk-inputd ----
+    // ---- "Full Mac control": grabbed Bluetooth mouse / keyboard via revdesk-inputd ----
 
     /** Grabs the tablet's Bluetooth mice and keyboards exactly while they can drive the Mac. */
     private void updateFullControl() {
@@ -1988,9 +1988,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private String bluetoothLabel() {
-        if (!daemonConnected) return "layar tablet";
-        if (fullControl) return "Mac penuh (" + daemonDevices.size() + ")";
-        return daemonDevices.isEmpty() ? "tidak ada" : "layar tablet";
+        if (!daemonConnected) return "tablet screen";
+        if (fullControl) return "Full Mac control (" + daemonDevices.size() + ")";
+        return daemonDevices.isEmpty() ? "none" : "tablet screen";
     }
 
     private final InputDaemonClient.Listener daemonListener = new InputDaemonClient.Listener() {
@@ -2216,7 +2216,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         applyZoomTransform();
         if (hud.getVisibility() == View.VISIBLE) {
-            hudZoomReset.setText(String.format(Locale.US, "%.1f×", zoomScale).replace('.', ','));
+            hudZoomReset.setText(String.format(Locale.US, "%.1f×", zoomScale));
             hudZoomReset.setEnabled(zoomScale > ZOOM_MIN);
             hudZoomOut.setEnabled(zoomEnabled && zoomScale > ZOOM_MIN);
             hudZoomIn.setEnabled(zoomEnabled && zoomScale < ZOOM_MAX);
@@ -2306,7 +2306,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         if (!kbdHintShown && limit > 0f) {
             kbdHintShown = true;
-            Toast.makeText(this, "Geser dua jari untuk melihat layar di balik keyboard", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Swipe with two fingers to see the screen behind the keyboard", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -2351,19 +2351,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String message;
         switch (state) {
             case Protocol.INPUT_ACTIVE:
-                message = (previous == Protocol.INPUT_NEEDS_PERMISSION ? "Izin diberikan. " : "")
-                        + "Sentuh aktif: ketuk = klik, tahan atau ketuk dua jari = klik kanan, geser dua jari = scroll, "
-                        + "geser tiga jari = Mission Control/Exposé/Spaces, ketuk tiga jari = info.";
+                message = (previous == Protocol.INPUT_NEEDS_PERMISSION ? "Permission granted. " : "")
+                        + "Touch is on. Tap to click, hold or tap with two fingers to right-click, and swipe with two fingers to scroll. "
+                        + "Swipe with three fingers for Mission Control, App Exposé or Spaces. Tap with three fingers for session controls.";
                 break;
             case Protocol.INPUT_DRY_RUN:
-                message = "Mode uji: sentuhan hanya dicatat di terminal Mac, tidak menggerakkan apa pun. Ketuk tiga jari = info.";
+                message = "Test mode: Touch events are logged on the Mac. Tap with three fingers for session controls.";
                 break;
             case Protocol.INPUT_NEEDS_PERMISSION:
-                message = "Agar sentuh berfungsi, di Mac buka System Settings > Privacy & Security > Accessibility "
-                        + "dan izinkan aplikasi yang menjalankan revdesk-host (mis. Terminal).";
+                message = "To enable touch, open System Settings > Privacy & Security > Accessibility on the Mac "
+                        + "and allow the app running revdesk-host, such as Terminal.";
                 break;
             default:
-                message = "Mac ini tidak menerima sentuhan (revdesk-host versi lama, atau dijalankan dengan --no-input).";
+                message = "The Mac is not accepting touch input. Update revdesk-host or check whether it was started with --no-input.";
                 break;
         }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
@@ -2413,7 +2413,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             micAskOnReturn = true; // asking now would pull RevDesk over the app in front
         } else {
             micPermissionAsked = true;
-            Toast.makeText(MainActivity.this, "Mac ingin memakai mikrofon tablet sebagai \"RevDesk Mic\".",
+            Toast.makeText(MainActivity.this, "The Mac wants to use the tablet microphone as \"RevDesk Mic\".",
                     Toast.LENGTH_LONG).show();
             requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERMISSION);
         }
@@ -2430,7 +2430,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 startCamera(cameraWanted);
             } else {
                 sendCameraState(Protocol.CAMERA_DENIED, cameraWanted.facing, 0, 0, 0);
-                Toast.makeText(this, "Izin kamera ditolak: Mac tidak bisa memakai kamera tablet.",
+                Toast.makeText(this, "Camera permission denied. The Mac cannot use the tablet camera.",
                         Toast.LENGTH_LONG).show();
             }
             return;
@@ -2441,7 +2441,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             startMic();
         } else {
             setMicState(Protocol.MIC_DENIED);
-            Toast.makeText(this, "Izin mikrofon ditolak: Mac tidak bisa memakai mic tablet.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Microphone permission denied. The Mac cannot use the tablet microphone.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -2491,7 +2491,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             cameraAskOnReturn = true; // asking now would pull RevDesk over the app in front
         } else {
             cameraPermissionAsked = true;
-            Toast.makeText(MainActivity.this, "Mac ingin memakai kamera tablet.", Toast.LENGTH_LONG).show();
+            Toast.makeText(MainActivity.this, "The Mac wants to use the tablet camera.", Toast.LENGTH_LONG).show();
             requestPermissions(new String[] {android.Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
         }
     }
@@ -2558,25 +2558,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private String micLabel() {
         switch (micState) {
-            case Protocol.MIC_ACTIVE: return "aktif";
-            case Protocol.MIC_DENIED: return "izin ditolak";
-            case Protocol.MIC_UNAVAILABLE: return "tidak bisa dibuka";
-            default: return micWanted ? "menunggu" : "mati";
+            case Protocol.MIC_ACTIVE: return "on";
+            case Protocol.MIC_DENIED: return "permission denied";
+            case Protocol.MIC_UNAVAILABLE: return "could not open";
+            default: return micWanted ? "waiting" : "off";
         }
     }
 
     private String audioLabel() {
-        if (!audioSupported()) return "tidak didukung host";
-        return audioEnabled ? "aktif" : "mati";
+        if (!audioSupported()) return "not supported by host";
+        return audioEnabled ? "on" : "off";
     }
 
     private String touchLabel() {
-        if (request == null || !request.touch) return "mati (pilihan di tablet)";
+        if (request == null || !request.touch) return "off (tablet setting)";
         switch (inputState) {
-            case Protocol.INPUT_ACTIVE: return trackpadMode ? "aktif (Trackpad)" : "aktif (Sentuh)";
-            case Protocol.INPUT_DRY_RUN: return "mode uji (hanya dicatat)";
-            case Protocol.INPUT_NEEDS_PERMISSION: return "menunggu izin Accessibility di Mac";
-            default: return "tidak didukung host";
+            case Protocol.INPUT_ACTIVE: return trackpadMode ? "on (Trackpad)" : "on (Touch)";
+            case Protocol.INPUT_DRY_RUN: return "test mode (logged only)";
+            case Protocol.INPUT_NEEDS_PERMISSION: return "waiting for Accessibility permission on the Mac";
+            default: return "not supported by host";
         }
     }
 
@@ -2584,7 +2584,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void onStateChanged(final int state, final String detail) {
-        android.util.Log.i("RevDesk", "koneksi: state " + state + " · " + detail);
+        android.util.Log.i("RevDesk", "connection: state " + state + " · " + detail);
         // Here on the connection's thread, not in the posted part: the panel must hear of the drop
         // before it hears of the next connection (onAuthenticated, also on this thread).
         if (state == ControlClient.STATE_RECONNECTING) remotePanel.onDisconnected();
@@ -2595,21 +2595,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 setLinkUp(state == ControlClient.STATE_CONNECTED);
                 switch (state) {
                     case ControlClient.STATE_CONNECTING:
-                        showOverlay("Menghubungkan ke " + detail + "…");
+                        showOverlay("Connecting to " + detail + "…");
                         break;
                     case ControlClient.STATE_AUTHENTICATING:
-                        showOverlay("Memverifikasi PIN…");
+                        showOverlay("Verifying PIN…");
                         break;
                     case ControlClient.STATE_CONNECTED:
                         if (!firstFrameShown) {
-                            showOverlay("Tersambung (" + detail + "). Menunggu gambar dari Mac…\n"
-                                    + "Jika macOS bertanya cara memakai layar 'RevDesk', pilih Extend / Perluas.");
+                            showOverlay("Connected (" + detail + "). Waiting for video from the Mac…\n"
+                                    + "If macOS asks how to use the 'RevDesk' display, choose Extend.");
                         } else {
                             overlay.setVisibility(View.GONE);
                         }
                         break;
                     case ControlClient.STATE_RECONNECTING:
-                        showOverlay("Koneksi terputus: " + detail);
+                        showOverlay("Connection lost: " + detail);
                         if (pairedSession != null && pairedTarget == null) {
                             // The Mac app may come back on a new address (restart, new DHCP lease).
                             pairedTarget = pairedSession;
@@ -2617,7 +2617,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         }
                         break;
                     default:
-                        stopStreaming("Koneksi berhenti.", true);
+                        stopStreaming("Disconnected.", true);
                         break;
                 }
             }
@@ -2665,7 +2665,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 applyInputState(session.inputState);
                 if (Protocol.isLocked(lockState)) {
                     // A reconnect is a new session: the host released the lock when the old one dropped.
-                    Toast.makeText(MainActivity.this, "Koneksi sempat putus: kunci Mac sudah dibuka otomatis.",
+                    Toast.makeText(MainActivity.this, "The connection dropped and the Mac unlocked automatically.",
                             Toast.LENGTH_LONG).show();
                 }
                 lockState = Protocol.LOCK_UNAVAILABLE; // until the host offers the lock (INPUT_LOCK_STATUS)
@@ -2801,29 +2801,29 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         boolean wasLocked = Protocol.isLocked(previous);
         switch (state) {
             case Protocol.LOCK_LOCKED:
-                if (previous == Protocol.LOCK_LOCKED_KEYBOARD_OPEN) return "Secure Input selesai: keyboard Mac terkunci lagi.";
+                if (previous == Protocol.LOCK_LOCKED_KEYBOARD_OPEN) return "Secure Input ended. The Mac keyboard is locked again.";
                 if (wasLocked) return null;
-                return "Mac dikunci: keyboard & trackpad Mac tidak berfungsi, tablet tetap mengontrol. "
-                        + "Buka dengan Ctrl+C di keyboard Mac atau lencana 🔒 di kanan atas.";
+                return "Mac locked: The Mac keyboard and trackpad are disabled. You can still control the Mac from the tablet. "
+                        + "Press Ctrl+C on the Mac keyboard or tap the 🔒 badge to unlock.";
             case Protocol.LOCK_LOCKED_KEYBOARD_OPEN:
                 if (previous == Protocol.LOCK_LOCKED_KEYBOARD_OPEN) return null;
-                return "Mac dikunci, tetapi Secure Input aktif (kolom password): keyboard Mac lolos dan Ctrl+C tidak terbaca. "
-                        + "Trackpad tetap terkunci; buka dari tablet atau 5 klik cepat di trackpad Mac.";
+                return "Mac locked with Secure Input active. The Mac keyboard still works, and Ctrl+C cannot unlock it. "
+                        + "The trackpad stays locked. Unlock from the tablet or click the Mac trackpad 5 times quickly.";
             case Protocol.LOCK_UNLOCKED:
                 if (reason == Protocol.LOCK_REASON_TAP_FAILED) {
-                    return "Kunci Mac gagal atau dilepas: macOS menolak event tap. Cek izin Accessibility RevDesk di Mac.";
+                    return "Could not lock the Mac or keep it locked because macOS rejected the event tap. Check RevDesk's Accessibility permission on the Mac.";
                 }
                 if (!wasLocked) return null;
                 switch (reason) {
-                    case Protocol.LOCK_REASON_MAC_SHORTCUT: return "Kunci Mac dibuka dari Mac (Ctrl+C).";
-                    case Protocol.LOCK_REASON_MAC_CLICKS: return "Kunci Mac dibuka dari Mac (5 klik trackpad).";
-                    case Protocol.LOCK_REASON_MENU_BAR: return "Kunci Mac dibuka dari menu bar RevDesk.";
-                    default: return "Kunci Mac dibuka.";
+                    case Protocol.LOCK_REASON_MAC_SHORTCUT: return "Mac unlocked from the Mac (Ctrl+C).";
+                    case Protocol.LOCK_REASON_MAC_CLICKS: return "Mac unlocked from the Mac (5 trackpad clicks).";
+                    case Protocol.LOCK_REASON_MENU_BAR: return "Mac unlocked from the RevDesk menu bar.";
+                    default: return "Mac unlocked.";
                 }
             default:
                 // Only once the lock had been offered: at connect the touch-permission toast already explains it.
                 if (wasLocked || previous == Protocol.LOCK_UNLOCKED) {
-                    return "Kunci Mac tidak tersedia: sentuhan tablet belum mengontrol Mac.";
+                    return "Locking the Mac requires tablet touch control.";
                 }
                 return null;
         }
@@ -2926,7 +2926,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void run() {
                 if (!streaming || currentFps <= fps) return;
-                Toast.makeText(MainActivity.this, "Decoder tablet tidak sanggup " + currentFps + " fps, turun ke " + fps + " fps.",
+                Toast.makeText(MainActivity.this, "The tablet decoder cannot keep up at " + currentFps + " fps. Switching to " + fps + " fps.",
                         Toast.LENGTH_LONG).show();
                 changeParams(fps, currentBitrate);
             }

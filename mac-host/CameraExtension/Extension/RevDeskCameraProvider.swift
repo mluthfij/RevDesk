@@ -204,7 +204,7 @@ final class RevDeskCameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
         else { return buffer }
         context.setFillColor(CGColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: Int(cameraWidth), height: Int(cameraHeight)))
-        let lines = [("RevDesk Camera", 44.0, 0.92), ("Nyalakan \u{201C}Kamera tablet ke Mac\u{201D} di RevDesk", 26.0, 0.6)]
+        let lines = [("RevDesk Camera", 44.0, 0.92), ("Turn on \u{201C}Tablet camera to Mac\u{201D} in RevDesk", 26.0, 0.6)]
         var y = Double(cameraHeight) / 2 + 12
         for (text, size, white) in lines {
             let font = CTFontCreateUIFontForLanguage(.system, size, nil)

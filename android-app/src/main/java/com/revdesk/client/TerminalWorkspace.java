@@ -125,9 +125,9 @@ final class TerminalWorkspace {
             if (scrollPending) tabScroll.post(this::scrollToActiveTab);
         });
         bar.addView(tabScroll, new LinearLayout.LayoutParams(0, -2, 1f));
-        bar.addView(button("Split kanan", v -> split(true)));
-        bar.addView(button("Split bawah", v -> split(false)));
-        bar.addView(button("Tutup panel", v -> closeActivePane()));
+        bar.addView(button("Split Right", v -> split(true)));
+        bar.addView(button("Split Down", v -> split(false)));
+        bar.addView(button("Close Pane", v -> closeActivePane()));
         view.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
         windowHost = new FrameLayout(context);
@@ -171,7 +171,7 @@ final class TerminalWorkspace {
         refreshBorders();
     }
 
-    /** "Shell baru": the active pane's shell ends and a fresh one starts in its place. */
+    /**"Shell new": the active pane's shell ends and a fresh one starts in its place. */
     void restartActive() {
         restart(activePane());
     }
@@ -322,7 +322,7 @@ final class TerminalWorkspace {
             return;
         }
         p.exited = true;
-        p.terminal.appendLocal("\r\n\u001b[2m[shell selesai, kode " + code + "] Ketuk \"Shell baru\" untuk memulai lagi.\u001b[0m\r\n");
+        p.terminal.appendLocal("\r\n\u001b[2m[shell exited with code " + code + "] Tap \"New Shell\" to start again.\u001b[0m\r\n");
     }
 
     private void onRefused() {
@@ -334,7 +334,7 @@ final class TerminalWorkspace {
                 openQueue.addFirst(p);
             } else {
                 p.exited = true;
-                p.terminal.appendLocal("\r\n[Mac menolak membuka terminal]\r\n");
+                p.terminal.appendLocal("\r\n[The Mac refused to open a terminal]\r\n");
             }
         }
         pump();
@@ -385,7 +385,7 @@ final class TerminalWorkspace {
         Pane active = activePane();
         int size = sideBySide ? active.frame.getWidth() : active.frame.getHeight();
         if (size < 2 * dp(sideBySide ? 160 : 96)) {
-            host.toast("Panel ini terlalu kecil untuk dibagi lagi.");
+            host.toast("This pane is too small to split again.");
             return;
         }
         createPane(layout.split(active.id, sideBySide));
@@ -400,17 +400,17 @@ final class TerminalWorkspace {
 
     private boolean roomForAnotherShell() {
         if (!splitCapable()) {
-            host.toast("Perbarui RevDesk di Mac untuk split dan jendela terminal.");
+            host.toast("Update RevDesk on the Mac to use split panes and terminal windows.");
             return false;
         }
         if (panes.size() >= maxShells) {
-            host.toast("Sudah " + maxShells + " terminal, batas dari Mac. Tutup satu dulu.");
+            host.toast("Already at " + maxShells + " terminals, the limit set by the Mac. Close a terminal first.");
             return false;
         }
         return true;
     }
 
-    /** "Tutup panel" (⌘W): the pane and its shell go; the last one restarts instead of leaving an empty page. */
+    /** "Close Pane" (⌘W): the pane and its shell go; the last one restarts instead of leaving an empty page. */
     private void closeActivePane() {
         Pane p = activePane();
         if (panes.size() == 1) {
@@ -425,11 +425,11 @@ final class TerminalWorkspace {
     private void askCloseWindow(int index) {
         List<Integer> ids = layout.panes(index);
         new AlertDialog.Builder(context)
-                .setTitle("Tutup jendela " + (index + 1) + "?")
-                .setMessage(ids.size() == 1 ? "Shell di jendela ini ikut ditutup."
-                        : ids.size() + " shell di jendela ini ikut ditutup.")
-                .setPositiveButton("Tutup", (d, w) -> closeWindow(index))
-                .setNegativeButton("Batal", null)
+                .setTitle("Close Window " + (index + 1) + "?")
+                .setMessage(ids.size() == 1 ? "This will close the shells in this window."
+                        : ids.size() + " shells in this window will close.")
+                .setPositiveButton("Close", (d, w) -> closeWindow(index))
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -633,7 +633,7 @@ final class TerminalWorkspace {
             tabs.addView(tab);
         }
         Button add = button("+", v -> newWindow());
-        add.setContentDescription("Jendela terminal baru");
+        add.setContentDescription("New Terminal Window");
         add.setMinWidth(dp(48));
         tabs.addView(add);
         if (layout.activeWindow() != scrolledWindow || layout.windowCount() != scrolledCount) {

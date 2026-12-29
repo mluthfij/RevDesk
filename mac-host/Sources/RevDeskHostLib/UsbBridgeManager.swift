@@ -66,11 +66,11 @@ public final class UsbBridgeManager {
             self.preferredSerial = preferredSerial
 
             guard let binary = Self.findBinary() else {
-                emit(.failed(message: "adb tidak ditemukan (pasang Android platform-tools atau Homebrew android-platform-tools)."))
+                emit(.failed(message: "no adb found (the Android platform-tools or Homebrew android-platform-tools)."))
                 return
             }
             binaryPath = binary
-            Log.info("Kabel USB aktif: memantau adb reverse tcp:\(port) tcp:\(port) via \(binary)")
+            Log.info("USB cable is active: monitoring adb reverse tcp: \(port) tcp: \(port) via \(binary)")
             reconcileLocked()
 
             let poll = DispatchSource.makeTimerSource(queue: queue)
@@ -105,7 +105,7 @@ public final class UsbBridgeManager {
         let listResult = runAdb(binary: binary, args: ["devices", "-l"], timeout: Self.commandTimeoutSeconds)
         guard listResult.exitCode == 0 else {
             activeSerial = nil
-            emit(.failed(message: "adb devices gagal dijalankan."))
+            emit(.failed(message: "Adb devices failed to launch."))
             return
         }
 
@@ -122,7 +122,7 @@ public final class UsbBridgeManager {
             emit(.multipleDevices)
         case .serialNotFound(let serial):
             activeSerial = nil
-            emit(.failed(message: "Perangkat USB \(serial) tidak ditemukan."))
+            emit(.failed(message: "USB device \(serial) not found."))
         case .selected(let device):
             ensureReverseLocked(binary: binary, device: device)
         }
@@ -141,12 +141,12 @@ public final class UsbBridgeManager {
                            timeout: Self.commandTimeoutSeconds)
         if apply.exitCode == 0 {
             activeSerial = device.serial
-            Log.info("Kabel USB siap: adb -s \(device.serial) reverse \(spec) \(spec)")
+            Log.info("USB cable ready: adb -s \(device.serial) reverse \(spec) \(spec)")
             emit(.ready(serial: device.serial, model: device.model))
         } else {
             activeSerial = nil
             let detail = apply.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            emit(.failed(message: detail.isEmpty ? "Gagal memasang adb reverse." : detail))
+            emit(.failed(message: detail.isEmpty ? "Failed to install reverse adb." : detail))
         }
     }
 

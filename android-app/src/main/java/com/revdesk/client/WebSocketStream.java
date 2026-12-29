@@ -57,10 +57,10 @@ public final class WebSocketStream implements Closeable {
     public static WebSocketStream connect(Protocol.Endpoint endpoint, int connectTimeoutMs, int readTimeoutMs)
             throws IOException {
         if (endpoint == null || !endpoint.useWebSocket) {
-            throw new IOException("Endpoint bukan WebSocket");
+            throw new IOException("Endpoint is not a WebSocket URL");
         }
         if (!endpoint.secure && !Protocol.isLoopbackHost(endpoint.host)) {
-            throw new IOException("ws:// tanpa TLS hanya diizinkan untuk loopback");
+            throw new IOException("Unencrypted ws:// is allowed only on loopback addresses");
         }
 
         Socket socket = null;
@@ -127,7 +127,7 @@ public final class WebSocketStream implements Closeable {
             ssl.startHandshake();
             HostnameVerifier verifier = HttpsURLConnection.getDefaultHostnameVerifier();
             if (!verifier.verify(endpoint.host, ssl.getSession())) {
-                throw new IOException("Sertifikat TLS tidak cocok untuk host " + endpoint.host);
+                throw new IOException("The TLS certificate does not match the host " + endpoint.host);
             }
             return ssl;
         } catch (IOException | RuntimeException e) {
@@ -167,7 +167,7 @@ public final class WebSocketStream implements Closeable {
         String response = readHttpHeaders(rawIn);
         String[] lines = response.split("\r\n");
         if (lines.length == 0 || !lines[0].contains(" 101")) {
-            throw new IOException("Upgrade WebSocket ditolak: " + (lines.length > 0 ? lines[0] : "kosong"));
+            throw new IOException("WebSocket upgrade rejected: " + (lines.length > 0 ? lines[0] : "empty"));
         }
         String accept = null;
         for (int i = 1; i < lines.length; i++) {
@@ -177,7 +177,7 @@ public final class WebSocketStream implements Closeable {
             }
         }
         if (!expectedAccept.equals(accept)) {
-            throw new IOException("Sec-WebSocket-Accept tidak valid");
+            throw new IOException("Invalid Sec-WebSocket-Accept");
         }
     }
 
@@ -187,10 +187,10 @@ public final class WebSocketStream implements Closeable {
         final byte[] terminator = {'\r', '\n', '\r', '\n'};
         while (matched < 4) {
             if (buf.size() >= MAX_HEADER_BYTES) {
-                throw new IOException("Header HTTP WebSocket terlalu besar");
+                throw new IOException("WebSocket HTTP headers are too large");
             }
             int b = in.read();
-            if (b < 0) throw new EOFException("Koneksi putus saat handshake WebSocket");
+            if (b < 0) throw new EOFException("Connection lost during the WebSocket handshake");
             buf.write(b);
             if (b == terminator[matched]) {
                 matched++;
@@ -307,7 +307,7 @@ public final class WebSocketStream implements Closeable {
         @Override
         public void write(byte[] b, int off, int len) throws IOException {
             if (len == 0) return;
-            if (closed) throw new IOException("WebSocket sudah ditutup");
+            if (closed) throw new IOException("WebSocket is closed");
             synchronized (writeLock) {
                 writeClientFrame(rawOut, OP_BINARY, b, off, len, rng);
             }
@@ -367,7 +367,7 @@ public final class WebSocketStream implements Closeable {
                     int n = rawIn.read(dst, off, want);
                     if (n < 0) {
                         eof = true;
-                        throw new EOFException("Koneksi WebSocket putus di tengah frame");
+                        throw new EOFException("WebSocket connection lost mid-frame");
                     }
                     dataRemaining -= n;
                     return n;
@@ -377,7 +377,7 @@ public final class WebSocketStream implements Closeable {
                         int n = rawIn.read(controlBuf, controlPos, controlLen - controlPos);
                         if (n < 0) {
                             eof = true;
-                            throw new EOFException("Koneksi WebSocket putus di tengah control frame");
+                            throw new EOFException("WebSocket connection lost mid-control frame");
                         }
                         controlPos += n;
                     }
@@ -403,17 +403,17 @@ public final class WebSocketStream implements Closeable {
                 int n = rawIn.read(headerBuf, headerPos, headerTarget - headerPos);
                 if (n < 0) {
                     if (headerPos == 0 && !messageOpen) return false;
-                    throw new EOFException("Koneksi WebSocket putus saat membaca header");
+                    throw new EOFException("WebSocket connection lost while reading the header");
                 }
                 headerPos += n;
                 if (!headerBaseDone && headerPos >= 2) {
                     headerBaseDone = true;
                     int lenCode = headerBuf[1] & 0x7F;
                     if ((headerBuf[1] & 0x80) != 0) {
-                        throw new IOException("Frame server WebSocket tidak boleh di-mask");
+                        throw new IOException("Server WebSocket frames must be unmasked");
                     }
                     if ((headerBuf[0] & 0x70) != 0) {
-                        throw new IOException("Bit RSV WebSocket tidak didukung");
+                        throw new IOException("WebSocket RSV bits are not supported");
                     }
                     if (lenCode == 126) headerTarget = 4;
                     else if (lenCode == 127) headerTarget = 10;
@@ -436,7 +436,7 @@ public final class WebSocketStream implements Closeable {
                 for (int i = 2; i < 10; i++) {
                     payloadLen = (payloadLen << 8) | (headerBuf[i] & 0xFF);
                 }
-                if (payloadLen < 0) throw new IOException("Panjang frame WebSocket tidak valid");
+                if (payloadLen < 0) throw new IOException("Invalid WebSocket frame length");
             }
 
             // Reset header state for the next frame before dispatching.
@@ -446,7 +446,7 @@ public final class WebSocketStream implements Closeable {
 
             if (opcode >= 0x08) {
                 if (!fin || payloadLen > MAX_CONTROL_BYTES) {
-                    throw new IOException("Control frame WebSocket tidak valid");
+                    throw new IOException("Invalid WebSocket control frame");
                 }
                 inControl = true;
                 controlOp = opcode;
@@ -455,23 +455,23 @@ public final class WebSocketStream implements Closeable {
                 return true;
             }
             if (opcode == OP_TEXT) {
-                throw new IOException("Frame teks WebSocket tidak didukung");
+                throw new IOException("WebSocket text frames are not supported");
             }
             if (opcode == OP_BINARY) {
-                if (messageOpen) throw new IOException("Frame binary baru sebelum pesan sebelumnya selesai");
+                if (messageOpen) throw new IOException("A new WebSocket binary frame arrived before the previous message ended");
                 if (payloadLen > Protocol.MAX_WS_MESSAGE_BYTES) {
-                    throw new IOException("Pesan WebSocket melebihi batas 2 MB");
+                    throw new IOException("WebSocket message exceeds the 2 MB limit");
                 }
                 messageOpen = !fin;
                 messageBytes = (int) payloadLen;
             } else if (opcode == OP_CONT) {
-                if (!messageOpen) throw new IOException("Continuation frame tanpa pesan awal");
+                if (!messageOpen) throw new IOException("Continuation frame without an initial message");
                 if (payloadLen > Protocol.MAX_WS_MESSAGE_BYTES - messageBytes) {
-                    throw new IOException("Pesan WebSocket terfragmentasi melebihi batas 2 MB");
+                    throw new IOException("Fragmented WebSocket message exceeds the 2 MB limit");
                 }
                 messageBytes += (int) payloadLen;
             } else {
-                throw new IOException("Opcode WebSocket tidak dikenal: " + opcode);
+                throw new IOException("Unknown WebSocket opcode: " + opcode);
             }
 
             dataFin = fin;

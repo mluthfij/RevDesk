@@ -9,8 +9,8 @@ enum UdpVideoSenderError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unsupportedAddress(let host): return "Alamat tablet tidak didukung untuk UDP: \(host)"
-        case .socket(let call, let code): return "\(call) gagal: \(String(cString: strerror(code)))"
+        case .unsupportedAddress(let host): return "Tablet addresses not supported for UDP: \(host)"
+        case .socket(let call, let code): return "\(call) failed: \(String(cString: strerror(code)))"
         }
     }
 }
@@ -100,7 +100,7 @@ final class UdpVideoSender {
                     stats.abortedFrames += 1
                     if !transient {
                         lastFailure = error
-                        Log.debug("sendto gagal: \(String(cString: strerror(error)))")
+                        Log.debug("sendto failed: \(String(cString: strerror(error)))")
                     }
                     return false
                 }
@@ -130,7 +130,7 @@ final class UdpVideoSender {
         let transient = error == ENOBUFS || error == EAGAIN || error == EWOULDBLOCK || error == EINTR
         if !transient {
             lastFailure = error
-            Log.debug("audio sendto gagal: \(String(cString: strerror(error)))")
+            Log.debug("audio sendto failed: \(String(cString: strerror(error)))")
         }
         return false
     }

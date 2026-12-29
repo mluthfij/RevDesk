@@ -14,7 +14,7 @@ HOST="${1:?usage: smoke.sh <host> [port] [pin] [seconds] [udp|tcp] [out.h264]}"
 PORT="${2:-47910}"
 PIN="${3:-}"
 if [[ -z "$PIN" ]]; then
-  read -rsp "PIN dari terminal Mac: " PIN
+  read -rsp "PIN from the Mac terminal: " PIN
   echo
 fi
 

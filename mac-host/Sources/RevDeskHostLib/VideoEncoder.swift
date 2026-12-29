@@ -19,7 +19,7 @@ enum VideoEncoderError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .sessionCreationFailed(let status):
-            return "VideoToolbox gagal membuat encoder H.264 hardware (OSStatus \(status))."
+            return "VideoToolbox failed to create H.264 hardware encoder (OSStatus \(status))."
         }
     }
 }
@@ -85,7 +85,7 @@ final class VideoEncoder {
             compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &created)
         usesLowLatencyRateControl = status == noErr
         if status != noErr {
-            Log.warn("Low-latency rate control tidak tersedia (OSStatus \(status)); memakai encoder hardware biasa.")
+            Log.warn("Low-latency rate control is unavailable (OSStatus \(status) ); using regular hardware encoding.")
             status = VTCompressionSessionCreate(
                 allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
                 encoderSpecification: hardwareSpec as CFDictionary, imageBufferAttributes: nil,
@@ -113,7 +113,7 @@ final class VideoEncoder {
         set(kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4, optional: true)
         applyRate()
         VTCompressionSessionPrepareToEncodeFrames(created)
-        Log.info("Encoder H.264 siap: \(width)x\(height) @ \(fps) fps, \(bitrateKbps) kbps, low-latency RC=\(usesLowLatencyRateControl)")
+        Log.info("Encoder H.264 ready: \(width)x\(height) @ \(fps) fps, \(bitrateKbps) kbps, low-latency RC=\(usesLowLatencyRateControl)")
     }
 
     func stop() {
@@ -133,7 +133,7 @@ final class VideoEncoder {
         self.fps = fps
         self.bitrateKbps = bitrateKbps
         applyRate()
-        Log.info("Encoder diperbarui: \(fps) fps, \(bitrateKbps) kbps")
+        Log.info("Updated encoding: \(fps) fps, \(bitrateKbps) kbps")
     }
 
     /// Returns and resets counters (for periodic logging).
@@ -165,7 +165,7 @@ final class VideoEncoder {
                 wasForcedKeyframe: forceKey)
         }
         if status != noErr {
-            Log.debug("VTCompressionSessionEncodeFrame gagal: \(status)")
+            Log.debug("VTCompressionSessionEncodeFrame failed: \(status)")
             if forceKey { forceKeyframe() }
         }
     }
@@ -186,7 +186,7 @@ final class VideoEncoder {
         guard let session else { return false }
         let status = VTSessionSetProperty(session, key: key, value: value)
         if status != noErr {
-            let message = "Properti encoder \(key) ditolak (OSStatus \(status))"
+            let message = "Encoder property \(key) rejected (OSStatus \(status) )"
             if optional { Log.debug(message) } else { Log.warn(message) }
         }
         return status == noErr
@@ -279,7 +279,7 @@ final class VideoEncoder {
             if let patched = H264SpsRewriter.withLowLatencyVui(sps) {
                 rewritten = patched
             } else {
-                Log.warn("SPS tidak bisa di-rewrite; memakai SPS asli (decoder mungkin menahan frame).")
+                Log.warn("SPS could not be rewritten; using original SPS (decoder might hold frame).")
                 rewritten = sps
             }
             lock.lock()
