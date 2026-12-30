@@ -34,3 +34,10 @@ mac-host/CameraExtension/*.xcodeproj/
 
 # Cloudflare relay (wrangler cache)
 cloudflare-relay/.wrangler/
+
+# .NET / windows-host
+windows-host/**/bin/
+windows-host/**/obj/
+windows-host/artifacts/
+windows-host/out/
+windows-host/**/TestResults/

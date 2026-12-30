@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The host itself, without OS specifics: control server, UDP sender, session, test pattern, dev encoder. -->
+  <PropertyGroup>
+    <RootNamespace>TabMon.Host</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TabMon.Host.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TabMon.Core/TabMon.Core.csproj" />
+  </ItemGroup>
+</Project>

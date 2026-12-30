@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure protocol, crypto and bitstream logic shared by every part of the Windows host (no sockets, no OS APIs). -->
+  <PropertyGroup>
+    <RootNamespace>TabMon.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TabMon.Core.Tests" />
+  </ItemGroup>
+</Project>

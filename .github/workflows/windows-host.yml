@@ -1,0 +1,82 @@
+# Builds and tests the Windows host (C#), then runs its self-tests in a real Windows session:
+# Media Foundation H.264, Desktop Duplication capture with GPU colour conversion, and DNS-SD.
+# Runs only when the Windows host changes (Windows minutes cost double on this private repo).
+name: Windows host
+
+on:
+  push:
+    paths:
+      - "windows-host/**"
+      - "testdata/**"
+      - ".github/workflows/windows-host.yml"
+  pull_request:
+    paths:
+      - "windows-host/**"
+      - "testdata/**"
+      - ".github/workflows/windows-host.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-host-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows (tests + self-tests)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows-host
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      TABMON_HOST: src/TabMon.Cli/bin/Release/net10.0/tabmon-host.dll
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build
+        run: |
+          dotnet build tests/TabMon.Core.Tests -c Release
+          dotnet build tests/TabMon.Host.Tests -c Release
+          dotnet build src/TabMon.Cli -c Release
+      - name: Core tests
+        run: dotnet test --project tests/TabMon.Core.Tests -c Release --no-build
+      - name: Host tests
+        run: dotnet test --project tests/TabMon.Host.Tests -c Release --no-build
+      - name: Machine
+        run: |
+          [Environment]::OSVersion.VersionString
+          Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, VideoModeDescription -AutoSize
+          "Media Foundation (mfplat.dll): $(Test-Path "$env:WINDIR\System32\mfplat.dll")"
+          "ffmpeg: $((Get-Command ffmpeg -ErrorAction SilentlyContinue).Source)"
+          New-Item -ItemType Directory -Force out | Out-Null
+      # The self-tests depend on what the runner's session offers (GPU, Media Foundation, mDNS),
+      # so they report without failing the job until they have been seen passing here.
+      - name: Self-test encoder (default choice)
+        continue-on-error: true
+        run: dotnet $env:TABMON_HOST --selftest-encode out/encode-default.h264 --verbose
+      - name: Self-test encoder (Media Foundation software)
+        continue-on-error: true
+        env:
+          TABMON_ENCODER: software
+        run: dotnet $env:TABMON_HOST --selftest-encode out/encode-mf-software.h264 --verbose
+      - name: Self-test capture
+        continue-on-error: true
+        run: dotnet $env:TABMON_HOST --selftest-capture out/capture.h264 --verbose
+      - name: Self-test Bonjour
+        continue-on-error: true
+        run: dotnet $env:TABMON_HOST --selftest-bonjour --port 47999 --verbose
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-host-selftest
+          path: windows-host/out/
+          retention-days: 7
+          if-no-files-found: ignore

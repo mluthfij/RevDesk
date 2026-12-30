@@ -1,0 +1,822 @@
+using System.Globalization;
+using System.Net.Sockets;
+using TabMon.Core;
+
+namespace TabMon.Host;
+
+public sealed record HostConfiguration
+{
+    public ushort Port { get; init; } = ProtocolConstants.DefaultPort;
+    public int Width { get; init; } = ProtocolConstants.DefaultWidth;
+    public int Height { get; init; } = ProtocolConstants.DefaultHeight;
+    public int DefaultFps { get; init; } = ProtocolConstants.DefaultFps;
+    public int DefaultBitrateKbps { get; init; } = ProtocolConstants.DefaultBitrateKbps;
+    public required string Pin { get; init; }
+    public required string ServiceName { get; init; }
+
+    /// <summary>
+    /// Stream a synthetic moving pattern instead of the screen: checks Wi-Fi, decoder and latency on
+    /// the tablet without capturing anything.
+    /// </summary>
+    public bool TestPattern { get; init; }
+
+    /// <summary>Let touches on the tablet click, drag and scroll on this computer.</summary>
+    public bool InputEnabled { get; init; } = true;
+
+    /// <summary>Wider timeouts, inflight window, and stricter rate limit for cross-network / VPN links.</summary>
+    public bool RemoteMode { get; init; }
+
+    /// <summary>Cloudflare Tunnel mode (wss:// over TCP 443 via cloudflared → loopback WebSocket).</summary>
+    public TunnelMode TunnelMode { get; init; } = new TunnelMode.Off();
+
+    /// <summary>Loopback WebSocket port (defaults to port + 1 when a tunnel is on).</summary>
+    public ushort? TunnelPort { get; init; }
+
+    /// <summary>Remembered tablets (pairing without PIN). Null keeps the host PIN-only.</summary>
+    public PairedDeviceStore? PairedDevices { get; init; }
+
+    /// <summary>Let the tablet turn on this computer's sound on its speaker.</summary>
+    public bool SystemAudioEnabled { get; init; } = true;
+
+    /// <summary>Announce the host over Bonjour so tablets find it without typing an address.</summary>
+    public bool Advertise { get; init; } = true;
+}
+
+/// <summary>Snapshot pushed to the UI (on the session queue) whenever state or stream metrics change.</summary>
+public sealed record HostStatus
+{
+    public bool Running { get; init; }
+    public bool DisplayOnline { get; init; }
+    public string DisplayDescription { get; init; } = "";
+    public string? ClientIP { get; init; }
+    public TransportMode? Transport { get; init; }
+    public int TargetFps { get; init; }
+    public int BitrateKbps { get; init; }
+    public int ActualFps { get; init; }
+    public int ActualKbps { get; init; }
+    public double EncodeMs { get; init; }
+    public int AbortedFrames { get; init; }
+    public InputState InputState { get; init; } = InputState.Unavailable;
+    public InputLockState InputLock { get; init; } = InputLockState.Unavailable;
+    public bool LocalNetworkBlocked { get; init; }
+
+    /// <summary>Hex id of the remembered tablet that is connected right now, if any.</summary>
+    public string? ActiveDeviceId { get; init; }
+
+    /// <summary>"USB", "LAN", "VPN", "WSS" or "Internet" for the connected tablet.</summary>
+    public string? ActiveConnection { get; init; }
+
+    /// <summary>Whether the connected tablet's app can send its clipboard; null when no tablet is connected.</summary>
+    public bool? TabletClipboard { get; init; }
+
+    public bool SystemAudioActive { get; init; }
+}
+
+/// <summary>
+/// Orchestrates capture ↔ encoder ↔ network for one tablet at a time.
+///
+/// Threading: session state lives on the session queue; frames are captured and encoded on the
+/// video queue; the control server runs on its own queue; encoder output arrives on the encoder's
+/// thread and only touches the lock-protected target.
+/// </summary>
+public sealed class HostSession : IControlServerDelegate, IDisposable
+{
+    private sealed record ActiveClient(ulong SessionId, ClientRequest Request, NegotiatedStream Stream);
+
+    private sealed record StreamTarget(ulong SessionId, TransportMode Transport, bool AudioEnabled);
+
+    /// <summary>
+    /// After the screen stops changing, the last frame is re-encoded a few times so the encoder can
+    /// spend the idle bandwidth sharpening text that was blurred during motion.
+    /// </summary>
+    private const ulong RefinementDelayNs = 120_000_000;
+    private const ulong RefinementSpacingNs = 60_000_000;
+    private const int MaxRefinements = 4;
+
+    /// <summary>
+    /// The SM-T285's decoder, like many hardware decoders, outputs a frame only once the next one
+    /// arrives. When the screen stops changing the last change would wait on the tablet until the
+    /// first idle refinement, so the last frame is repeated as soon as no newer frame follows within
+    /// about one frame interval. Repeats of unchanged pixels are near-empty P-frames.
+    /// </summary>
+    private const int FlushRepeats = 2;
+    private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(50);
+    private const int StatsEveryTicks = 100; // 5 s
+
+    private readonly HostConfiguration _config;
+    private readonly IHostPlatform _platform;
+    private readonly ControlServer _server;
+    private readonly UdpVideoSender _udpSender;
+    private readonly IInputInjector _injector;
+    private readonly SerialQueue _main = new("tabmon.session");
+    private readonly SerialQueue _video = new("tabmon.video", ThreadPriority.Highest);
+    private IServiceAdvertiser? _advertiser;
+    private bool _started;
+
+    // Session-queue state.
+    private ActiveClient? _client;
+    private IFrameSource? _source;
+    private bool _displayOnline;
+    /// <summary>The tablet is not showing the screen (its File & Terminal page, or TabMon out of sight).</summary>
+    private bool _videoPaused;
+    private int _generation;
+    private bool _keepAwake;
+    private HostStatus _status = new();
+
+    // Video-queue state.
+    private IVideoEncoder? _encoder;
+    private int _videoGeneration = -1;
+    private VideoFrame? _lastFrame;
+    private ulong _lastCaptureNs;
+    private ulong _lastEncodeNs;
+    private ulong _lastPtsUs;
+    private int _refinementsSent;
+    private bool _keyframePending;
+    private readonly IdrThrottle _keyframeThrottle = new();
+    private QueueTimer? _ticker;
+    private int _ticks;
+    private QueueTimer? _flushTimer;
+    private int _flushRemaining;
+    private int _streamFps = 60;
+    /// <summary>A screen change waits for the tablet's acknowledgements (see <see cref="ControlServer.VideoPipeHasRoom"/>).</summary>
+    private bool _encodeDeferred;
+    private int _deferredSinceStats;
+    private int _idrRequestsSinceStats;
+
+    // Encoder-thread state (guarded by _targetLock).
+    private readonly Lock _targetLock = new();
+    private StreamTarget? _target;
+    private bool _systemAudioAllowed;
+    private uint _nextFrameSeq;
+    /// <summary>
+    /// After a frame is lost the tablet cannot decode anything until the next IDR, so P-frames are
+    /// not even sent: that bandwidth goes to the keyframe instead.
+    /// </summary>
+    private bool _skipUntilKeyframe;
+    private bool _warnedLocalNetwork;
+
+    public HostSession(HostConfiguration config, IHostPlatform platform)
+    {
+        _config = config;
+        _platform = platform;
+        _systemAudioAllowed = config.SystemAudioEnabled;
+        _status = _status with { TargetFps = config.DefaultFps, BitrateKbps = config.DefaultBitrateKbps };
+        _udpSender = new UdpVideoSender(platform.ConfigureVideoSocket);
+        var tunnelOn = !config.TunnelMode.IsOff;
+        ushort? tunnelPort = tunnelOn ? config.TunnelPort ?? TunnelConfig.DefaultTunnelPort(config.Port) : null;
+        _server = new ControlServer(config.Port, config.Pin, config.ServiceName, config.RemoteMode || tunnelOn, tunnelPort, config.PairedDevices);
+        _injector = platform.CreateInputInjector(config.Width, config.Height);
+        _injector.TextInputFocused += () => _main.Post(() =>
+        {
+            if (_client is { } client) _server.SendShowKeyboard(client.SessionId);
+        });
+    }
+
+    /// <summary>Raised on the session queue whenever the status changes.</summary>
+    public event Action<HostStatus>? StatusChanged;
+
+    /// <summary>A listener failed; the host cannot go on.</summary>
+    public event Action<string>? FatalError;
+
+    /// <summary>The control port actually bound (useful with port 0 in tests).</summary>
+    public ushort Port => _server.Port;
+
+    public ushort? TunnelPort => _server.TunnelPort;
+
+    public HostStatus Status => _main.Send(() => _status);
+
+    /// <summary>
+    /// Bonjour TXT. "id" is this host's pairing id (already sent in clear in CHALLENGE), so a paired
+    /// tablet finds its host at whatever address DHCP gave it today instead of a stale saved IP.
+    /// </summary>
+    public static Dictionary<string, string> TxtRecord(HostConfiguration config)
+    {
+        var txt = new Dictionary<string, string>
+        {
+            ["v"] = ProtocolConstants.Version.ToString(CultureInfo.InvariantCulture),
+            ["w"] = config.Width.ToString(CultureInfo.InvariantCulture),
+            ["h"] = config.Height.ToString(CultureInfo.InvariantCulture),
+        };
+        if (config.PairedDevices is { } paired) txt["id"] = DevicePairing.Hex(paired.HostId);
+        return txt;
+    }
+
+    // MARK: - Lifecycle
+
+    public void Start()
+    {
+        if (_started) return;
+        _started = true;
+        _server.Delegate = this;
+        _server.FatalError += message => _main.Post(() => ReportFatalError(message));
+        // The control server starts first so the tablet can connect while the rest comes up.
+        _server.Start();
+        if (_config.Advertise && _platform.CreateAdvertiser() is { } advertiser)
+        {
+            try
+            {
+                advertiser.Start(_config.ServiceName, ProtocolConstants.ServiceType, _server.Port, TxtRecord(_config));
+                _advertiser = advertiser;
+            }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+            {
+                Log.Warn($"Bonjour gagal diaktifkan ({e.Message}); tablet tetap bisa tersambung lewat alamat IP.");
+                advertiser.Dispose();
+            }
+        }
+        _main.Send(() =>
+        {
+            _status = _status with { Running = true };
+            if (_config.TestPattern)
+            {
+                _displayOnline = true;
+                _status = _status with { DisplayOnline = true, DisplayDescription = "Mode uji (tanpa rekam layar)" };
+                Log.Info("Mode test pattern: tanpa merekam layar; tablet menerima pola bergerak sintetis.");
+            }
+            else if (_platform.CanCaptureScreen)
+            {
+                _displayOnline = true;
+                _status = _status with { DisplayOnline = true, DisplayDescription = "Monitor utama (dicerminkan)" };
+            }
+            else
+            {
+                _status = _status with { DisplayDescription = "Tidak ada sumber layar di platform ini" };
+                Log.Warn("Platform ini tidak bisa merekam layar: jalankan dengan --test-pattern.");
+            }
+            EmitStatus();
+        });
+        _video.Send(() =>
+        {
+            _ticker = _video.CreateTimer(Tick);
+            _ticker.Schedule(TickInterval, TickInterval);
+        });
+    }
+
+    public void Shutdown()
+    {
+        if (!_started) return;
+        _started = false;
+        _main.Send(() =>
+        {
+            _status = _status with
+            {
+                Running = false, ClientIP = null, ActiveDeviceId = null, ActiveConnection = null, Transport = null,
+                TabletClipboard = null, SystemAudioActive = false, DisplayOnline = false,
+                InputState = InputState.Unavailable, InputLock = InputLockState.Unavailable,
+            };
+            EmitStatus();
+            _advertiser?.Dispose();
+            _advertiser = null;
+        });
+        _server.Stop();
+        _main.Send(() =>
+        {
+            _client = null;
+            _injector.Reset(); // a finger still down must not leave a button held
+            _injector.SetMode(InjectorMode.Off);
+            StopStreaming();
+            _udpSender.Close();
+        });
+        _video.Send(() =>
+        {
+            _ticker?.Cancel();
+            _ticker = null;
+        });
+    }
+
+    public void Dispose()
+    {
+        Shutdown();
+        _server.Dispose();
+        _udpSender.Dispose();
+        _video.Dispose();
+        _main.Dispose();
+    }
+
+    /// <summary>Forgets a remembered tablet and drops its live session.</summary>
+    public void RemovePairedDevice(string id)
+    {
+        _config.PairedDevices?.Remove(id);
+        _server.Revoke(id);
+    }
+
+    /// <summary>Lets the tablet turn on this computer's sound (it still has its own Audio button).</summary>
+    public void SetSystemAudioEnabled(bool enabled)
+    {
+        lock (_targetLock) _systemAudioAllowed = enabled;
+    }
+
+    // MARK: - Sessions (session queue)
+
+    private void BeginClientSession(ClientRequest request, ulong sessionId, NegotiatedStream stream)
+    {
+        StopStreaming();
+        _client = new ActiveClient(sessionId, request, stream);
+        _status = _status with
+        {
+            ClientIP = request.Ip,
+            ActiveDeviceId = request.Identity is { } identity ? DevicePairing.Hex(identity.DeviceId) : null,
+            ActiveConnection = request.ConnectionKind,
+            Transport = stream.Transport,
+            TargetFps = stream.Fps,
+            BitrateKbps = stream.BitrateKbps,
+            InputState = stream.InputState,
+            LocalNetworkBlocked = false,
+            TabletClipboard = request.Hello.CapabilitiesExt.HasFlag(ClientCapabilitiesExt.Clipboard),
+            SystemAudioActive = false,
+        };
+        EmitStatus();
+        if (stream.Transport == TransportMode.Udp && request.Address is { } address)
+        {
+            try
+            {
+                _udpSender.Open(address, request.Hello.UdpPort);
+            }
+            catch (SocketException e)
+            {
+                Log.Error($"UDP ke tablet gagal dibuka: {e.Message}");
+            }
+        }
+        SetTarget(new StreamTarget(sessionId, stream.Transport, AudioEnabled: false));
+        ApplyInputState(stream.InputState, sessionId);
+        _videoPaused = false;
+        StartStreamingIfReady();
+    }
+
+    private void EndClientSession(ulong sessionId)
+    {
+        if (_client?.SessionId != sessionId) return;
+        _client = null;
+        _videoPaused = false;
+        _status = _status with
+        {
+            ClientIP = null, ActiveDeviceId = null, ActiveConnection = null, Transport = null, ActualFps = 0, ActualKbps = 0,
+            EncodeMs = 0, InputState = InputState.Unavailable, InputLock = InputLockState.Unavailable, TabletClipboard = null,
+            SystemAudioActive = false,
+        };
+        EmitStatus();
+        SetTarget(null);
+        _injector.Reset();
+        _injector.SetMode(InjectorMode.Off);
+        StopStreaming();
+        _udpSender.Close();
+    }
+
+    private void StartStreamingIfReady()
+    {
+        if (_client is not { } client || !_displayOnline || _videoPaused || _source is not null) return;
+        var stream = client.Stream;
+        IFrameSource? source;
+        try
+        {
+            source = _config.TestPattern
+                ? new TestPatternSource(_config.Width, _config.Height, stream.Fps)
+                : _platform.CreateScreenCapture(_config.Width, _config.Height, stream.Fps);
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
+        {
+            Log.Error($"Rekam layar gagal dimulai: {e.Message}");
+            _main.PostAfter(TimeSpan.FromSeconds(1), StartStreamingIfReady);
+            return;
+        }
+        if (source is null) return;
+        _generation++;
+        var generation = _generation;
+        _video.Send(() => CreateEncoder(stream, generation));
+        source.Stopped += reason => _main.Post(() => CaptureStopped(generation, reason));
+        _source = source;
+        _injector.SetTarget(source.Target);
+        SetKeepAwake(true);
+        try
+        {
+            source.Start(_video, frame => HandleCaptured(frame, generation));
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
+        {
+            Log.Error($"Rekam layar gagal dimulai: {e.Message}");
+            CaptureStopped(generation, e.Message);
+        }
+    }
+
+    private void CaptureStopped(int generation, string reason)
+    {
+        if (generation != _generation || _source is not { } source) return;
+        Log.Warn($"Rekam layar berhenti: {reason}. Dicoba lagi sebentar lagi.");
+        _source = null;
+        source.Dispose();
+        _video.Post(() =>
+        {
+            _lastFrame?.Dispose();
+            _lastFrame = null;
+        });
+        _main.PostAfter(TimeSpan.FromSeconds(1), StartStreamingIfReady);
+    }
+
+    private void StopStreaming()
+    {
+        _generation++;
+        if (_source is { } source)
+        {
+            _source = null;
+            source.Stop();
+            source.Dispose();
+        }
+        _video.Post(() =>
+        {
+            _videoGeneration = -1;
+            _flushTimer?.Cancel();
+            _flushRemaining = 0;
+            _encoder?.Dispose();
+            _encoder = null;
+            _lastFrame?.Dispose();
+            _lastFrame = null;
+        });
+        SetKeepAwake(false);
+    }
+
+    private void SetTarget(StreamTarget? target)
+    {
+        lock (_targetLock)
+        {
+            _target = target;
+            _skipUntilKeyframe = false;
+            _warnedLocalNetwork = false;
+        }
+    }
+
+    private void SetVideoPaused(bool paused, ulong sessionId)
+    {
+        if (_client?.SessionId != sessionId || paused == _videoPaused) return;
+        _videoPaused = paused;
+        Log.Info(paused
+            ? "Tablet tidak menampilkan layar (File & Terminal atau TabMon di latar belakang): video dijeda, sesi tetap tersambung."
+            : "Tablet menampilkan layar lagi: video lanjut.");
+        if (paused) StopStreaming();
+        else StartStreamingIfReady();
+    }
+
+    private void SetKeepAwake(bool keepAwake)
+    {
+        if (_keepAwake == keepAwake) return;
+        _keepAwake = keepAwake;
+        _platform.SetDisplayKeepAwake(keepAwake);
+    }
+
+    // MARK: - Touch input
+
+    /// <summary>What a tablet's touches can do this session. Called on the control queue during the handshake.</summary>
+    private InputState InputStateFor(HelloPayload hello)
+    {
+        if (!_config.InputEnabled || !hello.Capabilities.HasFlag(ClientCapabilities.TouchInput)) return InputState.Unavailable;
+        if (_config.TestPattern) return InputState.DryRun;
+        return _platform.InputPermitted ? InputState.Active : InputState.NeedsPermission;
+    }
+
+    private void ApplyInputState(InputState state, ulong sessionId)
+    {
+        _status = _status with { InputState = state };
+        EmitStatus();
+        UpdateInputLockAvailability(sessionId);
+        switch (state)
+        {
+            case InputState.Active:
+                _injector.SetMode(InjectorMode.Post);
+                Log.Info("Sentuhan aktif: ketuk = klik, tahan = klik kanan, dua jari = scroll, geser tiga jari = Task View/desktop virtual.");
+                break;
+            case InputState.DryRun:
+                _injector.SetMode(InjectorMode.DryRun);
+                Log.Info("Sentuhan mode uji: gerakan di tablet hanya dicatat di log ini, tidak dikirim ke sistem.");
+                break;
+            case InputState.NeedsPermission:
+                _injector.SetMode(InjectorMode.Off);
+                Log.Warn("Sentuhan tablet belum bisa mengontrol komputer ini di platform ini.");
+                break;
+            default:
+                _injector.SetMode(InjectorMode.Off);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The local keyboard/mouse lock comes with the Windows input layer; until then the tablet is told
+    /// it is unavailable, so it never offers a lock nobody could undo.
+    /// </summary>
+    private void UpdateInputLockAvailability(ulong sessionId)
+    {
+        if (_client is not { } client || client.SessionId != sessionId || !client.Request.Hello.Capabilities.HasFlag(ClientCapabilities.InputLock)) return;
+        _status = _status with { InputLock = InputLockState.Unavailable };
+        EmitStatus();
+        _server.SendInputLockStatus(InputLockState.Unavailable, InputLockReason.InputUnavailable, sessionId);
+    }
+
+    private void SetInputLock(bool locked, ulong sessionId)
+    {
+        if (_client is not { } client || client.SessionId != sessionId) return;
+        if (locked) Log.Warn("Tablet meminta kunci keyboard/mouse, tetapi kunci lokal belum tersedia di host ini: permintaan ditolak.");
+        _server.SendInputLockStatus(InputLockState.Unavailable, InputLockReason.InputUnavailable, sessionId);
+    }
+
+    private void UpdateAudioEnabled(bool enabled, ulong sessionId)
+    {
+        if (_client is not { } client || client.SessionId != sessionId) return;
+        // System audio capture comes with the Windows audio layer (WASAPI loopback).
+        if (enabled) Log.Info("Tablet meminta suara komputer, tetapi audio belum tersedia di host ini.");
+        _server.SendAudioStatus(AudioState.Unavailable, sessionId);
+    }
+
+    // MARK: - Video (video queue)
+
+    private void CreateEncoder(NegotiatedStream stream, int generation)
+    {
+        _encoder?.Dispose();
+        _encoder = null;
+        _streamFps = stream.Fps;
+        try
+        {
+            var encoder = _platform.CreateEncoder(new EncoderSettings(_config.Width, _config.Height, stream.Fps, stream.BitrateKbps), HandleEncoded);
+            encoder.ParameterSetsChanged += (sps, pps) => _server.SendVideoConfig(sps, pps);
+            encoder.Start();
+            _encoder = encoder;
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception)
+        {
+            Log.Error($"Encoder H.264 gagal dibuat: {e.Message}");
+        }
+        _videoGeneration = generation;
+        _lastFrame?.Dispose();
+        _lastFrame = null;
+        _refinementsSent = MaxRefinements;
+        _keyframePending = false;
+        _encodeDeferred = false;
+        _keyframeThrottle.Reset();
+    }
+
+    private void HandleCaptured(VideoFrame frame, int generation)
+    {
+        if (generation != _videoGeneration)
+        {
+            frame.Dispose(); // from a capture that was already stopped
+            return;
+        }
+        _lastFrame?.Dispose();
+        _lastFrame = frame;
+        _lastCaptureNs = MonotonicClock.NowNs;
+        _refinementsSent = 0;
+        Encode(frame);
+        ScheduleFlush(FlushRepeats);
+    }
+
+    /// <summary>
+    /// Arms the repeat that pushes the newest frame out of the tablet's decoder if nothing newer is
+    /// encoded first. Every capture re-arms it, so during motion it never fires.
+    /// </summary>
+    private void ScheduleFlush(int repeats)
+    {
+        _flushRemaining = repeats;
+        _flushTimer ??= _video.CreateTimer(FlushTick);
+        // A quarter interval of slack so a capture that is merely a little late wins the race.
+        _flushTimer.Schedule(TimeSpan.FromTicks(TimeSpan.TicksPerSecond / Math.Max(_streamFps, 1) * 5 / 4));
+    }
+
+    private void FlushTick()
+    {
+        if (_flushRemaining <= 0 || _lastFrame is not { } frame || _encoder is null) return;
+        _flushRemaining--;
+        Encode(frame);
+        if (_flushRemaining > 0) _flushTimer?.Schedule(TimeSpan.FromTicks(TimeSpan.TicksPerSecond / Math.Max(_streamFps, 1)));
+    }
+
+    private void Encode(VideoFrame frame)
+    {
+        if (_encoder is not { } encoder) return;
+        if (!_server.VideoPipeHasRoom())
+        {
+            // Only the newest screen matters: _lastFrame is encoded once the tablet catches up.
+            if (!_encodeDeferred) _deferredSinceStats++;
+            _encodeDeferred = true;
+            return;
+        }
+        _encodeDeferred = false;
+        var now = MonotonicClock.NowNs;
+        var ptsUs = now / 1_000;
+        if (ptsUs <= _lastPtsUs) ptsUs = _lastPtsUs + 1;
+        _lastPtsUs = ptsUs;
+        _lastEncodeNs = now;
+        encoder.Encode(frame, ptsUs);
+    }
+
+    /// <summary>
+    /// Forces an IDR (throttled). If the screen is idle, the last frame is re-encoded right away so
+    /// the tablet recovers without waiting for the next on-screen change.
+    /// </summary>
+    private void RequestKeyframe()
+    {
+        if (_encoder is not { } encoder) return;
+        var now = MonotonicClock.NowNs;
+        if (!_keyframeThrottle.ShouldAllow(now))
+        {
+            _keyframePending = true;
+            return;
+        }
+        _keyframePending = false;
+        encoder.ForceKeyframe();
+        if (_lastFrame is { } frame && unchecked(now - _lastCaptureNs) > 20_000_000)
+        {
+            Encode(frame);
+            ScheduleFlush(FlushRepeats);
+        }
+    }
+
+    /// <summary>Runs on the video queue after the tablet acknowledged video.</summary>
+    private void ResumeDeferredEncode()
+    {
+        if (!_encodeDeferred || _lastFrame is not { } frame) return;
+        Encode(frame);
+        if (!_encodeDeferred) ScheduleFlush(FlushRepeats);
+    }
+
+    private void Tick()
+    {
+        _ticks++;
+        if (_keyframePending) RequestKeyframe();
+
+        if (_lastFrame is { } frame && _encoder is not null && _refinementsSent < MaxRefinements)
+        {
+            var now = MonotonicClock.NowNs;
+            if (unchecked(now - _lastCaptureNs) >= RefinementDelayNs && unchecked(now - _lastEncodeNs) >= RefinementSpacingNs)
+            {
+                _refinementsSent++;
+                Encode(frame);
+                ScheduleFlush(1); // or the sharpest refinement stays inside the decoder
+            }
+        }
+
+        if (_ticks % StatsEveryTicks != 0 || _encoder is not { } encoder) return;
+        var e = encoder.TakeStats();
+        var u = _udpSender.TakeStats();
+        if (e.Frames == 0 && u.AbortedFrames == 0) return;
+        var seconds = StatsEveryTicks * TickInterval.TotalSeconds;
+        var fps = e.Frames / seconds;
+        var kbps = e.Bytes * 8 / seconds / 1_000;
+        var encodeMs = e.Frames > 0 ? e.EncodeLatencyUsTotal / (double)e.Frames / 1_000 : 0;
+        var deferred = _deferredSinceStats;
+        var idrRequests = _idrRequestsSinceStats;
+        _deferredSinceStats = 0;
+        _idrRequestsSinceStats = 0;
+        Log.Info(string.Create(CultureInfo.InvariantCulture,
+            $"Stream: {fps:0} fps, {kbps:0} kbps, {e.Keyframes} keyframe (diminta tablet {idrRequests}, encoder buang {e.Dropped}), encode {encodeMs:0.0} ms, frame gagal kirim {u.AbortedFrames}, menunggu tablet {deferred}"));
+        _main.Post(() =>
+        {
+            if (_client is null) return;
+            _status = _status with { ActualFps = (int)Math.Round(fps), ActualKbps = (int)Math.Round(kbps), EncodeMs = encodeMs, AbortedFrames = u.AbortedFrames };
+            EmitStatus();
+        });
+    }
+
+    /// <summary>Runs on the encoder's output thread.</summary>
+    private void HandleEncoded(EncodedFrame frame)
+    {
+        StreamTarget target;
+        uint frameSeq;
+        lock (_targetLock)
+        {
+            if (_target is not { } current || (_skipUntilKeyframe && !frame.IsKeyframe)) return;
+            target = current;
+            _skipUntilKeyframe = false;
+            frameSeq = _nextFrameSeq;
+            _nextFrameSeq = unchecked(_nextFrameSeq + 1);
+        }
+        var delivered = target.Transport == TransportMode.Udp
+            ? _udpSender.Send(frame.Data, target.SessionId, frameSeq, frame.PtsUs, frame.IsKeyframe)
+            : _server.SendTcpVideoFrame(target.SessionId, frameSeq, frame.PtsUs, frame.IsKeyframe, frame.Data);
+        if (delivered) return;
+        // A missing frame breaks the reference chain: the next frame must be an IDR.
+        bool warn;
+        lock (_targetLock)
+        {
+            _skipUntilKeyframe = true;
+            warn = target.Transport == TransportMode.Udp && !_warnedLocalNetwork && _udpSender.IsBlockedByLocalNetworkPolicy;
+            if (warn) _warnedLocalNetwork = true;
+        }
+        if (warn)
+        {
+            Log.Warn(OperatingSystem.IsMacOS()
+                ? "macOS memblokir video UDP ke tablet (\"No route to host\"): izinkan Jaringan Lokal untuk aplikasi yang menjalankan tabmon-host. Sementara itu tablet otomatis pindah ke TCP."
+                : "Sistem menolak mengirim video UDP ke tablet: periksa firewall atau antivirus. Sementara itu tablet otomatis pindah ke TCP.");
+            _main.Post(() =>
+            {
+                _status = _status with { LocalNetworkBlocked = true };
+                EmitStatus();
+            });
+        }
+        _video.Post(() => _keyframePending = true);
+    }
+
+    private void ReportFatalError(string message)
+    {
+        Log.Error(message);
+        if (FatalError is { } handler) handler(message);
+        else Environment.Exit(1);
+    }
+
+    private void EmitStatus() => StatusChanged?.Invoke(_status);
+
+    // MARK: - IControlServerDelegate (control queue)
+
+    public NegotiatedStream Negotiate(ClientRequest request)
+    {
+        var hello = request.Hello;
+        var fps = ProtocolConstants.ValidFps.Contains(hello.Fps) ? hello.Fps : _config.DefaultFps;
+        var bitrate = hello.BitrateKbps is >= ProtocolConstants.MinBitrateKbps and <= ProtocolConstants.MaxBitrateKbps
+            ? hello.BitrateKbps : _config.DefaultBitrateKbps;
+        var transport = !request.ViaTunnel && hello.Transport == TransportMode.Udp && hello.UdpPort != 0 ? TransportMode.Udp : TransportMode.Tcp;
+        bool audioAllowed;
+        lock (_targetLock) audioAllowed = _systemAudioAllowed;
+        var audioState = !_config.TestPattern && audioAllowed && _platform.SupportsSystemAudio && hello.Capabilities.HasFlag(ClientCapabilities.Audio)
+            ? AudioState.Off : AudioState.Unavailable;
+        return new NegotiatedStream(_config.Width, _config.Height, fps, bitrate, transport, InputStateFor(hello), audioState);
+    }
+
+    public void DidAuthenticate(ClientRequest request, ulong sessionId, NegotiatedStream stream) =>
+        _main.Post(() => BeginClientSession(request, sessionId, stream));
+
+    public void DidRequestKeyframe(ulong sessionId) => _video.Post(() =>
+    {
+        _idrRequestsSinceStats++;
+        RequestKeyframe();
+    });
+
+    public void VideoPipeDrained(ulong sessionId) => _video.Post(ResumeDeferredEncode);
+
+    public void DidRequestParams(ulong sessionId, int fps, int bitrateKbps) => _main.Post(() =>
+    {
+        if (_client is not { } client || client.SessionId != sessionId) return;
+        var fpsChanged = client.Stream.Fps != fps;
+        _client = client with { Stream = client.Stream with { Fps = fps, BitrateKbps = bitrateKbps } };
+        _status = _status with { TargetFps = fps, BitrateKbps = bitrateKbps };
+        EmitStatus();
+        var source = _source;
+        _video.Post(() =>
+        {
+            _encoder?.Update(fps, bitrateKbps);
+            _streamFps = fps;
+        });
+        if (fpsChanged) source?.UpdateFps(fps);
+    });
+
+    public void DidReceivePointer(ulong sessionId, InputPointerPayload pointer) => _injector.Handle(pointer);
+
+    public void DidReceiveScroll(ulong sessionId, InputScrollPayload scroll) => _injector.Handle(scroll);
+
+    public void DidReceiveSwipe(ulong sessionId, InputSwipePayload swipe) => _injector.Handle(swipe);
+
+    public void DidReceiveSwipeTrack(ulong sessionId, InputSwipeTrackPayload track) => _injector.Handle(track);
+
+    public void DidReceiveMoveRel(ulong sessionId, InputMoveRelPayload moveRel) => _injector.Handle(moveRel);
+
+    public void DidReceiveText(ulong sessionId, InputTextPayload text) => _injector.Handle(text);
+
+    public void DidReceiveKey(ulong sessionId, InputKeyPayload key) => _injector.Handle(key);
+
+    public void DidReceiveHardwareKey(ulong sessionId, InputHardwareKeyPayload key) => _injector.Handle(key);
+
+    public void DidReceiveMouseRel(ulong sessionId, InputMouseRelPayload mouse) => _injector.Handle(mouse);
+
+    public void DidSetAudioEnabled(ulong sessionId, bool enabled) => _main.Post(() => UpdateAudioEnabled(enabled, sessionId));
+
+    public void DidSetInputLock(ulong sessionId, bool locked) => _main.Post(() => SetInputLock(locked, sessionId));
+
+    public void DidReceiveMicFrame(ulong sessionId, byte[] frame)
+    {
+        // The tablet microphone is only sent after a MIC_REQUEST, which this host does not make yet.
+    }
+
+    public void DidReceiveMicStatus(ulong sessionId, MicState state)
+    {
+    }
+
+    public void DidReceiveCameraFrame(ulong sessionId, CameraFramePayload frame)
+    {
+    }
+
+    public void DidReceiveCameraStatus(ulong sessionId, CameraStatusPayload status)
+    {
+    }
+
+    public void DidReceiveRemote(ulong sessionId, ControlFrame frame)
+    {
+        if (frame.Type == ControlMessageType.SetVideoPaused)
+        {
+            var paused = frame.Payload.Length > 0 && frame.Payload[0] == 1;
+            _main.Post(() => SetVideoPaused(paused, sessionId));
+        }
+        // Files and terminal come with the remote-access service.
+    }
+
+    public void DidReceiveClipboard(ulong sessionId, byte[] payload)
+    {
+        // Tablet → PC clipboard comes with the Windows clipboard layer.
+    }
+
+    public void SessionDidEnd(ulong sessionId, string reason) => _main.Post(() => EndClientSession(sessionId));
+}
