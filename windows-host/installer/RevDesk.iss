@@ -20,14 +20,14 @@ OutputBaseFilename=RevDesk-Windows-x64-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\tabmon-host.exe
+UninstallDisplayIcon={app}\RevDesk.exe
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\RevDesk\RevDesk Host"; Filename: "{app}\tabmon-host.exe"; WorkingDir: "{app}"; Comment: "Start the RevDesk Windows host in a terminal"
+Name: "{autoprograms}\RevDesk\RevDesk Host"; Filename: "{app}\RevDesk.exe"; WorkingDir: "{app}"; Comment: "Start RevDesk"
 Name: "{autoprograms}\RevDesk\Uninstall RevDesk"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "{app}\tabmon-host.exe"; Description: "Start RevDesk Host (opens a terminal)"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\RevDesk.exe"; Description: "Start RevDesk"; Flags: postinstall nowait skipifsilent

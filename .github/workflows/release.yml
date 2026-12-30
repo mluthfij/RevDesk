@@ -115,11 +115,13 @@ jobs:
         run: |
           dotnet publish src/TabMon.Cli/TabMon.Cli.csproj -c Release -r win-x64 --self-contained true -o publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish src/RevDesk.Desktop/RevDesk.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @"
-          RevDesk Windows host (command line)
+          RevDesk Windows host
 
-          Extract the entire ZIP, then run tabmon-host.exe from a terminal.
-          Run tabmon-host.exe --help for options. Windows 10 21H2 or later is required.
+          Extract the entire ZIP, then run RevDesk.exe to open the desktop app.
+          The optional command-line host is tabmon-host.exe. Windows 10 21H2 or later is required.
           This package includes the .NET runtime and does not require a separate .NET installation.
           "@ | Set-Content -Encoding UTF8 publish/README.txt
           $version = $env:TAG.TrimStart('v')
@@ -138,11 +140,12 @@ jobs:
           $setup = "$env:GITHUB_WORKSPACE\RevDesk-Windows-x64-Setup-$version.exe"
           $testDir = Join-Path $env:RUNNER_TEMP "RevDesk-install-test"
           $install = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$testDir") -Wait -PassThru
-          if ($install.ExitCode -ne 0 -or -not (Test-Path "$testDir\tabmon-host.exe")) { throw "Installer smoke test failed: $($install.ExitCode)" }
-          & "$testDir\tabmon-host.exe" --help
-          if ($LASTEXITCODE -ne 0) { throw "Installed host failed to start" }
+          if ($install.ExitCode -ne 0 -or -not (Test-Path "$testDir\RevDesk.exe")) { throw "Installer smoke test failed: $($install.ExitCode)" }
+          $ui = Start-Process -FilePath "$testDir\RevDesk.exe" -ArgumentList '--selftest-ui' -PassThru
+          if (-not $ui.WaitForExit(45000)) { $ui.Kill(); throw "Desktop self-test timed out" }
+          if ($ui.ExitCode -ne 0) { throw "Installed desktop self-test failed: $($ui.ExitCode)" }
           $uninstall = Start-Process -FilePath "$testDir\unins000.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
-          if ($uninstall.ExitCode -ne 0 -or (Test-Path "$testDir\tabmon-host.exe")) { throw "Uninstall smoke test failed: $($uninstall.ExitCode)" }
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path "$testDir\RevDesk.exe")) { throw "Uninstall smoke test failed: $($uninstall.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows

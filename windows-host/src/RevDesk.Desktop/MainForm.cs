@@ -1,0 +1,138 @@
+using QRCoder;
+using TabMon.Core;
+using TabMon.Host;
+using TabMon.Windows;
+
+namespace RevDesk.Desktop;
+
+internal sealed class MainForm : Form
+{
+    private readonly WindowsHostPlatform platform = new();
+    private readonly PairedDeviceStore devices = new(PairedDeviceStore.DefaultPath());
+    private readonly Label status = new() { AutoSize = true, Text = "Stopped", Font = new Font("Segoe UI", 12, FontStyle.Bold) };
+    private readonly Label pin = new() { AutoSize = true, Font = new Font("Segoe UI", 20, FontStyle.Bold) };
+    private readonly Label address = new() { AutoSize = true, MaximumSize = new Size(440, 0) };
+    private readonly Label details = new() { AutoSize = true, MaximumSize = new Size(440, 0) };
+    private readonly Label qrHint = new() { AutoSize = true, MaximumSize = new Size(440, 0), Text = "Start the host to show the pairing QR code." };
+    private readonly PictureBox qr = new() { Width = 190, Height = 190, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, Visible = false };
+    private readonly Button toggle = new() { Text = "Start host", AutoSize = true };
+    private readonly Button newPin = new() { Text = "New PIN", AutoSize = true };
+    private readonly Button showQr = new() { Text = "Show QR code", AutoSize = true, Enabled = false };
+    private readonly CheckBox touch = new() { Text = "Allow touch control", AutoSize = true, Checked = true };
+    private readonly CheckBox discover = new() { Text = "Advertise on local network", AutoSize = true, Checked = true };
+    private readonly CheckBox remember = new() { Text = "Remember paired devices", AutoSize = true, Checked = true };
+    private readonly CheckBox remote = new() { Text = "Remote / VPN mode", AutoSize = true };
+    private readonly NumericUpDown port = new() { Minimum = 1, Maximum = 65535, Value = ProtocolConstants.DefaultPort, Width = 100 };
+    private readonly ListBox deviceList = new() { Width = 420, Height = 75, DisplayMember = nameof(DeviceItem.Name) };
+    private readonly TextBox logs = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Width = 420, Height = 120 };
+    private readonly NotifyIcon tray;
+    private HostSession? session;
+    private string secret = PairingCrypto.GeneratePin6();
+    private bool quitting;
+
+    public MainForm(bool selfTest = false)
+    {
+        Text = "RevDesk"; MinimumSize = new Size(530, 580); ClientSize = new Size(560, 760); StartPosition = FormStartPosition.CenterScreen; Font = new Font("Segoe UI", 9F);
+        var root = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(20) };
+        Controls.Add(root);
+        root.Controls.Add(new Label { Text = "RevDesk", AutoSize = true, Font = new Font("Segoe UI", 20, FontStyle.Bold), Margin = new Padding(0, 0, 0, 12) });
+        var connection = Section("Connection");
+        connection.Controls.Add(Row(status, toggle)); connection.Controls.Add(Row(new Label { Text = "Pairing PIN", AutoSize = true }, pin, newPin));
+        connection.Controls.Add(address); connection.Controls.Add(details); connection.Controls.Add(showQr); connection.Controls.Add(qrHint); connection.Controls.Add(qr); root.Controls.Add(connection);
+        var settings = Section("Settings");
+        settings.Controls.Add(Row(new Label { Text = "Port", AutoSize = true }, port)); settings.Controls.Add(touch); settings.Controls.Add(discover); settings.Controls.Add(remember); settings.Controls.Add(remote);
+        settings.Controls.Add(new Label { Text = "Windows mirrors the primary monitor. Extended display, system audio, microphone, camera, clipboard and remote terminal are not yet available.", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray }); root.Controls.Add(settings);
+        var deviceSection = Section("Paired devices"); deviceSection.Controls.Add(deviceList);
+        var forget = new Button { Text = "Forget selected device", AutoSize = true }; forget.Click += (_, _) => ForgetDevice(); deviceSection.Controls.Add(forget); root.Controls.Add(deviceSection);
+        var activity = Section("Activity"); activity.Controls.Add(logs); var clear = new Button { Text = "Clear log", AutoSize = true }; clear.Click += (_, _) => logs.Clear(); activity.Controls.Add(clear); root.Controls.Add(activity);
+        toggle.Click += (_, _) => { if (session is null) StartHost(); else StopHost(); };
+        newPin.Click += (_, _) => { secret = PairingCrypto.GeneratePin6(); pin.Text = secret; };
+        showQr.Click += (_, _) => { qr.Visible = !qr.Visible; showQr.Text = qr.Visible ? "Hide QR code" : "Show QR code"; };
+        devices.Changed += DevicesChanged; Log.Handler = LogLine;
+        var menu = new ContextMenuStrip(); menu.Items.Add("Open RevDesk", null, (_, _) => ShowWindow()); menu.Items.Add("Quit", null, (_, _) => { quitting = true; Close(); });
+        tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "RevDesk", ContextMenuStrip = menu, Visible = true }; tray.DoubleClick += (_, _) => ShowWindow();
+        FormClosing += OnClosing; pin.Text = secret; RefreshDevices(); RefreshAddress();
+        if (selfTest) Shown += (_, _) => RunSelfTest();
+    }
+
+    private static FlowLayoutPanel Section(string title)
+    {
+        var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Width = 445, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 12), BackColor = Color.White };
+        panel.Controls.Add(new Label { Text = title, AutoSize = true, Font = new Font("Segoe UI", 11, FontStyle.Bold), Margin = new Padding(0, 0, 0, 8) }); return panel;
+    }
+    private static FlowLayoutPanel Row(params Control[] controls) { var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight }; row.Controls.AddRange(controls); return row; }
+    private void StartHost(bool selfTest = false)
+    {
+        HostSession? candidate = null;
+        try
+        {
+            var config = new HostConfiguration { Port = (ushort)port.Value, Pin = secret, ServiceName = $"RevDesk @ {Environment.MachineName}", InputEnabled = touch.Checked, Advertise = discover.Checked, RemoteMode = remote.Checked, PairedDevices = remember.Checked ? devices : null, SystemAudioEnabled = false };
+            candidate = new HostSession(config, platform);
+            candidate.StatusChanged += value => Ui(() => ApplyStatus(value));
+            candidate.FatalError += error => Ui(() => { MessageBox.Show(this, error, "RevDesk", MessageBoxButtons.OK, MessageBoxIcon.Error); StopHost(); });
+            candidate.Start(); session = candidate; SetRunning(true); ApplyStatus(candidate.Status); RefreshAddress(); UpdateQr();
+        }
+        catch (Exception e) { session = null; candidate?.Dispose(); SetRunning(false); if (selfTest) throw; MessageBox.Show(this, $"Could not start the host: {e.Message}", "RevDesk", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+    private void RunSelfTest()
+    {
+        try
+        {
+            using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            probe.Start(); port.Value = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
+            StartHost(true);
+            if (session is null || !session.Status.Running) throw new InvalidOperationException("Host did not start");
+            StopHost();
+        }
+        catch (Exception e) { Log.Error($"Desktop self-test failed: {e}"); Environment.ExitCode = 1; }
+        finally { quitting = true; Close(); }
+    }
+    private void StopHost()
+    {
+        var active = session; session = null; if (active is null) return; active.Dispose(); SetRunning(false); status.Text = "Stopped"; details.Text = ""; qr.Visible = false; showQr.Text = "Show QR code";
+        var old = qr.Image; qr.Image = null; old?.Dispose(); qrHint.Text = "Start the host to show the pairing QR code.";
+    }
+    private void SetRunning(bool running)
+    {
+        toggle.Text = running ? "Stop host" : "Start host"; port.Enabled = touch.Enabled = discover.Enabled = remember.Enabled = remote.Enabled = newPin.Enabled = !running; showQr.Enabled = running && qr.Image is not null;
+    }
+    private void ApplyStatus(HostStatus s)
+    {
+        if (session is null) return;
+        status.Text = s.ClientIP is null ? "Waiting for tablet" : $"Connected · {s.ClientIP}";
+        details.Text = s.ClientIP is null ? s.DisplayDescription : $"{s.DisplayDescription} · {s.Transport} · {s.ActualFps} fps · {s.ActualKbps} kbps"; RefreshDevices();
+    }
+    private void RefreshAddress()
+    {
+        var values = NetworkInfo.LanAddresses(); address.Text = values.Count == 0 ? "No LAN address found. Connect to a network." : $"LAN: {string.Join(", ", values.Select(a => a.Address))}   Port: {port.Value}";
+    }
+    private void UpdateQr()
+    {
+        var routes = NetworkInfo.LanAddresses().Select(a => new QrPayload.Route(QrPayload.Mode.Lan, a.Address, (ushort)port.Value));
+        var uri = QrPayload.FromRoutes(routes, secret)?.EncodeUri();
+        if (uri is null) { showQr.Enabled = false; qrHint.Text = "No LAN address is available for a QR code."; return; }
+        using var generator = new QRCodeGenerator(); using var data = generator.CreateQrCode(uri, QRCodeGenerator.ECCLevel.M); using var code = new PngByteQRCode(data); using var stream = new MemoryStream(code.GetGraphic(6));
+        var previous = qr.Image; qr.Image = new Bitmap(stream); previous?.Dispose(); showQr.Enabled = true; qrHint.Text = "This QR code contains the active pairing PIN. Keep it private.";
+    }
+    private sealed record DeviceItem(string Id, string Name);
+    private void RefreshDevices()
+    {
+        var selected = (deviceList.SelectedItem as DeviceItem)?.Id; deviceList.Items.Clear();
+        foreach (var d in devices.Devices) deviceList.Items.Add(new DeviceItem(d.Id, $"{d.Name} · {d.LastConnection ?? "Not connected"}"));
+        for (var i = 0; i < deviceList.Items.Count; i++) if (((DeviceItem)deviceList.Items[i]).Id == selected) deviceList.SelectedIndex = i;
+    }
+    private void ForgetDevice()
+    {
+        if (deviceList.SelectedItem is not DeviceItem d || MessageBox.Show(this, $"Forget {d.Name}?", "RevDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (session is { } active) active.RemovePairedDevice(d.Id); else devices.Remove(d.Id); RefreshDevices();
+    }
+    private void DevicesChanged() => Ui(RefreshDevices);
+    private void LogLine(string line) => Ui(() => { if (logs.TextLength > 50000) logs.Clear(); logs.AppendText(line + Environment.NewLine); });
+    private void Ui(Action action) { if (!IsDisposed && IsHandleCreated) { try { BeginInvoke(action); } catch (InvalidOperationException) { } } }
+    private void ShowWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+    private void OnClosing(object? sender, FormClosingEventArgs e)
+    {
+        if (!quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
+        Log.Handler = null; devices.Changed -= DevicesChanged; StopHost(); tray.Visible = false; tray.Dispose(); platform.Dispose();
+    }
+}
