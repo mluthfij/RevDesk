@@ -16,9 +16,9 @@
     <string name="pin_label">PIN</string>
     <string name="pin_label_remote">PIN or remote key</string>
     <string name="pin_label_tunnel">Tunnel passphrase (WSS)</string>
-    <string name="pin_hint">6 digits from the RevDesk menu on your Mac</string>
+    <string name="pin_hint">6 digits shown in RevDesk on the computer</string>
     <string name="pin_hint_remote">6-digit PIN or passphrase of at least 12 characters</string>
-    <string name="pin_hint_tunnel">At least 12 characters from RevDesk on your Mac</string>
+    <string name="pin_hint_tunnel">At least 12 characters from RevDesk on the computer</string>
     <string name="tunnel_transport_note">WSS mode on port 443 uses TCP with TLS automatically (no UDP or VPN).</string>
     <string name="usb_transport_note">USB cable: direct TCP over adb reverse (~1 ms, no Wi-Fi).</string>
     <string name="transport">Transport</string>
@@ -42,8 +42,8 @@
     <string name="auto_connect">Connect to the last Mac automatically when the app opens</string>
     <string name="paired_macs_empty">No paired Macs. Connect once with a PIN or scan a QR code to pair this tablet.</string>
     <string name="usb_connect">USB cable</string>
-    <string name="usb_hint">USB mode selected (127.0.0.1). Enter the PIN from the RevDesk menu on your Mac and tap Connect, or scan the QR code in the USB tab.</string>
-    <string name="qr_scan_hint">Point the camera at the QR code in the RevDesk menu on your Mac</string>
+    <string name="usb_hint">USB mode selected (127.0.0.1). Enter the PIN shown in RevDesk on the computer and tap Connect, or scan its USB QR code.</string>
+    <string name="qr_scan_hint">Point the camera at the pairing QR code in RevDesk on the computer</string>
     <string name="qr_cancel">Close</string>
     <string name="qr_camera_denied">Camera permission denied. Allow camera access for RevDesk in Settings.</string>
     <string name="qr_no_camera">This device has no available camera.</string>

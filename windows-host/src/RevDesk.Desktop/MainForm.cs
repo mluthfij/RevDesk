@@ -38,7 +38,9 @@ internal sealed class MainForm : Form
         root.Controls.Add(new Label { Text = "RevDesk", AutoSize = true, Font = new Font("Segoe UI", 20, FontStyle.Bold), Margin = new Padding(0, 0, 0, 12) });
         var connection = Section("Connection");
         connection.Controls.Add(Row(status, toggle)); connection.Controls.Add(Row(new Label { Text = "Pairing PIN", AutoSize = true }, pin, newPin));
-        connection.Controls.Add(address); connection.Controls.Add(details); connection.Controls.Add(showQr); connection.Controls.Add(qrHint); connection.Controls.Add(qr); root.Controls.Add(connection);
+        connection.Controls.Add(address);
+        connection.Controls.Add(new Label { Text = "On the tablet, use RevDesk Android 0.1.1 or newer (not the older TabMon app). Select this computer's LAN address, or scan its QR code.", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray });
+        connection.Controls.Add(details); connection.Controls.Add(showQr); connection.Controls.Add(qrHint); connection.Controls.Add(qr); root.Controls.Add(connection);
         var settings = Section("Settings");
         settings.Controls.Add(Row(new Label { Text = "Port", AutoSize = true }, port)); settings.Controls.Add(touch); settings.Controls.Add(discover); settings.Controls.Add(remember); settings.Controls.Add(remote);
         settings.Controls.Add(new Label { Text = "Windows mirrors the primary monitor. Extended display, system audio, microphone, camera, clipboard and remote terminal are not yet available.", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray }); root.Controls.Add(settings);

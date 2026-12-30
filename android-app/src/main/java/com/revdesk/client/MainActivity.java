@@ -1014,7 +1014,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             port = looksLikeWs ? (lowerHost.startsWith("wss://") ? 443 : 80) : -1;
         }
         if (rawHost.isEmpty()) {
-            showStatus("Enter the Mac's IP address or wss:// URL, or select a Mac from the list.");
+            showStatus("Enter the computer's IP address or wss:// URL, or select it from the list.");
             return;
         }
         if (!looksLikeWs && (port < 1 || port > 65_535)) {
@@ -1038,7 +1038,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         } else if (!Protocol.isValidSecret(pin)) {
             showStatus(remoteCheck.isChecked()
                     ? "Enter a 6-digit PIN or a 12–128 character passphrase without control characters."
-                    : "Enter the 6-digit PIN shown on the Mac.");
+                    : "Enter the 6-digit PIN shown in RevDesk on the computer.");
             return;
         }
         int fpsId = fpsGroup.getCheckedRadioButtonId();

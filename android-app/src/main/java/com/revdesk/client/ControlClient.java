@@ -928,7 +928,7 @@ public final class ControlClient {
                 case Protocol.AUTH_FAIL_BUSY:
                     return new IOException("Another tablet is using this Mac");
                 case Protocol.AUTH_FAIL_BAD_PIN:
-                    return new FatalAuthException(reason, "Incorrect PIN. Check the current PIN in the RevDesk menu on the Mac. It changes each time the host starts.");
+                    return new FatalAuthException(reason, "Incorrect PIN. Check the PIN shown in RevDesk on the computer you are connecting to, and verify its address.");
                 case Protocol.AUTH_FAIL_BAD_VERSION:
                     return new FatalAuthException(reason, "Protocol version mismatch. Update the app and revdesk-host.");
                 case Protocol.AUTH_FAIL_RATE_LIMITED:

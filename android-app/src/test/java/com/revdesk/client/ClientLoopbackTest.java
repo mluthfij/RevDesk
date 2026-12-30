@@ -137,6 +137,7 @@ public final class ClientLoopbackTest {
         volatile InetAddress host;
         volatile byte[] lastFrame;
         volatile int fatalReason;
+        volatile String fatalMessage;
         ControlClient control;
 
         @Override public void onStateChanged(int state, String detail) { log.add("state " + state); }
@@ -171,6 +172,7 @@ public final class ClientLoopbackTest {
 
         @Override public void onFatalError(int authFailReason, String message) {
             fatalReason = authFailReason;
+            fatalMessage = message;
             log.add("fatal " + authFailReason);
         }
 
@@ -611,6 +613,8 @@ public final class ClientLoopbackTest {
                 host.expect(Protocol.MSG_AUTH_PROOF);
                 host.send(Protocol.MSG_AUTH_FAIL, new byte[] {Protocol.AUTH_FAIL_BAD_PIN});
                 events.await("fatal " + Protocol.AUTH_FAIL_BAD_PIN);
+                check(events.fatalMessage.contains("computer"), "PIN error refers to the selected computer");
+                check(!events.fatalMessage.contains("Mac"), "PIN error is not Mac-specific");
                 server.setSoTimeout(1_500);
                 try {
                     server.accept().close();

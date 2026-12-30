@@ -24,5 +24,6 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 "$JAVAC" --release 8 -Xlint:-options -d "$OUT" "$SRC/Protocol.java" "$SRC/FrameReassembler.java" \
   "$SRC/ThreadConfigurator.java" "$SRC/ControlClient.java" "$SRC/UdpVideoReceiver.java" \
+  "$SRC/DevicePairing.java" "$SRC/WebSocketStream.java" \
   src/test/java/com/revdesk/client/DesktopSmokeClient.java
 exec "$JAVA" -cp "$OUT" com.revdesk.client.DesktopSmokeClient "$HOST" "$PORT" "$PIN" "${4:-10}" "${5:-udp}" ${6:+"$6"}
