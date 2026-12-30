@@ -126,7 +126,7 @@ internal sealed class TestHost : IDisposable
 {
     private readonly string _directory;
 
-    public TestHost(string pin = "123456", bool pairing = false, bool tunnel = false)
+    public TestHost(string pin = "123456", bool pairing = false, bool tunnel = false, Action<ulong, string>? writeClipboard = null)
     {
         _directory = Path.Combine(Path.GetTempPath(), $"tabmon-host-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_directory);
@@ -140,6 +140,7 @@ internal sealed class TestHost : IDisposable
             TestPattern = true,
             Advertise = false,
             PairedDevices = Store,
+            WriteClipboard = writeClipboard,
             TunnelMode = tunnel ? new TunnelMode.Manual("wss://tunnel.invalid/") : new TunnelMode.Off(),
             TunnelPort = tunnel ? (ushort)0 : null,
         }, Platform);
@@ -315,7 +316,12 @@ internal sealed class FakeTablet : IAsyncDisposable
     public async Task<ControlFrame> HandshakeAsync(string pin, HelloPayload hello, HelloIdentity? identity = null, byte[]? deviceKey = null)
     {
         var helloBytes = hello.Encode();
-        if (identity is not null) helloBytes = [.. helloBytes, .. identity.Encode()];
+        if (identity is not null)
+        {
+            helloBytes = [.. helloBytes, .. identity.Encode()];
+            if (hello.CapabilitiesExt != ClientCapabilitiesExt.None)
+                helloBytes = [.. helloBytes, (byte)hello.CapabilitiesExt];
+        }
         await SendAsync(ControlMessageType.Hello, helloBytes);
         var challenge = await ReceiveAsync();
         if (challenge.Type == ControlMessageType.AuthFail) return challenge;

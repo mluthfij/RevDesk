@@ -22,8 +22,10 @@ internal sealed class MainForm : Form
     private readonly CheckBox discover = new() { Text = "Advertise on local network", AutoSize = true, Checked = true };
     private readonly CheckBox remember = new() { Text = "Remember paired devices", AutoSize = true, Checked = true };
     private readonly CheckBox remote = new() { Text = "Remote / VPN mode", AutoSize = true };
+    private readonly CheckBox receiveClipboard = new() { Text = "Tablet clipboard to Windows", AutoSize = true, Checked = true };
+    private readonly CheckBox autoApprove = new() { Text = "Save new devices automatically", AutoSize = true };
     private readonly NumericUpDown port = new() { Minimum = 1, Maximum = 65535, Value = ProtocolConstants.DefaultPort, Width = 100 };
-    private readonly ListBox deviceList = new() { Width = 420, Height = 75, DisplayMember = nameof(DeviceItem.Name) };
+    private readonly ListBox deviceList = new() { Width = 420, Height = 75, DisplayMember = nameof(DeviceItem.Display) };
     private readonly TextBox logs = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Width = 420, Height = 120 };
     private readonly NotifyIcon tray;
     private HostSession? session;
@@ -43,9 +45,17 @@ internal sealed class MainForm : Form
         connection.Controls.Add(details); connection.Controls.Add(showQr); connection.Controls.Add(qrHint); connection.Controls.Add(qr); root.Controls.Add(connection);
         var settings = Section("Settings");
         settings.Controls.Add(Row(new Label { Text = "Port", AutoSize = true }, port)); settings.Controls.Add(touch); settings.Controls.Add(discover); settings.Controls.Add(remember); settings.Controls.Add(remote);
-        settings.Controls.Add(new Label { Text = "Windows mirrors the primary monitor. Extended display, system audio, microphone, camera, clipboard and remote terminal are not yet available.", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray }); root.Controls.Add(settings);
+        settings.Controls.Add(receiveClipboard);
+        settings.Controls.Add(new Label { Text = "Windows mirrors the primary monitor. Extended display, system audio, microphone, camera and remote terminal are not yet available.", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray }); root.Controls.Add(settings);
         var deviceSection = Section("Paired devices"); deviceSection.Controls.Add(deviceList);
         var forget = new Button { Text = "Forget selected device", AutoSize = true }; forget.Click += (_, _) => ForgetDevice(); deviceSection.Controls.Add(forget); root.Controls.Add(deviceSection);
+        var rename = new Button { Text = "Rename selected device", AutoSize = true };
+        rename.Click += (_, _) => RenameDevice();
+        deviceSection.Controls.Add(rename);
+        autoApprove.Checked = devices.AutoApprove;
+        autoApprove.CheckedChanged += (_, _) => devices.AutoApprove = autoApprove.Checked;
+        deviceSection.Controls.Add(autoApprove);
+        receiveClipboard.CheckedChanged += (_, _) => session?.SetClipboardFromTabletEnabled(receiveClipboard.Checked);
         var activity = Section("Activity"); activity.Controls.Add(logs); var clear = new Button { Text = "Clear log", AutoSize = true }; clear.Click += (_, _) => logs.Clear(); activity.Controls.Add(clear); root.Controls.Add(activity);
         toggle.Click += (_, _) => { if (session is null) StartHost(); else StopHost(); };
         newPin.Click += (_, _) => { secret = PairingCrypto.GeneratePin6(); pin.Text = secret; };
@@ -68,7 +78,32 @@ internal sealed class MainForm : Form
         HostSession? candidate = null;
         try
         {
-            var config = new HostConfiguration { Port = (ushort)port.Value, Pin = secret, ServiceName = $"RevDesk @ {Environment.MachineName}", InputEnabled = touch.Checked, Advertise = discover.Checked, RemoteMode = remote.Checked, PairedDevices = remember.Checked ? devices : null, SystemAudioEnabled = false };
+            var config = new HostConfiguration
+            {
+                Port = (ushort)port.Value,
+                Pin = secret,
+                ServiceName = $"RevDesk @ {Environment.MachineName}",
+                InputEnabled = touch.Checked,
+                Advertise = discover.Checked,
+                RemoteMode = remote.Checked,
+                PairedDevices = remember.Checked ? devices : null,
+                SystemAudioEnabled = false,
+                ClipboardFromTabletEnabled = receiveClipboard.Checked,
+                WriteClipboard = (sessionId, text) => Ui(() =>
+                {
+                    if (!ReferenceEquals(session, candidate) || !receiveClipboard.Checked ||
+                        session?.IsClipboardSessionActive(sessionId) != true) return;
+                    try
+                    {
+                        Clipboard.SetDataObject(text, true, 3, 20);
+                        Log.Info("Text copied from the tablet to the Windows clipboard.");
+                    }
+                    catch (System.Runtime.InteropServices.ExternalException)
+                    {
+                        Log.Warn("Could not update the Windows clipboard.");
+                    }
+                }),
+            };
             candidate = new HostSession(config, platform);
             candidate.StatusChanged += value => Ui(() => ApplyStatus(value));
             candidate.FatalError += error => Ui(() => { MessageBox.Show(this, error, "RevDesk", MessageBoxButtons.OK, MessageBoxIcon.Error); StopHost(); });
@@ -106,23 +141,47 @@ internal sealed class MainForm : Form
     }
     private void RefreshAddress()
     {
-        var values = NetworkInfo.LanAddresses(); address.Text = values.Count == 0 ? "No LAN address found. Connect to a network." : $"LAN: {string.Join(", ", values.Select(a => a.Address))}   Port: {port.Value}";
+        var lan = NetworkInfo.LanAddresses().Select(a => a.Address).ToArray();
+        var vpn = NetworkInfo.VpnAddresses().Select(a => a.Address).ToArray();
+        address.Text = $"LAN: {string.Join(", ", lan.DefaultIfEmpty("Unavailable"))}   Port: {port.Value}";
+        if (vpn.Length > 0) address.Text += $"\nVPN: {string.Join(", ", vpn)}";
     }
     private void UpdateQr()
     {
-        var routes = NetworkInfo.LanAddresses().Select(a => new QrPayload.Route(QrPayload.Mode.Lan, a.Address, (ushort)port.Value));
+        var routes = NetworkInfo.LanAddresses()
+            .Select(a => new QrPayload.Route(QrPayload.Mode.Lan, a.Address, (ushort)port.Value))
+            .Concat(NetworkInfo.VpnAddresses().Select(a => new QrPayload.Route(QrPayload.Mode.Remote, a.Address, (ushort)port.Value)));
         var uri = QrPayload.FromRoutes(routes, secret)?.EncodeUri();
-        if (uri is null) { showQr.Enabled = false; qrHint.Text = "No LAN address is available for a QR code."; return; }
+        if (uri is null) { showQr.Enabled = false; qrHint.Text = "No LAN or VPN address is available for a QR code."; return; }
         using var generator = new QRCodeGenerator(); using var data = generator.CreateQrCode(uri, QRCodeGenerator.ECCLevel.M); using var code = new PngByteQRCode(data); using var stream = new MemoryStream(code.GetGraphic(6));
         using var image = Image.FromStream(stream); var previous = qr.Image; qr.Image = new Bitmap(image); previous?.Dispose(); showQr.Enabled = true; qrHint.Text = "This QR code contains the active pairing PIN. Keep it private.";
     }
-    private sealed record DeviceItem(string Id, string Name);
+    private sealed record DeviceItem(string Id, string Name, string Display);
     private void RefreshDevices()
     {
         var selected = (deviceList.SelectedItem as DeviceItem)?.Id; deviceList.Items.Clear();
-        foreach (var d in devices.Devices) deviceList.Items.Add(new DeviceItem(d.Id, $"{d.Name} · {d.LastConnection ?? "Not connected"}"));
+        foreach (var d in devices.Devices) deviceList.Items.Add(new DeviceItem(d.Id, d.Name, $"{d.Name} · {d.LastConnection ?? "Not connected"}"));
         for (var i = 0; i < deviceList.Items.Count; i++) if (((DeviceItem)deviceList.Items[i]).Id == selected) deviceList.SelectedIndex = i;
     }
+    private void RenameDevice()
+    {
+        if (deviceList.SelectedItem is not DeviceItem device) return;
+        using var dialog = new Form
+        {
+            Text = "Rename device", ClientSize = new Size(330, 110),
+            StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false,
+        };
+        var name = new TextBox { Text = device.Name, Left = 12, Top = 16, Width = 305, AccessibleName = "Device name" };
+        var save = new Button { Text = "Save", DialogResult = DialogResult.OK, Left = 160, Top = 60 };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Left = 242, Top = 60 };
+        dialog.Controls.AddRange([name, save, cancel]);
+        dialog.AcceptButton = save;
+        dialog.CancelButton = cancel;
+        if (dialog.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(name.Text))
+            devices.Rename(device.Id, name.Text.Trim());
+    }
+
     private void ForgetDevice()
     {
         if (deviceList.SelectedItem is not DeviceItem d || MessageBox.Show(this, $"Forget {d.Name}?", "RevDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;

@@ -11,7 +11,7 @@
 
 **Mac:** Extract the ZIP and move `RevDesk.app` to Applications. The app has yet to be notarized by Apple, so macOS blocks it on first launch. Open System Settings → Privacy & Security and click **Open Anyway**. Grant Screen Recording and Accessibility permissions again each time you install a new version.
 
-**Windows:** Run the installer and open RevDesk Host from the Start Menu. The installer is not digitally signed, so Windows SmartScreen may show a warning. The Windows host currently mirrors the primary display; extended display, system audio, microphone, camera, clipboard, and remote terminal are not yet available.
+**Windows:** Run the installer and open RevDesk Host from the Start Menu. The installer is not digitally signed, so Windows SmartScreen may show a warning. The Windows host currently mirrors the primary display; extended display, system audio, microphone, camera, and remote terminal are not yet available.
 
 **Tablet:** Install the APK with `adb install -r RevDesk-Android-*.apk` or open it on the tablet. The APK is signed with the RevDesk release key. If you previously installed a build you signed yourself, uninstall it first.
 
