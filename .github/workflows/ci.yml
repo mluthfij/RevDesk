@@ -33,12 +33,21 @@ jobs:
         env:
           REVDESK_CAMERA: "0"
         run: ./build-app.sh
+      - name: Package DMG installer
+        working-directory: mac-host
+        env:
+          SKIP_BUILD: "1"
+        run: |
+          ./build-dmg.sh
+          cp build/RevDesk-macOS-*.dmg ../RevDesk-macOS.dmg
       - name: Zip RevDesk.app
         run: ditto -c -k --sequesterRsrc --keepParent mac-host/build/RevDesk.app RevDesk-macOS.zip
       - uses: actions/upload-artifact@v4
         with:
           name: RevDesk-macOS
-          path: RevDesk-macOS.zip
+          path: |
+            RevDesk-macOS.dmg
+            RevDesk-macOS.zip
           retention-days: 7
 
   android:

@@ -23,19 +23,34 @@ Get the latest version from the [Releases](https://github.com/mluthfij/SecondMon
 
 | File | For |
 |---|---|
-| `RevDesk-macOS-<version>.zip` | Apple Silicon Macs, macOS 14 or later: the `RevDesk.app` menu bar app |
-| `RevDesk-Android-<version>.apk` | The tablet (built for the SM-T285, Android 6.0 or later) |
-| `revdesk-inputd` | Optional, rooted tablet: see [Bluetooth mouse & keyboard](#bluetooth-mouse--keyboard-paired-to-the-tablet) |
+| `RevDesk-macOS-<version>.dmg` | Apple Silicon Macs (`arm64`): drag-to-Applications installer containing `RevDesk.app` |
+| `RevDesk-macOS-<version>.zip` | Apple Silicon Macs (`arm64`): portable archive of `RevDesk.app` |
+| `RevDesk-Windows-x64-Setup-<version>.exe` | Windows 10 21H2+ / Windows 11 (`x64`): Inno Setup desktop host installer |
+| `RevDesk-Windows-x64-<version>.zip` | Windows 10 21H2+ / Windows 11 (`x64`): portable self-contained host (`RevDesk.exe`, `tabmon-host.exe`) |
+| `RevDesk-Android-<version>.apk` | Android 6.0+ tablets and phones (universal pure-DEX APK) |
+| `revdesk-inputd` | Optional, rooted `armeabi-v7a` tablets: see [Bluetooth mouse & keyboard](#bluetooth-mouse--keyboard-paired-to-the-tablet) |
 | `SHA256SUMS.txt` | Download checksums |
 
-- **Mac:** unzip and move `RevDesk.app` to Applications. The app is not notarised by Apple yet,
+- **Mac:** open `RevDesk-macOS-<version>.dmg` and drag `RevDesk.app` into **Applications** (or unzip `RevDesk-macOS-<version>.zip`). The app is not notarised by Apple yet,
   so macOS refuses it the first time it is opened. Open System Settings → Privacy & Security, then click
   **Open Anyway**. The macOS permissions (see [macOS permissions](#macos-permissions-once)) must be granted again every
-  time a new version is installed, because release builds are not signed with a Developer ID yet.
-- **Tablet:** `adb install -r RevDesk-Android-<version>.apk`, or open the APK file on the tablet. Release APKs
-  are signed with the RevDesk release key. If the tablet still has an APK you built yourself, uninstall
+  time a new version is installed if release builds are not signed with a Developer ID yet. After enabling **Accessibility**, quit and reopen `RevDesk.app` once so macOS applies it.
+- **Windows:** run `RevDesk-Windows-x64-Setup-<version>.exe` (no separate .NET install needed) and launch **RevDesk Host** from the Start Menu, or extract the portable ZIP and run `RevDesk.exe`. The installer is not digitally signed yet, so SmartScreen may show a warning.
+- **Android:** `adb install -r RevDesk-Android-<version>.apk`, or open the APK file on the device. Release APKs
+  are signed with the RevDesk release key. If the device still has an APK you built yourself, uninstall
   that app first, because the signatures differ.
 - To build from source yourself, follow steps 1 and 2 below.
+
+## Supported devices
+
+| Role | Platform | Minimum OS & architecture | Tested / notes |
+|---|---|---|---|
+| Host | **macOS** (`RevDesk.app`, `revdesk-host`) | macOS **14.0 (Sonoma)** or later, **Apple Silicon (`arm64`: M1/M2/M3/M4)** | Tested on MacBook Pro M1 Pro. Native virtual display (`CGVirtualDisplay`), audio, mic driver, File & Terminal, clipboard. Intel (`x86_64`) builds are not provided. |
+| Host | **Windows** (`RevDesk.exe`, `tabmon-host.exe`) | **Windows 10 21H2** (build `19044`) or later, including **Windows 11**, **64-bit `x64`** | Self-contained .NET 10 runtime; requires a D3D11/Desktop Duplication GPU and Media Foundation H.264 encoder. Supports cursor, touch, keyboard, Windows gestures, extended display capture, system audio loopback, tablet mic routing, and tablet clipboard. Creating a virtual monitor without a physical display/dummy plug requires an IddCx driver (e.g. MttVDD / Parsec VDD); exposing the tablet mic to Zoom/Discord/OBS requires a virtual audio cable (e.g. VB-CABLE). Camera and File & Terminal are not yet available. `x86` and Windows `ARM64` are not provided. |
+| Client | **Android** (`RevDesk-Android-*.apk`) | **Android 6.0 (API 23)** or later (`targetSdk 35`); pure Java/DEX (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) | Tested on **Samsung Galaxy Tab A 7.0 (SM-T285, LineageOS 14.1 / Android 7.1.2)** and **Huawei MatePad (`BTK-W09`)**. Works on Android tablets and phones (including HarmonyOS/LineageOS devices with APK support) with a hardware H.264 `MediaCodec` decoder recommended. UI is locked to landscape (`sensorLandscape`); stacks cards vertically on narrower landscape screens. Can pair with up to 8 hosts and save 10 manual addresses (one active stream at a time). |
+| Optional daemon | **`revdesk-inputd`** | Rooted Android **6.0+ (API 23)**, **`armeabi-v7a`** (32-bit ARM) | Built for the SM-T285 with NDK `armv7a-linux-androideabi23-clang`. Enables grabbing Bluetooth mice/keyboards via `/dev/uhid` for full Mac control. |
+
+Not currently shipped in releases: Intel macOS, Windows 32-bit/ARM64, and iOS/iPadOS.
 
 ## How it works
 
@@ -87,6 +102,7 @@ your side is how clean the Wi-Fi is: see [Wi-Fi tuning](#wi-fi-tuning).
 
 ```bash
 bash mac-host/build-app.sh
+bash mac-host/build-dmg.sh                        # creates mac-host/build/RevDesk-macOS-<version>.dmg
 cp -R mac-host/build/RevDesk.app /Applications/   # optional
 open mac-host/build/RevDesk.app                   # or open RevDesk from Applications/Spotlight
 ```
@@ -591,9 +607,10 @@ RevDesk itself sends video, audio, touches, and keystrokes **without encryption*
 ## Releases and CI
 
 - **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request:
-  `swift test` + `RevDesk.app` on macOS, JVM tests + APK + `revdesk-inputd` on Linux. The build outputs can be
+  `swift test` + `RevDesk.app` + DMG installer on macOS, JVM tests + APK + `revdesk-inputd` on Linux. The build outputs can be
   downloaded from the run page for 7 days.
-- **Release** (`.github/workflows/release.yml`) runs when a `v*` tag is pushed. The version is taken from the tag:
+- **Windows CI** (`.github/workflows/windows-host.yml`) runs on Windows host changes and builds/tests the Inno Setup installer and self-tests on `windows-2025`.
+- **Release** (`.github/workflows/release.yml`) runs when a `v*` tag is pushed. It builds all three installers (`RevDesk-macOS-*.dmg` + `.zip`, `RevDesk-Windows-x64-Setup-*.exe` + `.zip`, `RevDesk-Android-*.apk` + `revdesk-inputd`) and `SHA256SUMS.txt`. The version is taken from the tag:
   `CFBundleShortVersionString` and `versionName` = `X.Y.Z`, the build number and `versionCode` = the number of commits.
 
 ```bash
@@ -612,7 +629,9 @@ included in release builds, because it needs a paid Apple Developer Program team
 mac-host/      Swift package: RevDeskCore (protocol, Annex-B, SPS rewrite), RevDeskHostLib (shared host runtime),
                RevDeskApp (menu bar app without Terminal), RevDeskHost (CLI),
                RevDeskVirtualDisplay (Obj-C CGVirtualDisplay shim), Drivers/RevDeskMic ("RevDesk Mic" audio driver),
-               build-app.sh, tools/, Tests/
+               build-app.sh, build-dmg.sh, tools/, Tests/
+windows-host/  C#/.NET 10 Windows host: TabMon.Core, TabMon.Host, TabMon.Windows, RevDesk.Desktop, TabMon.Cli,
+               installer/RevDesk.iss (Inno Setup), tests/
 android-app/   AndroidManifest.xml, res/, libs/ (zxing-core-3.5.4.jar), src/main (app), src/test (unit tests, smoke client),
                tools/ (decoder probe, touch probe, icon generator), build.sh, test.sh, smoke.sh
 docs/          Design specs and implementation plans

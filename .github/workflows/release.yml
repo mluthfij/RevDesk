@@ -36,12 +36,20 @@ jobs:
         run: |
           export REVDESK_VERSION="${TAG#v}" REVDESK_CAMERA=0
           ./build-app.sh
+      - name: Package DMG installer
+        working-directory: mac-host
+        run: |
+          export REVDESK_VERSION="${TAG#v}" SKIP_BUILD=1
+          ./build-dmg.sh
+          cp "build/RevDesk-macOS-${TAG#v}.dmg" "../RevDesk-macOS-${TAG#v}.dmg"
       - name: Zip
         run: ditto -c -k --sequesterRsrc --keepParent mac-host/build/RevDesk.app "RevDesk-macOS-${TAG#v}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: mac
-          path: RevDesk-macOS-*.zip
+          path: |
+            RevDesk-macOS-*.dmg
+            RevDesk-macOS-*.zip
 
   android:
     name: APK + inputd
