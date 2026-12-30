@@ -13,7 +13,7 @@ namespace TabMon.Windows;
 /// </summary>
 internal sealed class WindowsInputInjector : IInputInjector, IDisposable
 {
-    private const nuint EventMarker = 0x52455644_45534B01; // "REVDESK\1"
+    private static readonly nuint EventMarker = unchecked((nuint)0x52455644_45534B01UL); // "REVDESK\1"
     private readonly int _videoWidth;
     private readonly int _videoHeight;
     private readonly BlockingCollection<Action> _work = new();
