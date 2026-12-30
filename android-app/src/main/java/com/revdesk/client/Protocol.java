@@ -174,6 +174,8 @@ public final class Protocol {
     public static final int FEATURE_MOUSE_REL = 1 << 2;
     /** The host paces TCP video by MSG_VIDEO_ACK: acknowledge every TCP video frame. */
     public static final int FEATURE_VIDEO_ACK = 1 << 3;
+    /** The host runs on Windows: adapt keyboard shortcut labels and Ctrl-based buttons only for Windows. */
+    public static final int FEATURE_WINDOWS_HOST = 1 << 4;
 
     /** INPUT_MOUSE_REL button bits. */
     public static final int MOUSE_LEFT = 1;

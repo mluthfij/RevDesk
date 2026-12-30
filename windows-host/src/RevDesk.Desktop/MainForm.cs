@@ -18,7 +18,13 @@ internal sealed class MainForm : Form
     private readonly Button toggle = new() { Text = "Start host", AutoSize = true };
     private readonly Button newPin = new() { Text = "New PIN", AutoSize = true };
     private readonly Button showQr = new() { Text = "Show QR code", AutoSize = true, Enabled = false };
-    private readonly CheckBox touch = new() { Text = "Allow touch control", AutoSize = true, Checked = true };
+    private readonly CheckBox touch = new() { Text = "Allow touch, cursor, keyboard and Windows gestures", AutoSize = true, Checked = true };
+    private readonly CheckBox systemAudio = new() { Text = "Stream Windows audio to tablet", AutoSize = true, Checked = true };
+    private readonly CheckBox tabletMic = new() { Text = "Receive tablet microphone (virtual cable)", AutoSize = true };
+    private readonly ComboBox displayPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly ComboBox micDevicePicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly Label displayHint = new() { AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray };
+    private readonly Label micHint = new() { AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray };
     private readonly CheckBox discover = new() { Text = "Advertise on local network", AutoSize = true, Checked = true };
     private readonly CheckBox remember = new() { Text = "Remember paired devices", AutoSize = true, Checked = true };
     private readonly CheckBox remote = new() { Text = "Remote / VPN mode", AutoSize = true };
@@ -44,9 +50,26 @@ internal sealed class MainForm : Form
         connection.Controls.Add(new Label { Text = "On the tablet, use RevDesk Android 0.1.1 or newer (not the older TabMon app). Select this computer's LAN address, or scan its QR code.", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray });
         connection.Controls.Add(details); connection.Controls.Add(showQr); connection.Controls.Add(qrHint); connection.Controls.Add(qr); root.Controls.Add(connection);
         var settings = Section("Settings");
-        settings.Controls.Add(Row(new Label { Text = "Port", AutoSize = true }, port)); settings.Controls.Add(touch); settings.Controls.Add(discover); settings.Controls.Add(remember); settings.Controls.Add(remote);
+        settings.Controls.Add(Row(new Label { Text = "Port", AutoSize = true }, port));
+        settings.Controls.Add(touch);
+        settings.Controls.Add(systemAudio);
+        settings.Controls.Add(tabletMic);
+        settings.Controls.Add(new Label { Text = "Tablet microphone output", AutoSize = true, Margin = new Padding(0, 4, 0, 0) });
+        var refreshMic = new Button { Text = "Refresh", AutoSize = true };
+        refreshMic.Click += (_, _) => RefreshAudioDevices();
+        settings.Controls.Add(Row(micDevicePicker, refreshMic));
+        settings.Controls.Add(micHint);
+        settings.Controls.Add(new Label { Text = "Display to stream", AutoSize = true, Margin = new Padding(0, 6, 0, 0) });
+        var refreshDisplay = new Button { Text = "Refresh", AutoSize = true };
+        refreshDisplay.Click += (_, _) => RefreshDisplays();
+        settings.Controls.Add(Row(displayPicker, refreshDisplay));
+        var extendBtn = new Button { Text = "Extend displays (Windows)", AutoSize = true };
+        extendBtn.Click += (_, _) => ExtendDisplays();
+        settings.Controls.Add(extendBtn);
+        settings.Controls.Add(displayHint);
+        settings.Controls.Add(discover); settings.Controls.Add(remember); settings.Controls.Add(remote);
         settings.Controls.Add(receiveClipboard);
-        settings.Controls.Add(new Label { Text = "Windows mirrors the primary monitor. Extended display, system audio, microphone, camera and remote terminal are not yet available.", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray }); root.Controls.Add(settings);
+        settings.Controls.Add(new Label { Text = "Active on Windows: cursor/touch/trackpad/mouse, 3-finger gestures (Win+Tab, Win+D, Ctrl+Win+←/→), virtual & physical keyboard, pinch zoom, system audio, and tablet mic via a virtual cable. Creating a new virtual monitor without a second monitor requires an IddCx driver (e.g. Virtual Display Driver / Parsec VDD); camera and remote terminal are not yet available.", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray }); root.Controls.Add(settings);
         var deviceSection = Section("Paired devices"); deviceSection.Controls.Add(deviceList);
         var forget = new Button { Text = "Forget selected device", AutoSize = true }; forget.Click += (_, _) => ForgetDevice(); deviceSection.Controls.Add(forget); root.Controls.Add(deviceSection);
         var rename = new Button { Text = "Rename selected device", AutoSize = true };
@@ -56,6 +79,18 @@ internal sealed class MainForm : Form
         autoApprove.CheckedChanged += (_, _) => devices.AutoApprove = autoApprove.Checked;
         deviceSection.Controls.Add(autoApprove);
         receiveClipboard.CheckedChanged += (_, _) => session?.SetClipboardFromTabletEnabled(receiveClipboard.Checked);
+        systemAudio.CheckedChanged += (_, _) => session?.SetSystemAudioEnabled(systemAudio.Checked);
+        tabletMic.CheckedChanged += (_, _) => session?.SetMicEnabled(tabletMic.Checked, SelectedMicDeviceId());
+        micDevicePicker.SelectedIndexChanged += (_, _) =>
+        {
+            if (tabletMic.Checked) session?.SetMicEnabled(true, SelectedMicDeviceId());
+        };
+        displayPicker.SelectedIndexChanged += (_, _) =>
+        {
+            if (displayPicker.SelectedItem is not DisplayChoice choice) return;
+            platform.SelectDisplay(choice.Value);
+            session?.RestartCapture();
+        };
         var activity = Section("Activity"); activity.Controls.Add(logs); var clear = new Button { Text = "Clear log", AutoSize = true }; clear.Click += (_, _) => logs.Clear(); activity.Controls.Add(clear); root.Controls.Add(activity);
         toggle.Click += (_, _) => { if (session is null) StartHost(); else StopHost(); };
         newPin.Click += (_, _) => { secret = PairingCrypto.GeneratePin6(); pin.Text = secret; };
@@ -63,7 +98,7 @@ internal sealed class MainForm : Form
         devices.Changed += DevicesChanged; Log.Handler = LogLine;
         var menu = new ContextMenuStrip(); menu.Items.Add("Open RevDesk", null, (_, _) => ShowWindow()); menu.Items.Add("Quit", null, (_, _) => { quitting = true; Close(); });
         tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "RevDesk", ContextMenuStrip = menu, Visible = true }; tray.DoubleClick += (_, _) => ShowWindow();
-        FormClosing += OnClosing; pin.Text = secret; RefreshDevices(); RefreshAddress();
+        FormClosing += OnClosing; pin.Text = secret; RefreshDevices(); RefreshAddress(); RefreshDisplays(); RefreshAudioDevices();
         if (selfTest) Shown += (_, _) => RunSelfTest();
     }
 
@@ -87,7 +122,9 @@ internal sealed class MainForm : Form
                 Advertise = discover.Checked,
                 RemoteMode = remote.Checked,
                 PairedDevices = remember.Checked ? devices : null,
-                SystemAudioEnabled = false,
+                SystemAudioEnabled = systemAudio.Checked,
+                MicEnabled = tabletMic.Checked,
+                MicOutputDeviceId = SelectedMicDeviceId(),
                 ClipboardFromTabletEnabled = receiveClipboard.Checked,
                 WriteClipboard = (sessionId, text) => Ui(() =>
                 {
@@ -137,7 +174,87 @@ internal sealed class MainForm : Form
     {
         if (session is null) return;
         status.Text = s.ClientIP is null ? "Waiting for tablet" : $"Connected · {s.ClientIP}";
-        details.Text = s.ClientIP is null ? s.DisplayDescription : $"{s.DisplayDescription} · {s.Transport} · {s.ActualFps} fps · {s.ActualKbps} kbps"; RefreshDevices();
+        var inputText = s.InputState switch { InputState.Active => "Input active", InputState.DryRun => "Input dry-run", InputState.NeedsPermission => "Input blocked", _ => "Input off" };
+        var audioText = s.SystemAudioActive ? "Audio on" : "Audio off";
+        var micText = s.TabletMic == MicState.Active ? " · Mic on" : "";
+        details.Text = s.ClientIP is null
+            ? s.DisplayDescription
+            : $"{s.DisplayDescription} · {s.Transport} · {s.ActualFps} fps · {s.ActualKbps} kbps · {inputText} · {audioText}{micText}";
+        RefreshDevices();
+    }
+    private sealed record DisplayChoice(string Value, string Label) { public override string ToString() => Label; }
+    private sealed record AudioChoice(string? Id, string Label) { public override string ToString() => Label; }
+    private string? SelectedMicDeviceId() => (micDevicePicker.SelectedItem as AudioChoice)?.Id;
+    private void RefreshDisplays()
+    {
+        var previous = (displayPicker.SelectedItem as DisplayChoice)?.Value ?? platform.SelectedDisplay ?? DisplayInfo.PrimarySelection;
+        var displays = platform.ListDisplays();
+        displayPicker.BeginUpdate();
+        try
+        {
+            displayPicker.Items.Clear();
+            displayPicker.Items.Add(new DisplayChoice(DisplayInfo.PrimarySelection, "Primary monitor (mirror)"));
+            displayPicker.Items.Add(new DisplayChoice(DisplayInfo.AutoExtendSelection, "Auto extended / virtual display"));
+            foreach (var d in displays) displayPicker.Items.Add(new DisplayChoice(d.DeviceName, d.Description));
+            var idx = 0;
+            for (var i = 0; i < displayPicker.Items.Count; i++)
+            {
+                if (string.Equals(((DisplayChoice)displayPicker.Items[i]).Value, previous, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+            }
+            displayPicker.SelectedIndex = idx;
+        }
+        finally { displayPicker.EndUpdate(); }
+        var hasSecond = displays.Any(d => !d.IsPrimary);
+        var hasDriver = DisplayManager.HasVirtualDisplayAdapter();
+        displayHint.Text = hasSecond
+            ? "Secondary/virtual display detected. Select it above to use the tablet as an extended monitor."
+            : hasDriver
+                ? "Virtual display driver detected, but no second monitor is extended yet. Click \"Extend displays (Windows)\" or enable the virtual monitor."
+                : "Only one monitor is attached. To extend without a physical monitor, install an IddCx virtual display driver (e.g. Virtual Display Driver or Parsec VDD), then click Refresh.";
+    }
+    private void ExtendDisplays()
+    {
+        var (ok, message) = DisplayManager.EnsureExtendTopology();
+        if (ok) Log.Info(message); else Log.Warn(message);
+        RefreshDisplays();
+        if (ok)
+        {
+            for (var i = 0; i < displayPicker.Items.Count; i++)
+            {
+                if (((DisplayChoice)displayPicker.Items[i]).Value == DisplayInfo.AutoExtendSelection)
+                {
+                    displayPicker.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            MessageBox.Show(this, message, "RevDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+    private void RefreshAudioDevices()
+    {
+        var previous = SelectedMicDeviceId();
+        var outputs = platform.ListAudioOutputs();
+        var hasVirtual = outputs.Any(d => d.IsVirtualCable);
+        micDevicePicker.BeginUpdate();
+        try
+        {
+            micDevicePicker.Items.Clear();
+            micDevicePicker.Items.Add(new AudioChoice(null, hasVirtual ? "Auto (detected virtual cable)" : "Auto (no virtual cable found)"));
+            foreach (var d in outputs) micDevicePicker.Items.Add(new AudioChoice(d.Id, d.IsVirtualCable ? $"{d.Name} [Virtual cable]" : d.Name));
+            var idx = 0;
+            for (var i = 0; i < micDevicePicker.Items.Count; i++)
+            {
+                if (((AudioChoice)micDevicePicker.Items[i]).Id == previous) { idx = i; break; }
+            }
+            micDevicePicker.SelectedIndex = idx;
+        }
+        finally { micDevicePicker.EndUpdate(); }
+        micHint.Text = hasVirtual
+            ? "Virtual audio cable detected. Enable \"Receive tablet microphone\" and pick the cable's Output (e.g. CABLE Output) as your mic in Zoom/Discord/OBS."
+            : "No virtual audio cable detected. Install VB-CABLE (free) so apps see the tablet microphone as a recording input, or explicitly choose another output device.";
     }
     private void RefreshAddress()
     {

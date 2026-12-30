@@ -21,20 +21,23 @@ if (options.Help)
 }
 Log.Verbose = options.Verbose;
 
-if (options.SelftestCapture is not null || options.SelftestBonjour)
+if (options.SelftestCapture is not null || options.SelftestBonjour || options.SelftestInput || options.SelftestAudio || options.ListDisplays)
 {
     if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
     {
-        Log.Error("--selftest-capture dan --selftest-bonjour hanya untuk Windows 10 (20H1) atau lebih baru.");
+        Log.Error("Opsi selftest/display Windows ini hanya untuk Windows 10 (20H1) atau lebih baru.");
         return 1;
     }
-    return options.SelftestCapture is { } captureOutput
-        ? TabMon.Windows.WindowsSelfTests.Capture(captureOutput, options.Width, options.Height, options.Fps)
-        : TabMon.Windows.WindowsSelfTests.Bonjour(options.Port);
+    if (options.SelftestCapture is { } captureOutput) return TabMon.Windows.WindowsSelfTests.Capture(captureOutput, options.Width, options.Height, options.Fps);
+    if (options.SelftestBonjour) return TabMon.Windows.WindowsSelfTests.Bonjour(options.Port);
+    if (options.SelftestInput) return TabMon.Windows.WindowsSelfTests.Input();
+    if (options.SelftestAudio) return TabMon.Windows.WindowsSelfTests.Audio();
+    return TabMon.Windows.WindowsSelfTests.ListDisplays();
 }
 
 var platform = PlatformFactory.Create(options.DevPlatform);
 using var platformScope = platform as IDisposable;
+if (options.Display is { } displaySelection) platform.SelectDisplay(displaySelection);
 
 if (options.SelftestOutput is { } output)
 {
@@ -78,6 +81,9 @@ var config = new HostConfiguration
     ServiceName = serviceName,
     TestPattern = options.TestPattern,
     InputEnabled = options.InputEnabled,
+    SystemAudioEnabled = options.SystemAudioEnabled,
+    MicEnabled = options.MicEnabled,
+    MicOutputDeviceId = options.MicDeviceId,
     RemoteMode = options.RemoteMode,
     TunnelMode = options.TunnelMode,
     TunnelPort = options.TunnelPort,

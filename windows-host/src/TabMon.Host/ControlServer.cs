@@ -85,13 +85,16 @@ public sealed class ControlServer : IDisposable
     private readonly IdrThrottle _idrThrottle = new();
     private readonly Lock _activeLock = new();
     private readonly CancellationTokenSource _stopping = new();
+    private readonly HostInputFeatures _extraInputFeatures;
     private TcpListener? _listener;
     private TcpListener? _wsListener;
     private QueueTimer? _heartbeat;
     private ClientConnection? _active;
     private ClientConnection? _activeSnapshot;
 
-    public ControlServer(ushort port, string pin, string serviceName, bool remoteMode = false, ushort? tunnelPort = null, PairedDeviceStore? pairing = null)
+    public ControlServer(
+        ushort port, string pin, string serviceName, bool remoteMode = false, ushort? tunnelPort = null,
+        PairedDeviceStore? pairing = null, HostInputFeatures extraInputFeatures = HostInputFeatures.None)
     {
         if (tunnelPort is not null && !TunnelConfig.IsValidTunnelSecret(pin))
         {
@@ -102,6 +105,7 @@ public sealed class ControlServer : IDisposable
         _pin = pin;
         ServiceName = serviceName;
         Pairing = pairing;
+        _extraInputFeatures = extraInputFeatures;
         _policy = RemotePolicy.ForMode(remoteMode);
         _rateLimiter = new AuthRateLimiter(_policy.AuthMaxFailures, cooldownMs: _policy.AuthCooldownMs);
         _tunnelRateLimiter = new AuthRateLimiter(_tunnelPolicy.AuthMaxFailures, cooldownMs: _tunnelPolicy.AuthCooldownMs);
@@ -507,7 +511,10 @@ public sealed class ControlServer : IDisposable
                 }
                 // Every tablet that declares one of these also reads inputFeatures (the microphone came
                 // after it); older ones keep unknown bits and never acknowledge video.
-                if ((client.Capabilities & (newInput | ClientCapabilities.Microphone)) != 0) features |= HostInputFeatures.VideoAck;
+                if ((client.Capabilities & (newInput | ClientCapabilities.Microphone)) != 0)
+                {
+                    features |= HostInputFeatures.VideoAck | _extraInputFeatures;
+                }
                 if (features != HostInputFeatures.None)
                 {
                     Send(new ControlFrame(ControlMessageType.InputFeatures, new InputFeaturesPayload(features).Encode()), client);
