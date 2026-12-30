@@ -1,5 +1,4 @@
-# Pushing a tag vX.Y.Z builds both apps at that version and publishes a GitHub release with
-# RevDesk-macOS-X.Y.Z.zip, RevDesk-Android-X.Y.Z.apk, revdesk-inputd and SHA256SUMS.txt.
+# Pushing a tag vX.Y.Z builds the Mac, Windows and Android release assets.
 name: Release
 
 on:
@@ -87,9 +86,47 @@ jobs:
             RevDesk-Android-*.apk
             revdesk-inputd
 
+  windows:
+    name: Windows host (x64)
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: windows-host
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Test core and host
+        run: |
+          dotnet test --project tests/TabMon.Core.Tests -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test --project tests/TabMon.Host.Tests -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish self-contained host
+        run: |
+          dotnet publish src/TabMon.Cli/TabMon.Cli.csproj -c Release -r win-x64 --self-contained true -o publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @"
+          RevDesk Windows host (command line)
+
+          Extract the entire ZIP, then run tabmon-host.exe from a terminal.
+          Run tabmon-host.exe --help for options. Windows 10 21H2 or later is required.
+          This package includes the .NET runtime and does not require a separate .NET installation.
+          "@ | Set-Content -Encoding UTF8 publish/README.txt
+          $version = $env:TAG.TrimStart('v')
+          Compress-Archive -Path publish/* -DestinationPath "../RevDesk-Windows-x64-$version.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: RevDesk-Windows-x64-*.zip
+
   publish:
     name: GitHub release
-    needs: [mac, android]
+    needs: [mac, android, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
