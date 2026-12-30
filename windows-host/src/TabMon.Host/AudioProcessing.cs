@@ -115,33 +115,33 @@ public sealed class PcmToAdpcmEncoder
         }
     }
 
+    private static float ReadChannel(ReadOnlySpan<byte> frame, int ch, bool isFloat)
+    {
+        var slice = frame.Slice(ch * (isFloat ? 4 : 2), isFloat ? 4 : 2);
+        return isFloat
+            ? BinaryPrimitives.ReadSingleLittleEndian(slice)
+            : BinaryPrimitives.ReadInt16LittleEndian(slice) / 32_768f;
+    }
+
     private static (float Left, float Right) ReadStereoFloat(ReadOnlySpan<byte> frame, int channels, bool isFloat)
     {
-        float ReadChannel(int ch)
-        {
-            var slice = frame.Slice(ch * (isFloat ? 4 : 2), isFloat ? 4 : 2);
-            return isFloat
-                ? BinaryPrimitives.ReadSingleLittleEndian(slice)
-                : BinaryPrimitives.ReadInt16LittleEndian(slice) / 32_768f;
-        }
-
         if (channels == 1)
         {
-            var m = ReadChannel(0);
+            var m = ReadChannel(frame, 0, isFloat);
             return (m, m);
         }
-        if (channels == 2) return (ReadChannel(0), ReadChannel(1));
+        if (channels == 2) return (ReadChannel(frame, 0, isFloat), ReadChannel(frame, 1, isFloat));
 
         // 5.1 / 7.1 / surround downmix (WAVEFORMATEXTENSIBLE order: FL, FR, FC, LFE, BL, BR, SL, SR).
-        var l = ReadChannel(0);
-        var r = ReadChannel(1);
-        var c = channels > 2 ? ReadChannel(2) * 0.707f : 0f;
+        var l = ReadChannel(frame, 0, isFloat);
+        var r = ReadChannel(frame, 1, isFloat);
+        var c = channels > 2 ? ReadChannel(frame, 2, isFloat) * 0.707f : 0f;
         var extraL = c;
         var extraR = c;
-        if (channels > 4) extraL += ReadChannel(4) * 0.707f;
-        if (channels > 5) extraR += ReadChannel(5) * 0.707f;
-        if (channels > 6) extraL += ReadChannel(6) * 0.5f;
-        if (channels > 7) extraR += ReadChannel(7) * 0.5f;
+        if (channels > 4) extraL += ReadChannel(frame, 4, isFloat) * 0.707f;
+        if (channels > 5) extraR += ReadChannel(frame, 5, isFloat) * 0.707f;
+        if (channels > 6) extraL += ReadChannel(frame, 6, isFloat) * 0.5f;
+        if (channels > 7) extraR += ReadChannel(frame, 7, isFloat) * 0.5f;
         return (Math.Clamp(l + extraL, -1f, 1f), Math.Clamp(r + extraR, -1f, 1f));
     }
 
