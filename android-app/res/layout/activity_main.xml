@@ -18,11 +18,11 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center"
         android:layout_margin="32dp"
-        android:background="#CC101418"
+        android:background="#E61C1C1C"
         android:gravity="center"
         android:padding="20dp"
-        android:textColor="#FFCFD8DC"
-        android:textSize="18sp"
+        android:textColor="#FFF2F2F2"
+        android:textSize="16sp"
         android:visibility="gone" />
 
     <LinearLayout
@@ -31,7 +31,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
         android:layout_margin="12dp"
-        android:background="#D0000000"
+        android:background="#D8141414"
         android:orientation="vertical"
         android:padding="12dp"
         android:visibility="gone">
@@ -41,7 +41,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:textColor="#FFE0F2F1"
+            android:textColor="#FFE5E5E5"
             android:textSize="13sp" />
 
         <LinearLayout
@@ -147,7 +147,7 @@
         android:layout_height="44dp"
         android:layout_gravity="bottom|end"
         android:layout_margin="14dp"
-        android:backgroundTint="#CC1A2229"
+        android:backgroundTint="#CC1C1C1C"
         android:minWidth="52dp"
         android:paddingStart="14dp"
         android:paddingEnd="14dp"
@@ -156,437 +156,811 @@
         android:textSize="18sp"
         android:visibility="gone" />
 
-    <ScrollView
+    <!-- Minimal dark home hub inspired by 9Remote: sidebar + spacious content area. -->
+    <LinearLayout
         android:id="@+id/panel"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#FF101418"
-        android:fillViewport="true">
+        android:background="#FF141414"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
 
+        <!-- Left sidebar -->
         <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:id="@+id/sidebar"
+            android:layout_width="216dp"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_sidebar"
             android:orientation="vertical"
-            android:paddingStart="32dp"
-            android:paddingTop="20dp"
-            android:paddingEnd="32dp"
-            android:paddingBottom="20dp">
+            android:paddingStart="12dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="13dp"
+            android:paddingBottom="12dp">
+
+            <!-- Brand header -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="4dp"
+                android:paddingEnd="0dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:contentDescription="@string/app_name"
+                    android:src="@mipmap/ic_launcher" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="9dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:text="@string/app_name"
+                    android:textColor="#FFF2F2F2"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/navAddHostBtn"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_nav_item"
+                    android:clickable="true"
+                    android:contentDescription="@string/menu_add_host"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_key"
+                    android:tint="#FFA3A3A3" />
+            </LinearLayout>
+
+            <!-- Primary navigation: Pair Device -->
+            <LinearLayout
+                android:id="@+id/navPair"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_nav_item_active"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp">
+
+                <ImageView
+                    android:id="@+id/navPairIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_qr"
+                    android:tint="#FFE08B6F" />
+
+                <TextView
+                    android:id="@+id/navPairLabel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:text="@string/nav_pair"
+                    android:textColor="#FFE08B6F"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/app_name"
-                android:textColor="#FFFFFFFF"
-                android:textSize="28sp"
-                android:textStyle="bold" />
+                style="@style/SectionLabel"
+                android:layout_marginTop="18dp"
+                android:layout_marginBottom="4dp"
+                android:paddingStart="10dp"
+                android:text="@string/nav_hosts" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/subtitle"
-                android:textColor="#FF90A4AE"
-                android:textSize="15sp" />
+            <!-- Scrollable host list with status dots + context menu (Edit name, Remote Desktop, etc.) -->
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:fillViewport="false"
+                android:scrollbars="none">
 
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/sidebarHostsList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/sidebarHostsEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="10dp"
+                        android:paddingTop="8dp"
+                        android:paddingEnd="6dp"
+                        android:text="@string/sidebar_hosts_empty"
+                        android:textColor="#FF8A8A8A"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </ScrollView>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="8dp"
+                android:background="#FF2D2D2D" />
+
+            <!-- Bottom navigation: Settings -->
+            <LinearLayout
+                android:id="@+id/navSettings"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:background="@drawable/bg_nav_item"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp">
+
+                <ImageView
+                    android:id="@+id/navSettingsIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_settings"
+                    android:tint="#FFA3A3A3" />
+
+                <TextView
+                    android:id="@+id/navSettingsLabel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:singleLine="true"
+                    android:text="@string/nav_settings"
+                    android:textColor="#FFA3A3A3"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Main content area -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <!-- Shared status/error banner (visible only when non-empty) -->
             <TextView
                 android:id="@+id/status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:background="#FF3E2723"
-                android:padding="10dp"
+                android:layout_marginStart="20dp"
+                android:layout_marginTop="16dp"
+                android:layout_marginEnd="20dp"
+                android:background="@drawable/bg_status_error"
+                android:paddingStart="14dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="10dp"
                 android:textColor="#FFFFCCBC"
-                android:textSize="15sp"
+                android:textSize="13sp"
                 android:visibility="gone" />
 
-            <LinearLayout
+            <!-- Page 1: Pair Device & Clients -->
+            <ScrollView
+                android:id="@+id/pairPage"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:baselineAligned="false"
-                android:orientation="horizontal">
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:fillViewport="true">
 
-                <!-- Left column: where to connect. -->
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:id="@+id/homeColumns"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="24dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:baselineAligned="false"
+                    android:orientation="horizontal"
+                    android:paddingStart="20dp"
+                    android:paddingTop="20dp"
+                    android:paddingEnd="20dp"
+                    android:paddingBottom="24dp">
 
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/found_macs" />
-
+                    <!-- Left card: Pair Device -->
                     <LinearLayout
-                        android:id="@+id/hostList"
-                        android:layout_width="match_parent"
+                        android:id="@+id/pairColumn"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
+                        android:layout_marginEnd="16dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="20dp">
 
-                    <TextView
-                        android:id="@+id/hostEmpty"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingTop="6dp"
-                        android:text="@string/searching"
-                        android:textColor="#FF78909C"
-                        android:textSize="14sp" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/pair_title"
+                            android:textColor="#FFF2F2F2"
+                            android:textSize="22sp"
+                            android:textStyle="bold" />
 
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/paired_macs" />
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/pair_subtitle"
+                            android:textColor="#FFA3A3A3"
+                            android:textSize="13sp" />
 
-                    <CheckBox
-                        android:id="@+id/autoConnectCheck"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/auto_connect"
-                        android:textColor="#FFCFD8DC"
-                        android:textSize="14sp" />
+                        <!-- Primary pairing actions: Scan QR & USB cable -->
+                        <LinearLayout
+                            android:id="@+id/scanQrButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="16dp"
+                            android:background="@drawable/bg_btn_primary"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:orientation="horizontal"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp">
 
-                    <LinearLayout
-                        android:id="@+id/pairedMacsList"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical" />
+                            <ImageView
+                                android:layout_width="18dp"
+                                android:layout_height="18dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_qr"
+                                android:tint="#FF141414" />
 
-                    <TextView
-                        android:id="@+id/pairedMacsEmpty"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingTop="4dp"
-                        android:text="@string/paired_macs_empty"
-                        android:textColor="#FF78909C"
-                        android:textSize="13sp" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="@string/scan_qr"
+                                android:textColor="#FF141414"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/saved_hosts" />
+                        <LinearLayout
+                            android:id="@+id/usbConnectButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="42dp"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/bg_btn_secondary"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:orientation="horizontal"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp">
 
-                    <LinearLayout
-                        android:id="@+id/savedHostsList"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical" />
+                            <ImageView
+                                android:layout_width="17dp"
+                                android:layout_height="17dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_usb"
+                                android:tint="#FFF2F2F2" />
 
-                    <TextView
-                        android:id="@+id/savedHostsEmpty"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingTop="4dp"
-                        android:text="@string/saved_hosts_empty"
-                        android:textColor="#FF78909C"
-                        android:textSize="13sp" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="@string/usb_connect"
+                                android:textColor="#FFF2F2F2"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/manual" />
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginTop="18dp"
+                            android:background="#FF2D2D2D" />
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:layout_marginTop="14dp"
+                            android:text="@string/manual" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <EditText
+                                android:id="@+id/hostInput"
+                                style="@style/Field"
+                                android:layout_width="0dp"
+                                android:layout_weight="1"
+                                android:hint="@string/host_hint"
+                                android:inputType="textUri" />
+
+                            <EditText
+                                android:id="@+id/portInput"
+                                style="@style/Field"
+                                android:layout_width="86dp"
+                                android:layout_marginStart="8dp"
+                                android:hint="@string/port_hint"
+                                android:inputType="number"
+                                android:maxLength="5" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/publicIpWarning"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/bg_status_error"
+                            android:padding="10dp"
+                            android:text="@string/public_ip_warning"
+                            android:textColor="#FFFFCC80"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/pinLabel"
+                            style="@style/SectionLabel"
+                            android:layout_marginTop="12dp"
+                            android:text="@string/pin_label" />
 
                         <EditText
-                            android:id="@+id/hostInput"
+                            android:id="@+id/pinInput"
                             style="@style/Field"
-                            android:layout_width="0dp"
-                            android:layout_weight="1"
-                            android:hint="@string/host_hint"
-                            android:inputType="textUri" />
+                            android:layout_width="match_parent"
+                            android:hint="@string/pin_hint"
+                            android:imeOptions="flagNoExtractUi|actionDone"
+                            android:inputType="numberPassword"
+                            android:maxLength="128"
+                            android:saveEnabled="false" />
 
-                        <EditText
-                            android:id="@+id/portInput"
-                            style="@style/Field"
-                            android:layout_width="110dp"
-                            android:layout_marginStart="8dp"
-                            android:hint="@string/port_hint"
-                            android:inputType="number"
-                            android:maxLength="5" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/connectButton"
+                                android:layout_width="0dp"
+                                android:layout_height="44dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_btn_accent"
+                                android:stateListAnimator="@null"
+                                android:text="@string/connect"
+                                android:textAllCaps="false"
+                                android:textColor="#FF141414"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/saveHostButton"
+                                style="@android:style/Widget.Material.Button.Borderless"
+                                android:layout_width="wrap_content"
+                                android:layout_height="44dp"
+                                android:layout_marginStart="8dp"
+                                android:background="@drawable/bg_btn_secondary"
+                                android:stateListAnimator="@null"
+                                android:paddingStart="14dp"
+                                android:paddingEnd="14dp"
+                                android:text="@string/save_host"
+                                android:textAllCaps="false"
+                                android:textColor="#FFF2F2F2"
+                                android:textSize="13sp" />
+                        </LinearLayout>
                     </LinearLayout>
 
-                    <Button
-                        android:id="@+id/saveHostButton"
-                        style="@android:style/Widget.Material.Button.Borderless"
+                    <!-- Right card: Clients & hosts (inspired by Image 2) -->
+                    <LinearLayout
+                        android:id="@+id/clientsColumn"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1.15"
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="20dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:letterSpacing="0.08"
+                                android:text="@string/clients_title"
+                                android:textAllCaps="true"
+                                android:textColor="#FFA3A3A3"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/clientsCount"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
+                                android:text="0/0"
+                                android:textColor="#FFA3A3A3"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginTop="10dp"
+                            android:background="#FF2D2D2D" />
+
+                        <!-- Auto-connect switch (default OFF so opening the app stays on this hub) -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:layout_width="17dp"
+                                android:layout_height="17dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_lock"
+                                android:tint="#FFA3A3A3" />
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1"
+                                android:text="@string/auto_connect"
+                                android:textColor="#FFF2F2F2"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <Switch
+                                android:id="@+id/autoConnectCheck"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:showText="false"
+                                android:thumb="@drawable/switch_thumb"
+                                android:track="@drawable/switch_track" />
+                        </LinearLayout>
+
+                        <!-- Paired computers list -->
+                        <LinearLayout
+                            android:id="@+id/pairedMacsList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:orientation="vertical" />
+
+                        <TextView
+                            android:id="@+id/pairedMacsEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_card_row"
+                            android:padding="14dp"
+                            android:text="@string/paired_macs_empty"
+                            android:textColor="#FFA3A3A3"
+                            android:textSize="13sp" />
+
+                        <!-- Nearby hosts discovered on Wi-Fi (excluding already-paired ones) -->
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:layout_marginTop="18dp"
+                            android:text="@string/found_macs" />
+
+                        <LinearLayout
+                            android:id="@+id/hostList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+
+                        <TextView
+                            android:id="@+id/hostEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingTop="2dp"
+                            android:text="@string/searching"
+                            android:textColor="#FF8A8A8A"
+                            android:textSize="12sp" />
+
+                        <!-- Saved manual hosts -->
+                        <TextView
+                            android:id="@+id/savedHostsLabel"
+                            style="@style/SectionLabel"
+                            android:layout_marginTop="18dp"
+                            android:text="@string/saved_hosts" />
+
+                        <LinearLayout
+                            android:id="@+id/savedHostsList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+
+                        <TextView
+                            android:id="@+id/savedHostsEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingTop="2dp"
+                            android:text="@string/saved_hosts_empty"
+                            android:textColor="#FF8A8A8A"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+
+            <!-- Page 2: Settings (all technical stream options moved cleanly out of the home screen) -->
+            <ScrollView
+                android:id="@+id/settingsPage"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:fillViewport="true"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="24dp"
+                    android:paddingTop="20dp"
+                    android:paddingEnd="24dp"
+                    android:paddingBottom="28dp">
+
+                    <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:minHeight="36dp"
-                        android:paddingStart="0dp"
-                        android:paddingEnd="8dp"
-                        android:text="@string/save_host"
-                        android:textAllCaps="false"
-                        android:textColor="#FF4FC3F7"
-                        android:textSize="14sp" />
+                        android:text="@string/settings_title"
+                        android:textColor="#FFF2F2F2"
+                        android:textSize="22sp"
+                        android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/publicIpWarning"
-                        android:layout_width="match_parent"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:background="#FF4E342E"
-                        android:padding="8dp"
-                        android:text="@string/public_ip_warning"
-                        android:textColor="#FFFFCC80"
-                        android:textSize="13sp"
-                        android:visibility="gone" />
+                        android:text="@string/settings_subtitle"
+                        android:textColor="#FFA3A3A3"
+                        android:textSize="13sp" />
 
-                    <TextView
-                        android:id="@+id/pinLabel"
-                        style="@style/SectionLabel"
-                        android:text="@string/pin_label" />
-
-                    <EditText
-                        android:id="@+id/pinInput"
-                        style="@style/Field"
-                        android:layout_width="match_parent"
-                        android:hint="@string/pin_hint"
-                        android:imeOptions="flagNoExtractUi|actionDone"
-                        android:inputType="numberPassword"
-                        android:maxLength="128"
-                        android:saveEnabled="false" />
-
-                    <Button
-                        android:id="@+id/connectButton"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="16dp"
-                        android:backgroundTint="#FF0288D1"
-                        android:text="@string/connect"
-                        android:textColor="#FFFFFFFF"
-                        android:textSize="18sp" />
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="18dp">
+
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:layout_marginTop="0dp"
+                            android:text="@string/network_mode" />
+
+                        <CheckBox
+                            android:id="@+id/remoteCheck"
+                            style="@style/Choice"
+                            android:checked="false"
+                            android:text="@string/remote_check" />
+
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:text="@string/transport" />
+
+                        <RadioGroup
+                            android:id="@+id/transportGroup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <RadioButton
+                                android:id="@+id/transportUdp"
+                                style="@style/Choice"
+                                android:checked="true"
+                                android:text="@string/udp" />
+
+                            <RadioButton
+                                android:id="@+id/transportTcp"
+                                style="@style/Choice"
+                                android:text="@string/tcp" />
+                        </RadioGroup>
+
+                        <TextView
+                            android:id="@+id/tunnelTransportNote"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/tunnel_transport_note"
+                            android:textColor="#FF6EE787"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/usbTransportNote"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/usb_transport_note"
+                            android:textColor="#FF6EE787"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:text="@string/frame_rate" />
+
+                        <RadioGroup
+                            android:id="@+id/fpsGroup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <RadioButton
+                                android:id="@+id/fps60"
+                                style="@style/Choice"
+                                android:checked="true"
+                                android:text="@string/fps60" />
+
+                            <RadioButton
+                                android:id="@+id/fps30"
+                                style="@style/Choice"
+                                android:text="@string/fps30" />
+
+                            <RadioButton
+                                android:id="@+id/fps15"
+                                style="@style/Choice"
+                                android:text="@string/fps15" />
+                        </RadioGroup>
+
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:text="@string/bitrate" />
+
+                        <RadioGroup
+                            android:id="@+id/bitrateGroup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <RadioButton
+                                android:id="@+id/bitrate500"
+                                style="@style/Choice"
+                                android:text="@string/mbps05" />
+
+                            <RadioButton
+                                android:id="@+id/bitrate1000"
+                                style="@style/Choice"
+                                android:text="@string/mbps10" />
+
+                            <RadioButton
+                                android:id="@+id/bitrate1500"
+                                style="@style/Choice"
+                                android:text="@string/mbps15" />
+
+                            <RadioButton
+                                android:id="@+id/bitrate2500"
+                                style="@style/Choice"
+                                android:checked="true"
+                                android:text="@string/mbps25" />
+
+                            <RadioButton
+                                android:id="@+id/bitrate4000"
+                                style="@style/Choice"
+                                android:text="@string/mbps40" />
+                        </RadioGroup>
+
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:text="@string/decoder" />
+
+                        <Spinner
+                            android:id="@+id/decoderSpinner"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:background="@drawable/bg_input"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp" />
+                    </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="horizontal">
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="18dp">
+
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:layout_marginTop="0dp"
+                            android:text="@string/touch_label" />
+
+                        <CheckBox
+                            android:id="@+id/touchCheck"
+                            style="@style/Choice"
+                            android:checked="true"
+                            android:text="@string/touch_check" />
+
+                        <CheckBox
+                            android:id="@+id/keyboardCheck"
+                            style="@style/Choice"
+                            android:checked="true"
+                            android:text="@string/keyboard_check" />
+
+                        <CheckBox
+                            android:id="@+id/zoomCheck"
+                            style="@style/Choice"
+                            android:checked="true"
+                            android:text="@string/zoom_check" />
+
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:text="@string/audio_label" />
+
+                        <CheckBox
+                            android:id="@+id/audioCheck"
+                            style="@style/Choice"
+                            android:checked="false"
+                            android:text="@string/audio_check" />
+
+                        <TextView
+                            style="@style/SectionLabel"
+                            android:text="@string/bt_label" />
 
                         <Button
-                            android:id="@+id/usbConnectButton"
-                            style="@android:style/Widget.Material.Button.Borderless"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="@string/usb_connect"
-                            android:textColor="#FF80CBC4"
-                            android:textSize="15sp" />
+                            android:id="@+id/bluetoothButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:background="@drawable/bg_btn_secondary"
+                            android:stateListAnimator="@null"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
+                            android:text="@string/bt_open"
+                            android:textAllCaps="false"
+                            android:textColor="#FFF2F2F2"
+                            android:textSize="13sp" />
 
-                        <Button
-                            android:id="@+id/scanQrButton"
-                            style="@android:style/Widget.Material.Button.Borderless"
-                            android:layout_width="0dp"
+                        <TextView
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="@string/scan_qr"
-                            android:textColor="#FF4FC3F7"
-                            android:textSize="15sp" />
+                            android:layout_marginTop="6dp"
+                            android:text="@string/bt_hint"
+                            android:textColor="#FF8A8A8A"
+                            android:textSize="12sp" />
                     </LinearLayout>
-                </LinearLayout>
-
-                <!-- Right column: stream options. -->
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/network_mode" />
-
-                    <CheckBox
-                        android:id="@+id/remoteCheck"
-                        style="@style/Choice"
-                        android:checked="false"
-                        android:text="@string/remote_check" />
-
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/transport" />
-
-                    <RadioGroup
-                        android:id="@+id/transportGroup"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical">
-
-                        <RadioButton
-                            android:id="@+id/transportUdp"
-                            style="@style/Choice"
-                            android:checked="true"
-                            android:text="@string/udp" />
-
-                        <RadioButton
-                            android:id="@+id/transportTcp"
-                            style="@style/Choice"
-                            android:text="@string/tcp" />
-                    </RadioGroup>
-
-                    <TextView
-                        android:id="@+id/tunnelTransportNote"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="@string/tunnel_transport_note"
-                        android:textColor="#FF80CBC4"
-                        android:textSize="13sp"
-                        android:visibility="gone" />
-
-                    <TextView
-                        android:id="@+id/usbTransportNote"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="@string/usb_transport_note"
-                        android:textColor="#FF80CBC4"
-                        android:textSize="13sp"
-                        android:visibility="gone" />
-
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/frame_rate" />
-
-                    <RadioGroup
-                        android:id="@+id/fpsGroup"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <RadioButton
-                            android:id="@+id/fps60"
-                            style="@style/Choice"
-                            android:checked="true"
-                            android:text="@string/fps60" />
-
-                        <RadioButton
-                            android:id="@+id/fps30"
-                            style="@style/Choice"
-                            android:text="@string/fps30" />
-
-                        <RadioButton
-                            android:id="@+id/fps15"
-                            style="@style/Choice"
-                            android:text="@string/fps15" />
-                    </RadioGroup>
-
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/bitrate" />
-
-                    <RadioGroup
-                        android:id="@+id/bitrateGroup"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <RadioButton
-                            android:id="@+id/bitrate500"
-                            style="@style/Choice"
-                            android:text="@string/mbps05" />
-
-                        <RadioButton
-                            android:id="@+id/bitrate1000"
-                            style="@style/Choice"
-                            android:text="@string/mbps10" />
-
-                        <RadioButton
-                            android:id="@+id/bitrate1500"
-                            style="@style/Choice"
-                            android:text="@string/mbps15" />
-
-                        <RadioButton
-                            android:id="@+id/bitrate2500"
-                            style="@style/Choice"
-                            android:checked="true"
-                            android:text="@string/mbps25" />
-
-                        <RadioButton
-                            android:id="@+id/bitrate4000"
-                            style="@style/Choice"
-                            android:text="@string/mbps40" />
-                    </RadioGroup>
-
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/decoder" />
-
-                    <Spinner
-                        android:id="@+id/decoderSpinner"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/touch_label" />
-
-                    <CheckBox
-                        android:id="@+id/touchCheck"
-                        style="@style/Choice"
-                        android:checked="true"
-                        android:text="@string/touch_check" />
-
-                    <CheckBox
-                        android:id="@+id/keyboardCheck"
-                        style="@style/Choice"
-                        android:checked="true"
-                        android:text="@string/keyboard_check" />
-
-                    <CheckBox
-                        android:id="@+id/zoomCheck"
-                        style="@style/Choice"
-                        android:checked="true"
-                        android:text="@string/zoom_check" />
-
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/bt_label" />
-
-                    <Button
-                        android:id="@+id/bluetoothButton"
-                        style="@android:style/Widget.Material.Button.Borderless"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:minHeight="36dp"
-                        android:paddingStart="0dp"
-                        android:paddingEnd="8dp"
-                        android:text="@string/bt_open"
-                        android:textAllCaps="false"
-                        android:textColor="#FF4FC3F7"
-                        android:textSize="15sp" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/bt_hint"
-                        android:textColor="#FF78909C"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        style="@style/SectionLabel"
-                        android:text="@string/audio_label" />
-
-                    <CheckBox
-                        android:id="@+id/audioCheck"
-                        style="@style/Choice"
-                        android:checked="false"
-                        android:text="@string/audio_check" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="18dp"
+                        android:layout_marginTop="14dp"
                         android:text="@string/usage_hint"
-                        android:textColor="#FF90A4AE"
-                        android:textSize="14sp" />
+                        android:textColor="#FFA3A3A3"
+                        android:textSize="12sp" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="6dp"
                         android:text="@string/security_hint"
-                        android:textColor="#FFFFB74D"
-                        android:textSize="14sp" />
+                        android:textColor="#FF8A8A8A"
+                        android:textSize="12sp" />
                 </LinearLayout>
-            </LinearLayout>
+            </ScrollView>
         </LinearLayout>
-    </ScrollView>
+    </LinearLayout>
 </FrameLayout>
