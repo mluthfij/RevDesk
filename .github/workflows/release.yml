@@ -97,6 +97,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
+      # The workflow's revision supplies packaging files even when rebuilding an older tag.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-workflow
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
@@ -119,10 +124,31 @@ jobs:
           "@ | Set-Content -Encoding UTF8 publish/README.txt
           $version = $env:TAG.TrimStart('v')
           Compress-Archive -Path publish/* -DestinationPath "../RevDesk-Windows-x64-$version.zip"
+      - name: Build and smoke-test installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $version = $env:TAG.TrimStart('v')
+          $publish = (Resolve-Path publish).Path
+          & $iscc "/DMyAppVersion=$version" "/DPublishDir=$publish" "/O$env:GITHUB_WORKSPACE" "$env:GITHUB_WORKSPACE\release-workflow\windows-host\installer\RevDesk.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = "$env:GITHUB_WORKSPACE\RevDesk-Windows-x64-Setup-$version.exe"
+          $testDir = Join-Path $env:RUNNER_TEMP "RevDesk-install-test"
+          $install = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$testDir") -Wait -PassThru
+          if ($install.ExitCode -ne 0 -or -not (Test-Path "$testDir\tabmon-host.exe")) { throw "Installer smoke test failed: $($install.ExitCode)" }
+          & "$testDir\tabmon-host.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "Installed host failed to start" }
+          $uninstall = Start-Process -FilePath "$testDir\unins000.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path "$testDir\tabmon-host.exe")) { throw "Uninstall smoke test failed: $($uninstall.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: RevDesk-Windows-x64-*.zip
+          path: |
+            RevDesk-Windows-x64-*.zip
+            RevDesk-Windows-x64-Setup-*.exe
 
   publish:
     name: GitHub release
