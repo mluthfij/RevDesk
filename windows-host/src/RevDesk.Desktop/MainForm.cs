@@ -199,7 +199,7 @@ internal sealed class MainForm : Form
             var idx = 0;
             for (var i = 0; i < displayPicker.Items.Count; i++)
             {
-                if (string.Equals(((DisplayChoice)displayPicker.Items[i]).Value, previous, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+                if (displayPicker.Items[i] is DisplayChoice item && string.Equals(item.Value, previous, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
             }
             displayPicker.SelectedIndex = idx;
         }
@@ -221,7 +221,7 @@ internal sealed class MainForm : Form
         {
             for (var i = 0; i < displayPicker.Items.Count; i++)
             {
-                if (((DisplayChoice)displayPicker.Items[i]).Value == DisplayInfo.AutoExtendSelection)
+                if (displayPicker.Items[i] is DisplayChoice item && item.Value == DisplayInfo.AutoExtendSelection)
                 {
                     displayPicker.SelectedIndex = i;
                     break;
@@ -247,7 +247,7 @@ internal sealed class MainForm : Form
             var idx = 0;
             for (var i = 0; i < micDevicePicker.Items.Count; i++)
             {
-                if (((AudioChoice)micDevicePicker.Items[i]).Id == previous) { idx = i; break; }
+                if (micDevicePicker.Items[i] is AudioChoice item && item.Id == previous) { idx = i; break; }
             }
             micDevicePicker.SelectedIndex = idx;
         }
