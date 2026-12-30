@@ -76,6 +76,8 @@ jobs:
           if ($app.ExitCode -ne 0) { throw "Installed desktop self-test failed: $($app.ExitCode)" }
           $uninstall = Start-Process -FilePath "$target\unins000.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path "$target\RevDesk.exe")) { throw 'Uninstall failed' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\RevDesk-Windows-x64-Setup-0.0.0.exe" out/RevDesk-Windows-Preview-Setup.exe
       - name: Machine
         run: |
           [Environment]::OSVersion.VersionString
