@@ -56,6 +56,26 @@ jobs:
           $app = Start-Process -FilePath 'src/RevDesk.Desktop/bin/Release/net10.0-windows/RevDesk.exe' -ArgumentList '--selftest-ui' -PassThru
           if (-not $app.WaitForExit(45000)) { $app.Kill(); throw 'Desktop self-test timed out' }
           if ($app.ExitCode -ne 0) { throw "Desktop self-test failed: $($app.ExitCode)" }
+      - name: Test desktop installer
+        run: |
+          dotnet publish src/RevDesk.Desktop/RevDesk.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $publish = (Resolve-Path publish).Path
+          & $iscc '/DMyAppVersion=0.0.0' "/DPublishDir=$publish" "/O$env:RUNNER_TEMP" 'installer/RevDesk.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $target = Join-Path $env:RUNNER_TEMP 'RevDesk-desktop-test'
+          $installer = Start-Process -FilePath "$env:RUNNER_TEMP\RevDesk-Windows-x64-Setup-0.0.0.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$target") -Wait -PassThru
+          if ($installer.ExitCode -ne 0 -or -not (Test-Path "$target\RevDesk.exe")) { throw 'Installer failed' }
+          $app = Start-Process -FilePath "$target\RevDesk.exe" -ArgumentList '--selftest-ui' -PassThru
+          if (-not $app.WaitForExit(45000)) { $app.Kill(); throw 'Installed desktop self-test timed out' }
+          if ($app.ExitCode -ne 0) { throw "Installed desktop self-test failed: $($app.ExitCode)" }
+          $uninstall = Start-Process -FilePath "$target\unins000.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path "$target\RevDesk.exe")) { throw 'Uninstall failed' }
       - name: Machine
         run: |
           [Environment]::OSVersion.VersionString
