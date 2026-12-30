@@ -13,6 +13,6 @@
 
 **Windows:** Run the installer and open RevDesk Host from the Start Menu. The installer is not digitally signed, so Windows SmartScreen may show a warning. The Windows host supports cursor, touch, keyboard, Windows gestures, extended display capture (virtual display creation requires an IddCx driver such as MttVDD or Parsec VDD), system audio loopback, and tablet microphone routing (via a virtual audio cable such as VB-CABLE). Camera and remote terminal are not yet available.
 
-**Tablet:** Install the APK with `adb install -r RevDesk-Android-*.apk` or open it on the tablet. The APK is signed with the RevDesk release key. If you previously installed a build you signed yourself, uninstall it first.
+**Tablet:** Install the APK with `adb install -r RevDesk-Android-*.apk` or open it on the tablet. The app now opens to a minimal Pair & Clients hub (auto-connect is off by default; turn it on in Clients if desired) with host status badges, rename/remove controls, a sidebar context menu, and a separate Settings tab. The APK is signed with the RevDesk release key. If you previously installed a build you signed yourself, uninstall it first.
 
 ## Changes

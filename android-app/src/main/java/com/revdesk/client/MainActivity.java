@@ -22,6 +22,7 @@ import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Choreographer;
@@ -37,6 +38,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -44,10 +46,14 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -200,6 +206,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int KBD_INPUT_RAW = InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
     private View panel;
+    private View sidebar;
+    private View navPair;
+    private ImageView navPairIcon;
+    private TextView navPairLabel;
+    private View navSettings;
+    private ImageView navSettingsIcon;
+    private TextView navSettingsLabel;
+    private LinearLayout sidebarHostsList;
+    private TextView sidebarHostsEmpty;
+    private ScrollView pairPage;
+    private ScrollView settingsPage;
+    private LinearLayout homeColumns;
+    private View pairColumn;
+    private View clientsColumn;
+    private TextView clientsCount;
+    private PopupWindow hostMenu;
+    private boolean settingsTabActive;
+    private int lastHomeLayoutKey = -1;
     private TextView status;
     private LinearLayout hostList;
     private TextView hostEmpty;
@@ -212,7 +236,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView usbTransportNote;
     private LinearLayout pairedMacsList;
     private TextView pairedMacsEmpty;
-    private CheckBox autoConnectCheck;
+    private CompoundButton autoConnectCheck;
+    private Map<String, String> hostAliases = new LinkedHashMap<>();
     /** Replaced (never mutated) on the UI thread; read by the control thread for keys. */
     private volatile List<PairedMacsStore.Entry> pairedMacs = new ArrayList<>();
     /** Painted Mac being connected by Connect / auto-connect, until AUTH_OK: Bonjour may still find it elsewhere. */
@@ -422,6 +447,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hudBitrate = (Button) findViewById(R.id.hudBitrate);
         kbdFab = (Button) findViewById(R.id.kbdFab);
         panel = findViewById(R.id.panel);
+        sidebar = findViewById(R.id.sidebar);
+        navPair = findViewById(R.id.navPair);
+        navPairIcon = (ImageView) findViewById(R.id.navPairIcon);
+        navPairLabel = (TextView) findViewById(R.id.navPairLabel);
+        navSettings = findViewById(R.id.navSettings);
+        navSettingsIcon = (ImageView) findViewById(R.id.navSettingsIcon);
+        navSettingsLabel = (TextView) findViewById(R.id.navSettingsLabel);
+        sidebarHostsList = (LinearLayout) findViewById(R.id.sidebarHostsList);
+        sidebarHostsEmpty = (TextView) findViewById(R.id.sidebarHostsEmpty);
+        pairPage = (ScrollView) findViewById(R.id.pairPage);
+        settingsPage = (ScrollView) findViewById(R.id.settingsPage);
+        homeColumns = (LinearLayout) findViewById(R.id.homeColumns);
+        pairColumn = findViewById(R.id.pairColumn);
+        clientsColumn = findViewById(R.id.clientsColumn);
+        clientsCount = (TextView) findViewById(R.id.clientsCount);
         status = (TextView) findViewById(R.id.status);
         hostList = (LinearLayout) findViewById(R.id.hostList);
         hostEmpty = (TextView) findViewById(R.id.hostEmpty);
@@ -429,7 +469,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         savedHostsEmpty = (TextView) findViewById(R.id.savedHostsEmpty);
         pairedMacsList = (LinearLayout) findViewById(R.id.pairedMacsList);
         pairedMacsEmpty = (TextView) findViewById(R.id.pairedMacsEmpty);
-        autoConnectCheck = (CheckBox) findViewById(R.id.autoConnectCheck);
+        autoConnectCheck = (CompoundButton) findViewById(R.id.autoConnectCheck);
         hostInput = (EditText) findViewById(R.id.hostInput);
         portInput = (EditText) findViewById(R.id.portInput);
         publicIpWarning = (TextView) findViewById(R.id.publicIpWarning);
@@ -475,18 +515,55 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         setUpDecoderChoices();
         restoreSettings();
-        renderSavedHosts();
+        hostAliases = HostDirectory.parseAliases(prefs.getString(HostDirectory.PREF_HOST_ALIASES, ""));
         pairedMacs = PairedMacsStore.parse(prefs.getString("paired_macs", ""));
-        autoConnectCheck.setChecked(prefs.getBoolean("auto_connect", true));
+        boolean autoMigrated = prefs.getBoolean(HostDirectory.PREF_AUTO_CONNECT_V2, false);
+        boolean autoConnect = HostDirectory.shouldAutoConnect(
+                autoMigrated, prefs.getBoolean(HostDirectory.PREF_AUTO_CONNECT, false));
+        if (!autoMigrated) {
+            prefs.edit()
+                    .putBoolean(HostDirectory.PREF_AUTO_CONNECT_V2, true)
+                    .putBoolean(HostDirectory.PREF_AUTO_CONNECT, false)
+                    .apply();
+        }
+        autoConnectCheck.setChecked(autoConnect);
         autoConnectCheck.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                prefs.edit().putBoolean("auto_connect", autoConnectCheck.isChecked()).apply();
+                prefs.edit()
+                        .putBoolean(HostDirectory.PREF_AUTO_CONNECT_V2, true)
+                        .putBoolean(HostDirectory.PREF_AUTO_CONNECT, autoConnectCheck.isChecked())
+                        .apply();
             }
         });
-        renderPairedMacs();
+        navPair.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHomeTab(false);
+            }
+        });
+        navSettings.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHomeTab(true);
+            }
+        });
+        findViewById(R.id.navAddHostBtn).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                focusAddHost();
+            }
+        });
+        panel.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                updateResponsiveHomeLayout(r - l);
+            }
+        });
+        showHomeTab(false);
+        refreshHostViews();
         syncEndpointMode(false);
-        if (savedInstanceState == null && autoConnectCheck.isChecked() && !pairedMacs.isEmpty()) {
+        if (savedInstanceState == null && autoConnect && !pairedMacs.isEmpty()) {
             final PairedMacsStore.Entry last = PairedMacsStore.sorted(pairedMacs).get(0);
             ui.postDelayed(new Runnable() {
                 @Override
@@ -790,6 +867,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // and the CPU must not sleep under the session.
         updateBackgroundLocks();
         discovery.stop();
+        dismissHostMenu();
         updateFullControl();
         inputDaemon.stop(); // the daemon releases every device as the socket closes
         super.onPause();
@@ -988,6 +1066,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             closeKeyboardBar();
         } else if (streaming) {
             stopStreaming(null, true);
+        } else if (hostMenu != null && hostMenu.isShowing()) {
+            dismissHostMenu();
+        } else if (settingsTabActive) {
+            showHomeTab(false);
         } else {
             super.onBackPressed();
         }
@@ -1203,6 +1285,102 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         prefs.edit().putString("paired_macs", PairedMacsStore.serialize(pairedMacs)).apply();
     }
 
+    private void saveHostAliases() {
+        prefs.edit().putString(HostDirectory.PREF_HOST_ALIASES, HostDirectory.serializeAliases(hostAliases)).apply();
+    }
+
+    private String displayNameOf(PairedMacsStore.Entry entry) {
+        return HostDirectory.resolveDisplayName(entry.hostIdHex, entry.name, hostAliases);
+    }
+
+    private boolean isPairedSession(PairedMacsStore.Entry entry) {
+        return streaming && pairedSession != null && pairedSession.hostIdHex.equalsIgnoreCase(entry.hostIdHex);
+    }
+
+    private int statusOfPaired(PairedMacsStore.Entry entry) {
+        return HostDirectory.statusOf(isPairedSession(entry), discoveredFor(entry) != null, entry.lastKind);
+    }
+
+    private void showHomeTab(boolean settingsTab) {
+        settingsTabActive = settingsTab;
+        pairPage.setVisibility(settingsTab ? View.GONE : View.VISIBLE);
+        settingsPage.setVisibility(settingsTab ? View.VISIBLE : View.GONE);
+        navPair.setBackgroundResource(settingsTab ? R.drawable.bg_nav_item : R.drawable.bg_nav_item_active);
+        navPairIcon.setColorFilter(settingsTab ? 0xFFA3A3A3 : 0xFFE08B6F);
+        navPairLabel.setTextColor(settingsTab ? 0xFFA3A3A3 : 0xFFE08B6F);
+        navPairLabel.setTypeface(null, settingsTab ? android.graphics.Typeface.NORMAL : android.graphics.Typeface.BOLD);
+        navSettings.setBackgroundResource(settingsTab ? R.drawable.bg_nav_item_active : R.drawable.bg_nav_item);
+        navSettingsIcon.setColorFilter(settingsTab ? 0xFFE08B6F : 0xFFA3A3A3);
+        navSettingsLabel.setTextColor(settingsTab ? 0xFFE08B6F : 0xFFA3A3A3);
+        navSettingsLabel.setTypeface(null, settingsTab ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+    }
+
+    private void focusAddHost() {
+        showHomeTab(false);
+        pairPage.post(new Runnable() {
+            @Override
+            public void run() {
+                pairPage.scrollTo(0, 0);
+                hostInput.requestFocus();
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(hostInput, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
+
+    private void updateResponsiveHomeLayout(int widthPx) {
+        if (widthPx <= 0) return;
+        float density = getResources().getDisplayMetrics().density;
+        int totalDp = Math.round(widthPx / density);
+        boolean compactSidebar = totalDp < 760;
+        int sidebarWidthDp = compactSidebar ? 182 : 216;
+        int mainAreaDp = totalDp - sidebarWidthDp;
+        boolean stacked = mainAreaDp < 620;
+        int layoutKey = (compactSidebar ? 2 : 0) | (stacked ? 1 : 0);
+        if (layoutKey == lastHomeLayoutKey) return;
+        lastHomeLayoutKey = layoutKey;
+
+        LinearLayout.LayoutParams sidebarParams = (LinearLayout.LayoutParams) sidebar.getLayoutParams();
+        sidebarParams.width = Math.round(sidebarWidthDp * density);
+        sidebar.setLayoutParams(sidebarParams);
+
+        homeColumns.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams pairParams = (LinearLayout.LayoutParams) pairColumn.getLayoutParams();
+        LinearLayout.LayoutParams clientsParams = (LinearLayout.LayoutParams) clientsColumn.getLayoutParams();
+        int gap = Math.round(16 * density);
+        if (stacked) {
+            pairParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            pairParams.weight = 0f;
+            pairParams.setMarginEnd(0);
+            pairParams.bottomMargin = gap;
+            clientsParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            clientsParams.weight = 0f;
+        } else {
+            pairParams.width = 0;
+            pairParams.weight = 1f;
+            pairParams.setMarginEnd(gap);
+            pairParams.bottomMargin = 0;
+            clientsParams.width = 0;
+            clientsParams.weight = 1.15f;
+        }
+        pairColumn.setLayoutParams(pairParams);
+        clientsColumn.setLayoutParams(clientsParams);
+    }
+
+    private void dismissHostMenu() {
+        if (hostMenu != null) {
+            hostMenu.dismiss();
+            hostMenu = null;
+        }
+    }
+
+    private void refreshHostViews() {
+        renderPairedMacs();
+        renderHosts();
+        renderSavedHosts();
+        renderSidebarHosts();
+    }
+
     private byte[] loadOrCreateDeviceId() {
         byte[] id = DevicePairing.unhex(prefs.getString("device_id", ""));
         if (id == null || id.length != DevicePairing.ID_SIZE) {
@@ -1288,73 +1466,525 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         pairedMacsList.removeAllViews();
         SimpleDateFormat date = new SimpleDateFormat("dd/MM/yyyy", Locale.US);
         float density = getResources().getDisplayMetrics().density;
-        for (final PairedMacsStore.Entry entry : PairedMacsStore.sorted(pairedMacs)) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, Math.round(4 * density), 0, Math.round(4 * density));
+        int dp4 = Math.round(4 * density);
+        int dp6 = Math.round(6 * density);
+        int dp8 = Math.round(8 * density);
+        int dp10 = Math.round(10 * density);
+        int dp12 = Math.round(12 * density);
+        int dp14 = Math.round(14 * density);
+        int dp34 = Math.round(34 * density);
+        int dp36 = Math.round(36 * density);
+        int onlineCount = 0;
 
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            TextView title = new TextView(this);
-            String kind = entry.lastKind.isEmpty() ? "" : "  [" + entry.lastKind + "]";
-            title.setText(entry.name + kind);
-            title.setTextSize(15);
-            title.setTextColor(0xFFECEFF1);
-            title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            TextView detail = new TextView(this);
-            String where = entry.lastHost.isEmpty() ? "" : " · last connected via " + (entry.lastKind.isEmpty() ? "" : entry.lastKind + " ")
-                    + ("USB".equals(entry.lastKind) ? "cable" : entry.lastHost + ":" + entry.lastPort);
-            detail.setText("Paired " + date.format(new Date(entry.pairedAtMs)) + where);
-            detail.setTextSize(12);
-            detail.setTextColor(0xFF90A4AE);
-            texts.addView(title);
-            texts.addView(detail);
-            texts.setOnClickListener(new View.OnClickListener() {
+        for (final PairedMacsStore.Entry entry : PairedMacsStore.sorted(pairedMacs)) {
+            final int hostStatus = statusOfPaired(entry);
+            final String label = displayNameOf(entry);
+            final boolean isOnlineOrActive = hostStatus == HostDirectory.STATUS_ONLINE
+                    || hostStatus == HostDirectory.STATUS_CONNECTED;
+            if (isOnlineOrActive) onlineCount++;
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_card_row);
+            card.setPadding(dp12, dp12, dp12, dp10);
+            card.setFocusable(true);
+            card.setClickable(true);
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardParams.bottomMargin = dp8;
+            card.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     connectToPaired(entry);
                 }
             });
-            row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            Button connect = new Button(this, null, android.R.attr.borderlessButtonStyle);
-            connect.setText("Connect");
-            connect.setTextColor(0xFF4FC3F7);
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(makeIconTile(R.drawable.ic_monitor, dp34, dp8));
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setPadding(dp10, 0, dp4, 0);
+
+            LinearLayout titleRow = new LinearLayout(this);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView title = new TextView(this);
+            title.setText(label);
+            title.setTextSize(14);
+            title.setTextColor(0xFFF2F2F2);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            titleRow.addView(title, titleParams);
+            titleRow.addView(makeStatusPill(hostStatus));
+            info.addView(titleRow);
+
+            TextView detail = new TextView(this);
+            String endpoint = HostDirectory.endpointSummary(entry.lastHost, entry.lastPort, entry.lastKind);
+            String meta = "Paired " + date.format(new Date(entry.pairedAtMs))
+                    + (endpoint.isEmpty() ? "" : " · " + endpoint);
+            detail.setText(meta);
+            detail.setTextSize(11.5f);
+            detail.setTextColor(0xFFA3A3A3);
+            detail.setSingleLine(true);
+            detail.setEllipsize(TextUtils.TruncateAt.END);
+            detail.setPadding(0, Math.round(2 * density), 0, 0);
+            info.addView(detail);
+            top.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            ImageView edit = new ImageView(this);
+            edit.setImageResource(R.drawable.ic_edit);
+            edit.setColorFilter(0xFFA3A3A3);
+            edit.setBackgroundResource(R.drawable.bg_nav_item);
+            edit.setPadding(dp8, dp8, dp8, dp8);
+            edit.setContentDescription(getString(R.string.menu_edit_name));
+            edit.setFocusable(true);
+            edit.setClickable(true);
+            edit.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    promptRenamePaired(entry);
+                }
+            });
+            top.addView(edit, new LinearLayout.LayoutParams(dp36, dp36));
+            card.addView(top);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            actionsParams.topMargin = dp10;
+
+            Button connect = new Button(this);
+            connect.setText(isPairedSession(entry) ? "Open" : "Connect");
+            connect.setAllCaps(false);
+            connect.setTextSize(12.5f);
+            connect.setTypeface(null, android.graphics.Typeface.BOLD);
+            connect.setPadding(dp14, 0, dp14, 0);
+            connect.setMinHeight(0);
+            connect.setMinimumHeight(0);
+            connect.setBackgroundResource(isOnlineOrActive ? R.drawable.bg_btn_primary : R.drawable.bg_btn_secondary);
+            connect.setStateListAnimator(null);
+            connect.setTextColor(isOnlineOrActive ? 0xFF141414 : 0xFFF2F2F2);
             connect.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     connectToPaired(entry);
                 }
             });
-            row.addView(connect);
+            LinearLayout.LayoutParams connectParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp36);
+            actions.addView(connect, connectParams);
 
-            Button remove = new Button(this, null, android.R.attr.borderlessButtonStyle);
+            Button remove = new Button(this);
             remove.setText("Remove");
-            remove.setTextColor(0xFFFF8A65);
+            remove.setAllCaps(false);
+            remove.setTextSize(12.5f);
+            remove.setPadding(dp14, 0, dp14, 0);
+            remove.setMinHeight(0);
+            remove.setMinimumHeight(0);
+            remove.setBackgroundResource(R.drawable.bg_btn_danger);
+            remove.setStateListAnimator(null);
+            remove.setTextColor(0xFFF87171);
             remove.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Remove " + entry.name + "?")
-                            .setMessage("Removing this pairing key requires you to enter the PIN the next time you connect. "
-                                    + "If you no longer use this tablet, also remove it from Saved Devices on the Mac.")
-                            .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which) {
-                                    pairedMacs = PairedMacsStore.remove(pairedMacs, entry.hostIdHex);
-                                    savePairedMacs();
-                                    renderPairedMacs();
-                                }
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
+                    confirmRemovePaired(entry);
                 }
             });
-            row.addView(remove);
-            pairedMacsList.addView(row);
+            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp36);
+            removeParams.setMarginStart(dp6);
+            actions.addView(remove, removeParams);
+
+            card.addView(actions, actionsParams);
+            pairedMacsList.addView(card, cardParams);
         }
+        clientsCount.setText(onlineCount + "/" + pairedMacs.size());
         pairedMacsEmpty.setVisibility(pairedMacs.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private View makeIconTile(int iconRes, int sizePx, int padPx) {
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(0xFFD4D4D4);
+        icon.setBackgroundResource(R.drawable.bg_icon_tile);
+        icon.setPadding(padPx, padPx, padPx, padPx);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+        return icon;
+    }
+
+    private View makeStatusPill(int status) {
+        float density = getResources().getDisplayMetrics().density;
+        boolean positive = status == HostDirectory.STATUS_ONLINE || status == HostDirectory.STATUS_CONNECTED;
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackgroundResource(positive ? R.drawable.bg_pill_online : R.drawable.bg_pill_offline);
+        pill.setPadding(Math.round(7 * density), Math.round(2 * density),
+                Math.round(8 * density), Math.round(2 * density));
+        LinearLayout.LayoutParams pillParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pillParams.setMarginStart(Math.round(6 * density));
+        pill.setLayoutParams(pillParams);
+
+        View dot = new View(this);
+        dot.setBackgroundResource(positive ? R.drawable.bg_dot_online : R.drawable.bg_dot_offline);
+        int dotPx = Math.round(6 * density);
+        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dotPx, dotPx);
+        dotParams.setMarginEnd(Math.round(5 * density));
+        pill.addView(dot, dotParams);
+
+        TextView text = new TextView(this);
+        text.setText(HostDirectory.statusLabel(status));
+        text.setTextSize(10.5f);
+        text.setTextColor(positive ? 0xFF6EE787 : 0xFFB3B3B3);
+        text.setSingleLine(true);
+        pill.addView(text);
+        return pill;
+    }
+
+    private void promptRenamePaired(final PairedMacsStore.Entry entry) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(entry.name);
+        input.setText(displayNameOf(entry));
+        input.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Edit name")
+                .setMessage("Leave blank to use the computer's own name (" + entry.name + ").")
+                .setView(input)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        hostAliases = HostDirectory.withAlias(hostAliases, entry.hostIdHex, input.getText().toString());
+                        saveHostAliases();
+                        refreshHostViews();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmRemovePaired(final PairedMacsStore.Entry entry) {
+        new AlertDialog.Builder(MainActivity.this)
+                .setTitle("Remove " + displayNameOf(entry) + "?")
+                .setMessage("Removing this pairing key requires you to enter the PIN the next time you connect. "
+                        + "If you no longer use this tablet, also remove it from Saved Devices on the computer.")
+                .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        pairedMacs = PairedMacsStore.remove(pairedMacs, entry.hostIdHex);
+                        hostAliases = HostDirectory.withoutAlias(hostAliases, entry.hostIdHex);
+                        savePairedMacs();
+                        saveHostAliases();
+                        refreshHostViews();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void promptRenameSaved(final SavedHostsStore.Entry entry) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(entry.host);
+        input.setText(entry.label);
+        input.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Edit name")
+                .setView(input)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        SavedHostsStore.Entry renamed = new SavedHostsStore.Entry(
+                                input.getText().toString(), entry.host, entry.port, entry.remotePreset);
+                        savedHosts = SavedHostsStore.upsert(savedHosts, renamed);
+                        prefs.edit().putString("saved_hosts", SavedHostsStore.serialize(savedHosts)).apply();
+                        refreshHostViews();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmRemoveSaved(final SavedHostsStore.Entry entry) {
+        new AlertDialog.Builder(MainActivity.this)
+                .setTitle("Remove saved host?")
+                .setMessage(entry.label + " (" + entry.host + ":" + entry.port + ")")
+                .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        savedHosts = SavedHostsStore.remove(savedHosts, entry.host, entry.port);
+                        prefs.edit().putString("saved_hosts", SavedHostsStore.serialize(savedHosts)).apply();
+                        refreshHostViews();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private boolean matchesAnyPaired(DiscoveryClient.DiscoveredHost host) {
+        for (PairedMacsStore.Entry entry : pairedMacs) {
+            if (PairedMacsStore.matchesDiscovered(entry, host.hostIdHex, host.name)) return true;
+        }
+        return false;
+    }
+
+    private void renderSidebarHosts() {
+        sidebarHostsList.removeAllViews();
+        float density = getResources().getDisplayMetrics().density;
+        int total = 0;
+
+        for (final PairedMacsStore.Entry entry : PairedMacsStore.sorted(pairedMacs)) {
+            int st = statusOfPaired(entry);
+            boolean online = st == HostDirectory.STATUS_ONLINE || st == HostDirectory.STATUS_CONNECTED;
+            addSidebarHostRow(displayNameOf(entry), online, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showPairedContextMenu(v, entry);
+                }
+            });
+            total++;
+        }
+
+        for (final DiscoveryClient.DiscoveredHost host : hosts.values()) {
+            if (matchesAnyPaired(host)) continue;
+            addSidebarHostRow(host.name, true, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showDiscoveredContextMenu(v, host);
+                }
+            });
+            total++;
+        }
+
+        for (final SavedHostsStore.Entry entry : savedHosts) {
+            addSidebarHostRow(entry.label, false, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showSavedContextMenu(v, entry);
+                }
+            });
+            total++;
+        }
+
+        sidebarHostsEmpty.setVisibility(total == 0 ? View.VISIBLE : View.GONE);
+        if (total == 0) {
+            sidebarHostsEmpty.setPadding(Math.round(10 * density), Math.round(8 * density),
+                    Math.round(6 * density), Math.round(4 * density));
+        }
+    }
+
+    private void addSidebarHostRow(String name, boolean online, final View.OnClickListener openMenu) {
+        float density = getResources().getDisplayMetrics().density;
+        int dp6 = Math.round(6 * density);
+        int dp8 = Math.round(8 * density);
+        int dp10 = Math.round(10 * density);
+
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(R.drawable.bg_nav_item);
+        row.setPadding(dp10, dp6, dp6, dp6);
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        FrameLayout iconWrap = new FrameLayout(this);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_monitor);
+        icon.setColorFilter(online ? 0xFFF2F2F2 : 0xFFA3A3A3);
+        int iconSize = Math.round(18 * density);
+        iconWrap.addView(icon, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
+        View dot = new View(this);
+        dot.setBackgroundResource(online ? R.drawable.bg_dot_online : R.drawable.bg_dot_offline);
+        int dotSize = Math.round(7 * density);
+        FrameLayout.LayoutParams dotParams = new FrameLayout.LayoutParams(dotSize, dotSize, Gravity.BOTTOM | Gravity.END);
+        iconWrap.addView(dot, dotParams);
+        int wrapSize = Math.round(24 * density);
+        row.addView(iconWrap, new LinearLayout.LayoutParams(wrapSize, wrapSize));
+
+        TextView label = new TextView(this);
+        label.setText(name);
+        label.setTextSize(13);
+        label.setTextColor(online ? 0xFFF2F2F2 : 0xFFB8B8B8);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelParams.setMarginStart(dp8);
+        row.addView(label, labelParams);
+
+        ImageView more = new ImageView(this);
+        more.setImageResource(R.drawable.ic_more);
+        more.setColorFilter(0xFF8A8A8A);
+        more.setPadding(dp6, dp6, dp6, dp6);
+        more.setContentDescription("More options");
+        more.setOnClickListener(openMenu);
+        int moreSize = Math.round(28 * density);
+        row.addView(more, new LinearLayout.LayoutParams(moreSize, moreSize));
+
+        row.setOnClickListener(openMenu);
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                openMenu.onClick(v);
+                return true;
+            }
+        });
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(40 * density));
+        rowParams.bottomMargin = Math.round(2 * density);
+        sidebarHostsList.addView(row, rowParams);
+    }
+
+    private LinearLayout beginContextMenu(View anchor) {
+        dismissHostMenu();
+        float density = getResources().getDisplayMetrics().density;
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundResource(R.drawable.bg_popup_menu);
+        int padV = Math.round(6 * density);
+        int padH = Math.round(6 * density);
+        container.setPadding(padH, padV, padH, padV);
+        if (Build.VERSION.SDK_INT >= 21) container.setElevation(12 * density);
+
+        hostMenu = new PopupWindow(container, Math.round(206 * density),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        hostMenu.setOutsideTouchable(true);
+        hostMenu.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        return container;
+    }
+
+    private void addMenuItem(LinearLayout menu, int iconRes, String label, final boolean danger, final Runnable action) {
+        float density = getResources().getDisplayMetrics().density;
+        int dp8 = Math.round(8 * density);
+        int dp10 = Math.round(10 * density);
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.HORIZONTAL);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setBackgroundResource(R.drawable.bg_nav_item);
+        item.setPadding(dp10, dp8, dp10, dp8);
+        item.setClickable(true);
+        item.setFocusable(true);
+        item.setMinimumHeight(Math.round(40 * density));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(danger ? 0xFFF87171 : 0xFFE5E5E5);
+        int iconPx = Math.round(17 * density);
+        item.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
+
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextSize(13.5f);
+        text.setTextColor(danger ? 0xFFF87171 : 0xFFF2F2F2);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        textParams.setMarginStart(dp10);
+        item.addView(text, textParams);
+
+        item.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissHostMenu();
+                action.run();
+            }
+        });
+        menu.addView(item, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void addMenuDivider(LinearLayout menu) {
+        float density = getResources().getDisplayMetrics().density;
+        View line = new View(this);
+        line.setBackgroundColor(0xFF333333);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(1 * density));
+        lp.topMargin = Math.round(4 * density);
+        lp.bottomMargin = Math.round(4 * density);
+        menu.addView(line, lp);
+    }
+
+    private void showMenuBesideAnchor(View anchor) {
+        if (hostMenu == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        hostMenu.showAsDropDown(anchor, Math.round(8 * density), Math.round(-4 * density));
+    }
+
+    private void showPairedContextMenu(View anchor, final PairedMacsStore.Entry entry) {
+        LinearLayout menu = beginContextMenu(anchor);
+        addMenuItem(menu, R.drawable.ic_edit, getString(R.string.menu_edit_name), false, new Runnable() {
+            @Override public void run() { promptRenamePaired(entry); }
+        });
+        addMenuItem(menu, R.drawable.ic_key, getString(R.string.menu_add_host), false, new Runnable() {
+            @Override public void run() { focusAddHost(); }
+        });
+        addMenuItem(menu, R.drawable.ic_monitor, getString(R.string.menu_remote_desktop), false, new Runnable() {
+            @Override public void run() { connectToPaired(entry); }
+        });
+        if (isPairedSession(entry) && remotePanel.hostOffersRemote()) {
+            addMenuItem(menu, R.drawable.ic_folder, getString(R.string.menu_file_terminal), false, new Runnable() {
+                @Override public void run() { openRemotePanel(); }
+            });
+        }
+        addMenuDivider(menu);
+        addMenuItem(menu, R.drawable.ic_trash, getString(R.string.menu_remove_host), true, new Runnable() {
+            @Override public void run() { confirmRemovePaired(entry); }
+        });
+        if (isPairedSession(entry)) {
+            addMenuItem(menu, R.drawable.ic_power, getString(R.string.menu_disconnect), true, new Runnable() {
+                @Override public void run() { stopStreaming(null, true); }
+            });
+        }
+        showMenuBesideAnchor(anchor);
+    }
+
+    private void showSavedContextMenu(View anchor, final SavedHostsStore.Entry entry) {
+        LinearLayout menu = beginContextMenu(anchor);
+        addMenuItem(menu, R.drawable.ic_edit, getString(R.string.menu_edit_name), false, new Runnable() {
+            @Override public void run() { promptRenameSaved(entry); }
+        });
+        addMenuItem(menu, R.drawable.ic_key, getString(R.string.menu_add_host), false, new Runnable() {
+            @Override public void run() { focusAddHost(); }
+        });
+        addMenuItem(menu, R.drawable.ic_monitor, getString(R.string.menu_remote_desktop), false, new Runnable() {
+            @Override public void run() { selectSavedHost(entry); }
+        });
+        addMenuDivider(menu);
+        addMenuItem(menu, R.drawable.ic_trash, getString(R.string.menu_remove_host), true, new Runnable() {
+            @Override public void run() { confirmRemoveSaved(entry); }
+        });
+        showMenuBesideAnchor(anchor);
+    }
+
+    private void showDiscoveredContextMenu(View anchor, final DiscoveryClient.DiscoveredHost host) {
+        LinearLayout menu = beginContextMenu(anchor);
+        addMenuItem(menu, R.drawable.ic_key, getString(R.string.menu_add_host), false, new Runnable() {
+            @Override public void run() { focusAddHost(); }
+        });
+        addMenuItem(menu, R.drawable.ic_monitor, getString(R.string.menu_remote_desktop), false, new Runnable() {
+            @Override public void run() {
+                showHomeTab(false);
+                fillHost(host);
+            }
+        });
+        showMenuBesideAnchor(anchor);
+    }
+
+    private void selectSavedHost(SavedHostsStore.Entry entry) {
+        showHomeTab(false);
+        hostInput.setText(entry.host);
+        portInput.setText(String.valueOf(entry.port));
+        remoteCheck.setChecked(entry.remotePreset);
+        updatePinInputMode();
+        pinInput.requestFocus();
     }
 
     /** Runs on the control thread; every change is applied on the UI thread. */
@@ -1382,7 +2012,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 public void run() {
                     pairedMacs = PairedMacsStore.upsert(pairedMacs, entry);
                     savePairedMacs();
-                    renderPairedMacs();
+                    refreshHostViews();
                 }
             });
         }
@@ -1393,19 +2023,22 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 @Override
                 public void run() {
                     pairedMacs = PairedMacsStore.remove(pairedMacs, idHex);
+                    hostAliases = HostDirectory.withoutAlias(hostAliases, idHex);
                     savePairedMacs();
-                    renderPairedMacs();
+                    saveHostAliases();
+                    refreshHostViews();
                 }
             });
         }
 
         @Override public void onAuthenticatedWith(final byte[] hostId, final String hostName, int status) {
+            final String idHex = DevicePairing.hex(hostId);
             if (hostName != null && !hostName.isEmpty()) {
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         if (!streaming) return;
-                        sessionMacName = hostName; // the notification names the Mac, not its address
+                        sessionMacName = HostDirectory.resolveDisplayName(idHex, hostName, hostAliases);
                         updateSessionNotification();
                     }
                 });
@@ -1415,7 +2048,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 @Override
                 public void run() {
                     Request r = request;
-                    PairedMacsStore.Entry e = PairedMacsStore.find(pairedMacs, DevicePairing.hex(hostId));
+                    PairedMacsStore.Entry e = PairedMacsStore.find(pairedMacs, idHex);
                     if (e == null || r == null) return;
                     ControlClient.Route used = control.currentRoute();
                     Protocol.Endpoint ep = used != null ? used.endpoint : r.endpoint;
@@ -1426,7 +2059,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     if (hostName != null && !hostName.isEmpty()) updated = updated.withName(hostName);
                     pairedMacs = PairedMacsStore.upsert(pairedMacs, updated);
                     savePairedMacs();
-                    renderPairedMacs();
+                    refreshHostViews();
                 }
             });
         }
@@ -1435,42 +2068,129 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void renderSavedHosts() {
         savedHostsList.removeAllViews();
+        float density = getResources().getDisplayMetrics().density;
+        int dp6 = Math.round(6 * density);
+        int dp8 = Math.round(8 * density);
+        int dp10 = Math.round(10 * density);
+        int dp12 = Math.round(12 * density);
+        int dp32 = Math.round(32 * density);
+        int dp34 = Math.round(34 * density);
+        int dp36 = Math.round(36 * density);
+
         for (final SavedHostsStore.Entry entry : savedHosts) {
-            Button row = new Button(this, null, android.R.attr.borderlessButtonStyle);
-            row.setAllCaps(false);
-            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            row.setText(entry.displayText());
-            row.setTextSize(15);
-            row.setOnClickListener(new View.OnClickListener() {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_card_row);
+            card.setPadding(dp12, dp10, dp12, dp10);
+            card.setClickable(true);
+            card.setFocusable(true);
+            card.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    hostInput.setText(entry.host);
-                    portInput.setText(String.valueOf(entry.port));
-                    remoteCheck.setChecked(entry.remotePreset);
-                    updatePinInputMode();
-                    pinInput.requestFocus();
+                    selectSavedHost(entry);
                 }
             });
-            row.setOnLongClickListener(new View.OnLongClickListener() {
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(makeIconTile(R.drawable.ic_monitor, dp32, dp6));
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setPadding(dp10, 0, dp6, 0);
+
+            LinearLayout titleRow = new LinearLayout(this);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = new TextView(this);
+            title.setText(entry.label);
+            title.setTextSize(13.5f);
+            title.setTextColor(0xFFF2F2F2);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            titleRow.addView(makeStatusPill(HostDirectory.STATUS_READY));
+            info.addView(titleRow);
+
+            TextView detail = new TextView(this);
+            detail.setText(HostDirectory.endpointSummary(entry.host, entry.port, entry.remotePreset ? "Remote" : "LAN"));
+            detail.setTextSize(11.5f);
+            detail.setTextColor(0xFFA3A3A3);
+            detail.setSingleLine(true);
+            detail.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(detail);
+            top.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            ImageView edit = new ImageView(this);
+            edit.setImageResource(R.drawable.ic_edit);
+            edit.setColorFilter(0xFFA3A3A3);
+            edit.setBackgroundResource(R.drawable.bg_nav_item);
+            edit.setPadding(dp8, dp8, dp8, dp8);
+            edit.setContentDescription(getString(R.string.menu_edit_name));
+            edit.setFocusable(true);
+            edit.setClickable(true);
+            edit.setOnClickListener(new View.OnClickListener() {
                 @Override
-                public boolean onLongClick(View v) {
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Remove saved host?")
-                            .setMessage(entry.label + " (" + entry.host + ":" + entry.port + ")")
-                            .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which) {
-                                    savedHosts = SavedHostsStore.remove(savedHosts, entry.host, entry.port);
-                                    prefs.edit().putString("saved_hosts", SavedHostsStore.serialize(savedHosts)).apply();
-                                    renderSavedHosts();
-                                }
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                    return true;
+                public void onClick(View v) {
+                    promptRenameSaved(entry);
                 }
             });
-            savedHostsList.addView(row);
+            top.addView(edit, new LinearLayout.LayoutParams(dp36, dp36));
+            card.addView(top);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            actionsParams.topMargin = dp8;
+
+            Button select = new Button(this);
+            select.setText("Select");
+            select.setAllCaps(false);
+            select.setTextSize(12);
+            select.setPadding(dp12, 0, dp12, 0);
+            select.setMinHeight(0);
+            select.setMinimumHeight(0);
+            select.setBackgroundResource(R.drawable.bg_btn_secondary);
+            select.setStateListAnimator(null);
+            select.setTextColor(0xFFF2F2F2);
+            select.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectSavedHost(entry);
+                }
+            });
+            actions.addView(select, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp34));
+
+            Button remove = new Button(this);
+            remove.setText("Remove");
+            remove.setAllCaps(false);
+            remove.setTextSize(12);
+            remove.setPadding(dp12, 0, dp12, 0);
+            remove.setMinHeight(0);
+            remove.setMinimumHeight(0);
+            remove.setBackgroundResource(R.drawable.bg_btn_danger);
+            remove.setStateListAnimator(null);
+            remove.setTextColor(0xFFF87171);
+            remove.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    confirmRemoveSaved(entry);
+                }
+            });
+            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp34);
+            removeParams.setMarginStart(dp6);
+            actions.addView(remove, removeParams);
+
+            card.addView(actions, actionsParams);
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardParams.bottomMargin = dp8;
+            savedHostsList.addView(card, cardParams);
         }
         savedHostsEmpty.setVisibility(savedHosts.isEmpty() ? View.VISIBLE : View.GONE);
     }
@@ -1510,7 +2230,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                 labelField.getText().toString(), host, port, remotePreset);
                         savedHosts = SavedHostsStore.upsert(savedHosts, entry);
                         prefs.edit().putString("saved_hosts", SavedHostsStore.serialize(savedHosts)).apply();
-                        renderSavedHosts();
+                        refreshHostViews();
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -1547,17 +2267,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    /** Error/problem message: dark red box. */
+    /** Error/problem message: dark red rounded box. */
     private void showStatus(String message) {
-        status.setBackgroundColor(0xFF3E2723);
+        status.setBackgroundResource(R.drawable.bg_status_error);
         status.setTextColor(0xFFFFCCBC);
         status.setText(message);
         status.setVisibility(View.VISIBLE);
     }
 
-    /** Neutral guidance (not an error): dark blue box, so hints are not mistaken for failures. */
+    /** Neutral guidance (not an error): dark blue rounded box, so hints are not mistaken for failures. */
     private void showInfo(String message) {
-        status.setBackgroundColor(0xFF0D2A3A);
+        status.setBackgroundResource(R.drawable.bg_status_info);
         status.setTextColor(0xFFB3E5FC);
         status.setText(message);
         status.setVisibility(View.VISIBLE);
@@ -1565,7 +2285,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void startDiscovery() {
         hosts.clear();
-        renderHosts();
+        refreshHostViews();
         discovery.start(this);
     }
 
@@ -1588,33 +2308,101 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         }
         if (streaming) return; // listening only for the paired Mac; the panel is hidden
-        renderHosts();
-        if (hosts.size() == 1 && hostInput.getText().toString().trim().isEmpty()) fillHost(host);
+        refreshHostViews();
+        if (!matchesAnyPaired(host) && hostInput.getText().toString().trim().isEmpty()) {
+            hostInput.setText(host.host);
+            portInput.setText(String.valueOf(host.port));
+        }
     }
 
     @Override
     public void onServiceLost(String name) {
         hosts.remove(name);
-        renderHosts();
+        if (!streaming) refreshHostViews();
     }
 
     private void renderHosts() {
         hostList.removeAllViews();
+        float density = getResources().getDisplayMetrics().density;
+        int dp6 = Math.round(6 * density);
+        int dp8 = Math.round(8 * density);
+        int dp10 = Math.round(10 * density);
+        int dp12 = Math.round(12 * density);
+        int dp32 = Math.round(32 * density);
+        int dp34 = Math.round(34 * density);
+        int shown = 0;
+
         for (final DiscoveryClient.DiscoveredHost host : hosts.values()) {
-            Button row = new Button(this, null, android.R.attr.borderlessButtonStyle);
-            row.setAllCaps(false);
-            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            row.setText(host.toString());
-            row.setTextSize(16);
-            row.setOnClickListener(new View.OnClickListener() {
+            if (matchesAnyPaired(host)) continue;
+            shown++;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_card_row);
+            card.setPadding(dp12, dp10, dp12, dp10);
+            card.setClickable(true);
+            card.setFocusable(true);
+            card.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    showHomeTab(false);
                     fillHost(host);
                 }
             });
-            hostList.addView(row);
+            card.addView(makeIconTile(R.drawable.ic_monitor, dp32, dp6));
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setPadding(dp10, 0, dp8, 0);
+
+            LinearLayout titleRow = new LinearLayout(this);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = new TextView(this);
+            title.setText(host.name);
+            title.setTextSize(13.5f);
+            title.setTextColor(0xFFF2F2F2);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            titleRow.addView(makeStatusPill(HostDirectory.STATUS_ONLINE));
+            info.addView(titleRow);
+
+            TextView detail = new TextView(this);
+            detail.setText(host.host + ":" + host.port);
+            detail.setTextSize(11.5f);
+            detail.setTextColor(0xFFA3A3A3);
+            detail.setSingleLine(true);
+            detail.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(detail);
+            card.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button select = new Button(this);
+            select.setText("Select");
+            select.setAllCaps(false);
+            select.setTextSize(12);
+            select.setPadding(dp12, 0, dp12, 0);
+            select.setMinHeight(0);
+            select.setMinimumHeight(0);
+            select.setBackgroundResource(R.drawable.bg_btn_secondary);
+            select.setStateListAnimator(null);
+            select.setTextColor(0xFFF2F2F2);
+            select.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showHomeTab(false);
+                    fillHost(host);
+                }
+            });
+            card.addView(select, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp34));
+
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardParams.bottomMargin = dp8;
+            hostList.addView(card, cardParams);
         }
-        hostEmpty.setVisibility(hosts.isEmpty() ? View.VISIBLE : View.GONE);
+        hostEmpty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
     }
 
     private void fillHost(DiscoveryClient.DiscoveredHost host) {
@@ -1658,6 +2446,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stopMic(false);
         stopCamera(false);
         discovery.stop();
+        dismissHostMenu();
         panel.setVisibility(View.GONE);
         hud.setVisibility(View.GONE);
         showOverlay("Connecting to " + r.host + "…");
