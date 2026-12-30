@@ -348,6 +348,49 @@ public interface IServiceAdvertiser : IDisposable
     void Stop();
 }
 
+/// <summary>A display attached to the desktop that the host can capture.</summary>
+public sealed record DisplayInfo(
+    string DeviceName,
+    string Description,
+    string AdapterName,
+    int Left,
+    int Top,
+    int Width,
+    int Height,
+    bool IsPrimary,
+    bool IsVirtual)
+{
+    public const string PrimarySelection = "primary";
+    public const string AutoExtendSelection = "auto-extend";
+}
+
+/// <summary>An audio output device that can receive the tablet microphone stream (e.g. VB-CABLE Input).</summary>
+public sealed record AudioDeviceInfo(string Id, string Name, bool IsVirtualCable);
+
+/// <summary>System audio loopback capture. Buffers arrive on the audio capture thread.</summary>
+public interface IAudioCapture : IDisposable
+{
+    event Action<string>? Stopped;
+
+    void Start(Action<byte[], int, int, int, bool> onPcm);
+
+    void Stop();
+}
+
+/// <summary>Plays decoded 16 kHz mono tablet microphone audio into a host audio endpoint.</summary>
+public interface IMicOutput : IDisposable
+{
+    string DeviceName { get; }
+
+    bool IsRunning { get; }
+
+    void Start();
+
+    void Enqueue(short[] mono16kSamples, uint seq);
+
+    void Stop();
+}
+
 /// <summary>What differs between Windows and the developer's machine.</summary>
 public interface IHostPlatform
 {
@@ -363,10 +406,31 @@ public interface IHostPlatform
     /// <summary>Whether this computer's sound can be streamed to the tablet.</summary>
     bool SupportsSystemAudio { get; }
 
+    /// <summary>Whether the tablet's microphone can be played into a host audio endpoint.</summary>
+    bool SupportsMicOutput => false;
+
+    /// <summary>Additional <see cref="HostInputFeatures"/> bits advertised to capable tablets.</summary>
+    HostInputFeatures ExtraInputFeatures => HostInputFeatures.None;
+
+    /// <summary>Selected monitor device name, or "primary" / "auto-extend".</summary>
+    string? SelectedDisplay => null;
+
+    void SelectDisplay(string? deviceName)
+    {
+    }
+
+    IReadOnlyList<DisplayInfo> ListDisplays() => [];
+
+    IReadOnlyList<AudioDeviceInfo> ListAudioOutputs() => [];
+
     IVideoEncoder CreateEncoder(EncoderSettings settings, Action<EncodedFrame> onFrame);
 
     /// <summary>A capture of the screen the tablet shows, or null where there is none (dev machines).</summary>
     IFrameSource? CreateScreenCapture(int width, int height, int fps);
+
+    IAudioCapture? CreateAudioCapture() => null;
+
+    IMicOutput? CreateMicOutput(string? deviceId = null) => null;
 
     IInputInjector CreateInputInjector(int videoWidth, int videoHeight);
 

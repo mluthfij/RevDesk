@@ -165,6 +165,8 @@ public enum HostInputFeatures : byte
     MouseRelative = 1 << 2,
     /// <summary>The host paces TCP video by videoAck, so the tablet should send one per TCP video frame.</summary>
     VideoAck = 1 << 3,
+    /// <summary>The host runs on Windows, so the tablet adapts shortcut labels and Ctrl-based shortcuts without affecting macOS.</summary>
+    WindowsHost = 1 << 4,
 }
 
 public enum InputLockState : byte

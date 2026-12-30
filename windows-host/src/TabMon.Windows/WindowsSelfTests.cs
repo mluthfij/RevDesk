@@ -157,6 +157,70 @@ public static class WindowsSelfTests
         return status == 0 ? 0 : 1;
     }
 
+    /// <summary>Verifies Win32 SendInput struct layout and cursor query without moving the pointer or pressing keys.</summary>
+    public static int Input()
+    {
+        var expectedSize = IntPtr.Size == 8 ? 40 : 28;
+        var actualSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.Input>();
+        var cursorOk = Native.GetCursorPos(out var pt);
+        var vx = Native.GetSystemMetrics(Native.SmXVirtualScreen);
+        var vy = Native.GetSystemMetrics(Native.SmYVirtualScreen);
+        var vw = Native.GetSystemMetrics(Native.SmCxVirtualScreen);
+        var vh = Native.GetSystemMetrics(Native.SmCyVirtualScreen);
+        Log.Info($"Input struct sizeof(INPUT)={actualSize} (expected {expectedSize}), GetCursorPos={(cursorOk ? $"{pt.X},{pt.Y}" : "unavailable")}, virtual={vx},{vy} {vw}x{vh}");
+        if (actualSize != expectedSize)
+        {
+            Log.Error("Ukuran struct INPUT tidak cocok dengan Win32 ABI.");
+            return 1;
+        }
+        Log.Info("Self-test input ABI OK.");
+        return 0;
+    }
+
+    /// <summary>Lists attached monitors and reports whether an IddCx virtual display driver is present.</summary>
+    public static int ListDisplays()
+    {
+        var displays = D3DContext.ListDisplays();
+        Log.Info($"Monitor terpasang: {displays.Count}, driver virtual display terdeteksi: {DisplayManager.HasVirtualDisplayAdapter()}");
+        foreach (var d in displays)
+        {
+            Log.Info($"  {d.Description} at ({d.Left},{d.Top}) via {d.AdapterName}");
+        }
+        return displays.Count > 0 ? 0 : 1;
+    }
+
+    /// <summary>Lists audio render endpoints and briefly opens WASAPI loopback capture.</summary>
+    public static int Audio()
+    {
+        var outputs = WindowsAudioDevices.ListOutputs();
+        Log.Info($"Perangkat audio output: {outputs.Count}, virtual cable (mic): {WindowsAudioDevices.FindPreferredVirtualCableId() is not null}");
+        foreach (var d in outputs)
+        {
+            Log.Info($"  {d.Name}{(d.IsVirtualCable ? " [virtual cable]" : "")}");
+        }
+        try
+        {
+            using var capture = new WasapiAudioCapture();
+            var chunks = 0;
+            capture.Start((_, bytes, rate, channels, isFloat) =>
+            {
+                if (Interlocked.Increment(ref chunks) == 1)
+                {
+                    Log.Info($"WASAPI loopback format: {rate} Hz, {channels} ch, {(isFloat ? "float32" : "int16")}, {bytes} B");
+                }
+            });
+            Thread.Sleep(500);
+            capture.Stop();
+            Log.Info($"Self-test audio loopback OK ({chunks} buffer diterima).");
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"WASAPI loopback tidak tersedia di mesin ini: {e.Message}");
+            return 1;
+        }
+    }
+
     /// <summary>
     /// Colour bars through the GPU video processor, read back, compared with BT.601 limited range at
     /// each bar's centre: catches full-range or BT.709 output, which would tint every frame.

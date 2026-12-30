@@ -20,6 +20,11 @@ public sealed class CliOptions
     public string? Name { get; private set; }
     public bool TestPattern { get; private set; }
     public bool InputEnabled { get; private set; } = true;
+    public bool SystemAudioEnabled { get; private set; } = true;
+    public bool MicEnabled { get; private set; }
+    public string? MicDeviceId { get; private set; }
+    public string? Display { get; private set; }
+    public bool ListDisplays { get; private set; }
     public bool Bonjour { get; private set; } = true;
     public bool Pairing { get; private set; } = true;
     public string? PairingFile { get; private set; }
@@ -28,6 +33,8 @@ public sealed class CliOptions
     public string? SelftestOutput { get; private set; }
     public string? SelftestCapture { get; private set; }
     public bool SelftestBonjour { get; private set; }
+    public bool SelftestInput { get; private set; }
+    public bool SelftestAudio { get; private set; }
     public bool Help { get; private set; }
 
     public const string Usage = """
@@ -49,11 +56,18 @@ public sealed class CliOptions
           --no-pairing         jangan ingat tablet: PIN setiap kali
           --pairing-file F     simpan tablet yang diingat di F (default: %APPDATA%\TabMon\paired-devices.json)
           --no-input           tablet hanya menampilkan layar; sentuhan tidak mengontrol PC
+          --no-audio           nonaktifkan streaming audio sistem ke tablet
+          --mic                minta mikrofon tablet dan kirim ke virtual audio cable (mis. VB-CABLE Input)
+          --mic-device ID      ID perangkat output Windows untuk mikrofon tablet
+          --display PILIHAN    primary | auto-extend | \\.\DISPLAYn (default: primary)
+          --list-displays      tampilkan daftar monitor dan status virtual display driver, lalu keluar
           --test-pattern       kirim pola bergerak sintetis (tanpa rekam layar): uji Wi-Fi, decoder dan latensi tablet
           --dev                pakai platform pengembangan (encoder ffmpeg, tanpa rekam layar) juga di Windows
           --selftest-encode F  encode frame sintetis ke file Annex-B F (cek encoder), lalu keluar
           --selftest-capture F rekam monitor utama 5 detik, encode ke F dan simpan frame pertama ke F.nv12 (Windows), lalu keluar
           --selftest-bonjour   umumkan layanan uji lewat DNS-SD Windows dan tunggu konfirmasinya, lalu keluar
+          --selftest-input     periksa ABI SendInput dan koordinat layar virtual (Windows), lalu keluar
+          --selftest-audio     periksa perangkat audio dan WASAPI loopback (Windows), lalu keluar
           --verbose            log debug
           --help
         """;
@@ -138,6 +152,22 @@ public sealed class CliOptions
                 case "--no-input":
                     options.InputEnabled = false;
                     break;
+                case "--no-audio":
+                    options.SystemAudioEnabled = false;
+                    break;
+                case "--mic":
+                    options.MicEnabled = true;
+                    break;
+                case "--mic-device":
+                    options.MicDeviceId = Value(argument);
+                    options.MicEnabled = true;
+                    break;
+                case "--display":
+                    options.Display = Value(argument);
+                    break;
+                case "--list-displays":
+                    options.ListDisplays = true;
+                    break;
                 case "--test-pattern":
                     options.TestPattern = true;
                     break;
@@ -152,6 +182,12 @@ public sealed class CliOptions
                     break;
                 case "--selftest-bonjour":
                     options.SelftestBonjour = true;
+                    break;
+                case "--selftest-input":
+                    options.SelftestInput = true;
+                    break;
+                case "--selftest-audio":
+                    options.SelftestAudio = true;
                     break;
                 case "--verbose":
                     options.Verbose = true;

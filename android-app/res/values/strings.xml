@@ -97,6 +97,16 @@
     <string name="kbd_select_all">⌘A</string>
     <string name="kbd_direct">Type directly</string>
     <string name="kbd_hint_direct">Keystrokes go directly to the Mac…</string>
+    <string name="kbd_hint_win">Type text to send to Windows…</string>
+    <string name="kbd_hint_direct_win">Keystrokes go directly to Windows…</string>
+    <string name="kbd_ctrl_win">Ctrl</string>
+    <string name="kbd_alt_win">Alt</string>
+    <string name="kbd_shift_win">Shift</string>
+    <string name="kbd_win">Win</string>
+    <string name="kbd_copy_win">Ctrl+C</string>
+    <string name="kbd_paste_win">Ctrl+V</string>
+    <string name="kbd_undo_win">Ctrl+Z</string>
+    <string name="kbd_select_all_win">Ctrl+A</string>
     <string name="hud_fps">FPS</string>
     <string name="hud_bitrate">Bitrate</string>
     <string name="hud_disconnect">Disconnect</string>

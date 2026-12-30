@@ -180,6 +180,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private View kbdMacRow;
     private Button kbdSendButton;
     private Button kbdDirectButton;
+    private Button kbdCopyButton;
+    private Button kbdPasteButton;
+    private Button kbdUndoButton;
+    private Button kbdSelectAllButton;
     private final Button[] kbdModifierButtons = new Button[4];
     /** In direct typing mode, each keystroke goes to the Mac without tapping Send. */
     private boolean kbdDirect;
@@ -341,6 +345,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean gestureFrameScheduled;
     /** The host presses physical keys forwarded from a Bluetooth keyboard (FEATURE_HARDWARE_KEYBOARD). */
     private volatile boolean hostTakesHardwareKeys;
+    /** The host runs Windows (FEATURE_WINDOWS_HOST); macOS hosts never set this bit. */
+    private volatile boolean hostIsWindows;
     /** The host moves the macOS cursor from raw mouse counts (FEATURE_MOUSE_REL). */
     private volatile boolean hostTakesMouseRel;
     /** revdesk-inputd: grabs the tablet's Bluetooth mice / keyboards for "Full Mac control". */
@@ -1646,6 +1652,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         gestures.setSwipeTracking(false);
         hostTakesHardwareKeys = false;
         hostTakesMouseRel = false;
+        hostIsWindows = false;
         setVideoPointerHidden(true);
         audioPlayer.stop();
         stopMic(false);
@@ -1710,6 +1717,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         streaming = false;
         hostTakesHardwareKeys = false;
         hostTakesMouseRel = false;
+        hostIsWindows = false;
         updateFullControl(); // releases the grab before DISCONNECT goes out
         setVideoPointerHidden(false);
         inputState = Protocol.INPUT_UNAVAILABLE;
@@ -2763,9 +2771,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if (!streaming) return;
                 // Spaces and Mission Control now follow three fingers instead of jumping once.
                 gestures.setSwipeTracking((features & Protocol.FEATURE_SWIPE_TRACKING) != 0);
-                // A Bluetooth keyboard on the tablet may now type on the Mac key by key.
+                // A Bluetooth keyboard on the tablet may now type on the host key by key.
                 hostTakesHardwareKeys = (features & Protocol.FEATURE_HARDWARE_KEYBOARD) != 0;
                 hostTakesMouseRel = (features & Protocol.FEATURE_MOUSE_REL) != 0;
+                hostIsWindows = (features & Protocol.FEATURE_WINDOWS_HOST) != 0;
+                updateMacKeyRow();
                 updateFullControl();
             }
         });
@@ -3207,16 +3217,32 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 {R.id.kbdUp, MacKeyRow.KEY_UP, 0},
                 {R.id.kbdDown, MacKeyRow.KEY_DOWN, 0},
                 {R.id.kbdRight, MacKeyRow.KEY_RIGHT, 0},
-                {R.id.kbdCopy, MacKeyRow.KEY_C, HardwareKeys.MOD_COMMAND},
-                {R.id.kbdPaste, MacKeyRow.KEY_V, HardwareKeys.MOD_COMMAND},
-                {R.id.kbdUndo, MacKeyRow.KEY_Z, HardwareKeys.MOD_COMMAND},
-                {R.id.kbdSelectAll, MacKeyRow.KEY_A, HardwareKeys.MOD_COMMAND},
         };
         for (final int[] key : keys) {
             dialog.findViewById(key[0]).setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     sendMacKey(key[1], key[2]);
+                }
+            });
+        }
+        kbdCopyButton = (Button) dialog.findViewById(R.id.kbdCopy);
+        kbdPasteButton = (Button) dialog.findViewById(R.id.kbdPaste);
+        kbdUndoButton = (Button) dialog.findViewById(R.id.kbdUndo);
+        kbdSelectAllButton = (Button) dialog.findViewById(R.id.kbdSelectAll);
+        Object[][] shortcuts = {
+                {kbdCopyButton, MacKeyRow.KEY_C},
+                {kbdPasteButton, MacKeyRow.KEY_V},
+                {kbdUndoButton, MacKeyRow.KEY_Z},
+                {kbdSelectAllButton, MacKeyRow.KEY_A},
+        };
+        for (final Object[] shortcut : shortcuts) {
+            final int keyCode = (Integer) shortcut[1];
+            ((Button) shortcut[0]).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    int mod = hostIsWindows ? HardwareKeys.MOD_CONTROL : HardwareKeys.MOD_COMMAND;
+                    sendMacKey(keyCode, mod);
                 }
             });
         }
@@ -3309,6 +3335,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     /** Shows the modifiers' states and switches the input box between drafting and raw keystrokes. */
     private void updateMacKeyRow() {
         if (kbdInput == null || kbdMacRow == null) return;
+        boolean win = hostIsWindows;
+        if (kbdModifierButtons[MacKeyRow.CONTROL] != null) {
+            kbdModifierButtons[MacKeyRow.CONTROL].setText(win ? R.string.kbd_ctrl_win : R.string.kbd_ctrl);
+            kbdModifierButtons[MacKeyRow.CONTROL].setTextSize(win ? 13f : 22f);
+            kbdModifierButtons[MacKeyRow.OPTION].setText(win ? R.string.kbd_alt_win : R.string.kbd_opt);
+            kbdModifierButtons[MacKeyRow.OPTION].setTextSize(win ? 13f : 17f);
+            kbdModifierButtons[MacKeyRow.SHIFT].setText(win ? R.string.kbd_shift_win : R.string.kbd_shift);
+            kbdModifierButtons[MacKeyRow.SHIFT].setTextSize(win ? 13f : 22f);
+            kbdModifierButtons[MacKeyRow.COMMAND].setText(win ? R.string.kbd_win : R.string.kbd_cmd);
+            kbdModifierButtons[MacKeyRow.COMMAND].setTextSize(win ? 13f : 17f);
+        }
+        if (kbdCopyButton != null) {
+            kbdCopyButton.setText(win ? R.string.kbd_copy_win : R.string.kbd_copy);
+            kbdPasteButton.setText(win ? R.string.kbd_paste_win : R.string.kbd_paste);
+            kbdUndoButton.setText(win ? R.string.kbd_undo_win : R.string.kbd_undo);
+            kbdSelectAllButton.setText(win ? R.string.kbd_select_all_win : R.string.kbd_select_all);
+        }
         boolean keys = hostTakesHardwareKeys;
         for (int i = 0; i < kbdModifierButtons.length; i++) {
             int state = macKeys.state(i);
@@ -3322,11 +3365,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         boolean direct = keys && kbdDirect;
         kbdSendButton.setVisibility(direct ? View.GONE : View.VISIBLE);
         boolean raw = keys && (kbdDirect || macKeys.anyArmed());
+        kbdInput.setHint(direct
+                ? (win ? R.string.kbd_hint_direct_win : R.string.kbd_hint_direct)
+                : (win ? R.string.kbd_hint_win : R.string.kbd_hint));
         if (raw == kbdRawInput && direct == kbdInputDirect) return;
         kbdEditing = true;
         if (direct != kbdInputDirect) {
             kbdInput.setText(direct ? KBD_SENTINEL : "");
-            kbdInput.setHint(direct ? R.string.kbd_hint_direct : R.string.kbd_hint);
         }
         if (raw != kbdRawInput) kbdInput.setInputType(raw ? KBD_INPUT_RAW : KBD_INPUT_COMPOSE);
         kbdRawInput = raw;

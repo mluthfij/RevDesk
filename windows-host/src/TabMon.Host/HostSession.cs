@@ -38,6 +38,12 @@ public sealed record HostConfiguration
     /// <summary>Let the tablet turn on this computer's sound on its speaker.</summary>
     public bool SystemAudioEnabled { get; init; } = true;
 
+    /// <summary>Ask capable tablets to stream their microphone to <see cref="MicOutputDeviceId"/>.</summary>
+    public bool MicEnabled { get; init; }
+
+    /// <summary>Target audio render device id for the tablet's microphone (null = auto-select virtual cable).</summary>
+    public string? MicOutputDeviceId { get; init; }
+
     /// <summary>Announce the host over Bonjour so tablets find it without typing an address.</summary>
     public bool Advertise { get; init; } = true;
 
@@ -74,6 +80,8 @@ public sealed record HostStatus
     public bool? TabletClipboard { get; init; }
 
     public bool SystemAudioActive { get; init; }
+
+    public MicState? TabletMic { get; init; }
 }
 
 /// <summary>
@@ -120,6 +128,15 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
     // Session-queue state.
     private ActiveClient? _client;
     private IFrameSource? _source;
+    private IAudioCapture? _audioCapture;
+    private readonly PcmToAdpcmEncoder _audioEncoder = new();
+    private readonly Lock _audioLock = new();
+    private bool _tabletWantsAudio;
+    private bool _audioActive;
+    private int _audioGeneration;
+    private IMicOutput? _micOutput;
+    private bool _micEnabled;
+    private string? _micOutputDeviceId;
     private bool _displayOnline;
     /// <summary>The tablet is not showing the screen (its File & Terminal page, or TabMon out of sight).</summary>
     private bool _videoPaused;
@@ -166,12 +183,16 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         _config = config;
         _platform = platform;
         _systemAudioAllowed = config.SystemAudioEnabled;
+        _micEnabled = config.MicEnabled;
+        _micOutputDeviceId = config.MicOutputDeviceId;
         _clipboardFromTabletEnabled = config.ClipboardFromTabletEnabled;
         _status = _status with { TargetFps = config.DefaultFps, BitrateKbps = config.DefaultBitrateKbps };
         _udpSender = new UdpVideoSender(platform.ConfigureVideoSocket);
         var tunnelOn = !config.TunnelMode.IsOff;
         ushort? tunnelPort = tunnelOn ? config.TunnelPort ?? TunnelConfig.DefaultTunnelPort(config.Port) : null;
-        _server = new ControlServer(config.Port, config.Pin, config.ServiceName, config.RemoteMode || tunnelOn, tunnelPort, config.PairedDevices);
+        _server = new ControlServer(
+            config.Port, config.Pin, config.ServiceName, config.RemoteMode || tunnelOn, tunnelPort,
+            config.PairedDevices, platform.ExtraInputFeatures);
         _injector = platform.CreateInputInjector(config.Width, config.Height);
         _injector.TextInputFocused += () => _main.Post(() =>
         {
@@ -268,7 +289,7 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
             _status = _status with
             {
                 Running = false, ClientIP = null, ActiveDeviceId = null, ActiveConnection = null, Transport = null,
-                TabletClipboard = null, SystemAudioActive = false, DisplayOnline = false,
+                TabletClipboard = null, SystemAudioActive = false, TabletMic = null, DisplayOnline = false,
                 InputState = InputState.Unavailable, InputLock = InputLockState.Unavailable,
             };
             EmitStatus();
@@ -281,6 +302,8 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
             _client = null;
             _injector.Reset(); // a finger still down must not leave a button held
             _injector.SetMode(InjectorMode.Off);
+            StopAudioCapture();
+            StopMicOutput();
             StopStreaming();
             _udpSender.Close();
         });
@@ -308,10 +331,52 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
     }
 
     /// <summary>Lets the tablet turn on this computer's sound (it still has its own Audio button).</summary>
-    public void SetSystemAudioEnabled(bool enabled)
+    public void SetSystemAudioEnabled(bool enabled) => _main.Post(() =>
     {
-        lock (_targetLock) _systemAudioAllowed = enabled;
-    }
+        bool changed;
+        lock (_targetLock)
+        {
+            changed = _systemAudioAllowed != enabled;
+            _systemAudioAllowed = enabled;
+        }
+        if (!changed || _client is not { } client || !client.Request.Hello.Capabilities.HasFlag(ClientCapabilities.Audio)) return;
+        if (_config.TestPattern || !_platform.SupportsSystemAudio)
+        {
+            _server.SendAudioStatus(AudioState.Unavailable, client.SessionId);
+            return;
+        }
+        if (enabled)
+        {
+            _server.SendAudioStatus(AudioState.Off, client.SessionId);
+            if (_tabletWantsAudio) UpdateAudioEnabled(true, client.SessionId);
+        }
+        else
+        {
+            var wanted = _tabletWantsAudio;
+            if (_audioActive) UpdateAudioEnabled(false, client.SessionId);
+            _tabletWantsAudio = wanted;
+            _server.SendAudioStatus(AudioState.Unavailable, client.SessionId);
+        }
+    });
+
+    /// <summary>Enables or disables requesting the tablet's microphone and updates the target output device.</summary>
+    public void SetMicEnabled(bool enabled, string? deviceId = null) => _main.Post(() =>
+    {
+        var deviceChanged = deviceId is not null && deviceId != _micOutputDeviceId;
+        if (deviceId is not null) _micOutputDeviceId = deviceId;
+        if (_micEnabled == enabled && !deviceChanged) return;
+        _micEnabled = enabled;
+        if (deviceChanged) StopMicOutput();
+        RefreshMicRequest();
+    });
+
+    /// <summary>Restarts screen capture on the platform's currently selected display.</summary>
+    public void RestartCapture() => _main.Post(() =>
+    {
+        if (!_started || _config.TestPattern || _client is null || _videoPaused) return;
+        StopStreaming();
+        StartStreamingIfReady();
+    });
 
     public void SetClipboardFromTabletEnabled(bool enabled) => _main.Post(() =>
     {
@@ -333,6 +398,9 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
 
     private void BeginClientSession(ClientRequest request, ulong sessionId, NegotiatedStream stream)
     {
+        StopAudioCapture();
+        StopMicOutput();
+        _tabletWantsAudio = false;
         StopStreaming();
         _client = new ActiveClient(sessionId, request, stream);
         _status = _status with
@@ -347,6 +415,7 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
             LocalNetworkBlocked = false,
             TabletClipboard = request.Hello.CapabilitiesExt.HasFlag(ClientCapabilitiesExt.Clipboard),
             SystemAudioActive = false,
+            TabletMic = request.Hello.Capabilities.HasFlag(ClientCapabilities.Microphone) ? MicState.Off : null,
         };
         EmitStatus();
         if (stream.Transport == TransportMode.Udp && request.Address is { } address)
@@ -363,6 +432,7 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         SetTarget(new StreamTarget(sessionId, stream.Transport, AudioEnabled: false));
         ApplyInputState(stream.InputState, sessionId);
         SendClipboardStatus(sessionId);
+        RefreshMicRequest();
         _videoPaused = false;
         StartStreamingIfReady();
     }
@@ -372,11 +442,14 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         if (_client?.SessionId != sessionId) return;
         _client = null;
         _videoPaused = false;
+        _tabletWantsAudio = false;
+        StopAudioCapture();
+        StopMicOutput();
         _status = _status with
         {
             ClientIP = null, ActiveDeviceId = null, ActiveConnection = null, Transport = null, ActualFps = 0, ActualKbps = 0,
             EncodeMs = 0, InputState = InputState.Unavailable, InputLock = InputLockState.Unavailable, TabletClipboard = null,
-            SystemAudioActive = false,
+            SystemAudioActive = false, TabletMic = null,
         };
         EmitStatus();
         SetTarget(null);
@@ -410,6 +483,11 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         source.Stopped += reason => _main.Post(() => CaptureStopped(generation, reason));
         _source = source;
         _injector.SetTarget(source.Target);
+        if (!_config.TestPattern)
+        {
+            _status = _status with { DisplayDescription = source.Description };
+            EmitStatus();
+        }
         SetKeepAwake(true);
         try
         {
@@ -543,9 +621,191 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
     private void UpdateAudioEnabled(bool enabled, ulong sessionId)
     {
         if (_client is not { } client || client.SessionId != sessionId) return;
-        // System audio capture comes with the Windows audio layer (WASAPI loopback).
-        if (enabled) Log.Info("Tablet meminta suara komputer, tetapi audio belum tersedia di host ini.");
-        _server.SendAudioStatus(AudioState.Unavailable, sessionId);
+        _tabletWantsAudio = enabled;
+        bool allowed;
+        lock (_targetLock) allowed = _systemAudioAllowed;
+        if (_config.TestPattern || !_platform.SupportsSystemAudio || !allowed)
+        {
+            StopAudioCapture();
+            _server.SendAudioStatus(AudioState.Unavailable, sessionId);
+            return;
+        }
+        if (!enabled)
+        {
+            StopAudioCapture();
+            SetAudioTarget(sessionId, false);
+            _status = _status with { SystemAudioActive = false };
+            EmitStatus();
+            _server.SendAudioStatus(AudioState.Off, sessionId);
+            Log.Info("Audio komputer dimatikan oleh tablet.");
+            return;
+        }
+        if (StartAudioCapture(sessionId))
+        {
+            SetAudioTarget(sessionId, true);
+            _status = _status with { SystemAudioActive = true };
+            EmitStatus();
+            _server.SendAudioStatus(AudioState.Active, sessionId);
+        }
+        else
+        {
+            _status = _status with { SystemAudioActive = false };
+            EmitStatus();
+            _server.SendAudioStatus(AudioState.Unavailable, sessionId);
+        }
+    }
+
+    private bool StartAudioCapture(ulong sessionId)
+    {
+        StopAudioCapture();
+        IAudioCapture? capture;
+        try
+        {
+            capture = _platform.CreateAudioCapture();
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Audio loopback gagal dibuka: {e.Message}");
+            return false;
+        }
+        if (capture is null)
+        {
+            Log.Info("Audio sistem tidak tersedia di platform ini.");
+            return false;
+        }
+        lock (_audioLock) _audioEncoder.Reset();
+        var generation = ++_audioGeneration;
+        capture.Stopped += reason => _main.Post(() => AudioCaptureStopped(generation, sessionId, reason));
+        try
+        {
+            capture.Start((buffer, byteCount, sampleRate, channels, isFloat) =>
+                HandleAudioPcm(generation, sessionId, buffer, byteCount, sampleRate, channels, isFloat));
+            _audioCapture = capture;
+            _audioActive = true;
+            Log.Info("Audio komputer aktif → dikirim ke speaker tablet.");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Audio loopback gagal dimulai: {e.Message}");
+            capture.Dispose();
+            return false;
+        }
+    }
+
+    private void AudioCaptureStopped(int generation, ulong sessionId, string reason)
+    {
+        if (generation != _audioGeneration || _audioCapture is null) return;
+        Log.Warn($"Audio loopback berhenti ({reason}); mencoba buka ulang.");
+        StopAudioCapture();
+        if (_client?.SessionId != sessionId || !_tabletWantsAudio) return;
+        _main.PostAfter(TimeSpan.FromSeconds(1), () =>
+        {
+            if (_client?.SessionId == sessionId && _tabletWantsAudio) UpdateAudioEnabled(true, sessionId);
+        });
+    }
+
+    private void StopAudioCapture()
+    {
+        _audioGeneration++;
+        _audioActive = false;
+        if (_audioCapture is { } capture)
+        {
+            _audioCapture = null;
+            capture.Stop();
+            capture.Dispose();
+        }
+        lock (_audioLock) _audioEncoder.Reset();
+        lock (_targetLock)
+        {
+            if (_target is { AudioEnabled: true } t) _target = t with { AudioEnabled = false };
+        }
+    }
+
+    private void SetAudioTarget(ulong sessionId, bool enabled)
+    {
+        lock (_targetLock)
+        {
+            if (_target is { } t && t.SessionId == sessionId) _target = t with { AudioEnabled = enabled };
+        }
+    }
+
+    private void HandleAudioPcm(int generation, ulong sessionId, byte[] buffer, int byteCount, int sampleRate, int channels, bool isFloat)
+    {
+        if (generation != _audioGeneration || byteCount <= 0) return;
+        StreamTarget? target;
+        lock (_targetLock) target = _target;
+        if (target is null || target.SessionId != sessionId || !target.AudioEnabled) return;
+
+        lock (_audioLock)
+        {
+            _audioEncoder.Process(buffer.AsSpan(0, byteCount), sampleRate, channels, isFloat, frame =>
+            {
+                if (target.Transport == TransportMode.Udp)
+                {
+                    _udpSender.SendAudio(ImaAdpcmCodec.WrapUdp(frame, target.SessionId));
+                }
+                else
+                {
+                    _server.SendTcpAudioFrame(target.SessionId, frame);
+                }
+            });
+        }
+    }
+
+    private void RefreshMicRequest()
+    {
+        if (_client is not { } client || !client.Request.Hello.Capabilities.HasFlag(ClientCapabilities.Microphone))
+        {
+            StopMicOutput();
+            return;
+        }
+        if (!_micEnabled || !_platform.SupportsMicOutput || _config.TestPattern)
+        {
+            StopMicOutput();
+            _server.SendMicRequest(false, client.SessionId);
+            _status = _status with { TabletMic = MicState.Off };
+            EmitStatus();
+            return;
+        }
+        if (_micOutput is null)
+        {
+            try
+            {
+                var output = _platform.CreateMicOutput(_micOutputDeviceId);
+                if (output is null)
+                {
+                    Log.Warn("Tidak ada perangkat audio output untuk menerima mikrofon tablet.");
+                    _server.SendMicRequest(false, client.SessionId);
+                    _status = _status with { TabletMic = MicState.Unavailable };
+                    EmitStatus();
+                    return;
+                }
+                output.Start();
+                _micOutput = output;
+                Log.Info($"Mikrofon tablet aktif → diputar ke \"{output.DeviceName}\".");
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"Output mikrofon tablet gagal dibuka: {e.Message}");
+                StopMicOutput();
+                _server.SendMicRequest(false, client.SessionId);
+                _status = _status with { TabletMic = MicState.Unavailable };
+                EmitStatus();
+                return;
+            }
+        }
+        _server.SendMicRequest(true, client.SessionId);
+    }
+
+    private void StopMicOutput()
+    {
+        if (_micOutput is { } output)
+        {
+            _micOutput = null;
+            output.Stop();
+            output.Dispose();
+        }
     }
 
     // MARK: - Video (video queue)
@@ -812,12 +1072,24 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
 
     public void DidReceiveMicFrame(ulong sessionId, byte[] frame)
     {
-        // The tablet microphone is only sent after a MIC_REQUEST, which this host does not make yet.
+        if (_client?.SessionId != sessionId || _micOutput is not { } output) return;
+        try
+        {
+            var decoded = MicFrameCodec.Decode(frame);
+            output.Enqueue(decoded.Samples, decoded.Seq);
+        }
+        catch (ProtocolException e)
+        {
+            Log.Debug($"Mic frame tidak valid diabaikan: {e.Message}");
+        }
     }
 
-    public void DidReceiveMicStatus(ulong sessionId, MicState state)
+    public void DidReceiveMicStatus(ulong sessionId, MicState state) => _main.Post(() =>
     {
-    }
+        if (_client?.SessionId != sessionId) return;
+        _status = _status with { TabletMic = state };
+        EmitStatus();
+    });
 
     public void DidReceiveCameraFrame(ulong sessionId, CameraFramePayload frame)
     {

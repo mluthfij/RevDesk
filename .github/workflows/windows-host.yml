@@ -87,6 +87,14 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
       # The self-tests depend on what the runner's session offers (GPU, Media Foundation, mDNS),
       # so they report without failing the job until they have been seen passing here.
+      - name: Self-test input ABI
+        run: dotnet $env:TABMON_HOST --selftest-input --verbose
+      - name: Self-test display list
+        continue-on-error: true
+        run: dotnet $env:TABMON_HOST --list-displays --verbose
+      - name: Self-test audio loopback
+        continue-on-error: true
+        run: dotnet $env:TABMON_HOST --selftest-audio --verbose
       - name: Self-test encoder (default choice)
         continue-on-error: true
         run: dotnet $env:TABMON_HOST --selftest-encode out/encode-default.h264 --verbose

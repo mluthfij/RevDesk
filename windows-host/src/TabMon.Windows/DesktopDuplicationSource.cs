@@ -23,6 +23,9 @@ internal sealed class DesktopDuplicationSource : IFrameSource
     private static readonly Format[] DuplicationFormats = [Format.B8G8R8A8_UNorm];
 
     private readonly D3DContext _d3d;
+    private readonly string? _targetDeviceName;
+    private readonly bool _isPrimary;
+    private readonly bool _isVirtual;
     private readonly int _width;
     private readonly int _height;
     private readonly int _desktopWidth;
@@ -60,19 +63,24 @@ internal sealed class DesktopDuplicationSource : IFrameSource
     private bool _pointerVisible;
     private string? _waitingFor;
 
-    public DesktopDuplicationSource(D3DContext d3d, int width, int height, int fps)
+    public DesktopDuplicationSource(D3DContext d3d, int width, int height, int fps, string? targetDeviceName = null)
     {
         _d3d = d3d;
         _width = width;
         _height = height;
         _fps = fps;
-        using var output = D3DContext.FindPrimaryOutput(d3d.Adapter) ?? throw new InvalidOperationException("Monitor utama tidak lagi tersambung ke GPU ini.");
+        using var output = D3DContext.FindOutput(d3d.Adapter, targetDeviceName)
+            ?? D3DContext.FindPrimaryOutput(d3d.Adapter)
+            ?? throw new InvalidOperationException("Monitor yang dipilih tidak lagi tersambung ke GPU ini.");
         var description = output.Description;
         var bounds = description.DesktopCoordinates;
         _desktopWidth = bounds.Right - bounds.Left;
         _desktopHeight = bounds.Bottom - bounds.Top;
         _content = PixelRect.From(DisplayTarget.Letterbox(_desktopWidth, _desktopHeight, width, height));
         MonitorName = description.DeviceName.TrimEnd('\0');
+        _targetDeviceName = MonitorName;
+        _isPrimary = bounds.Left == 0 && bounds.Top == 0;
+        _isVirtual = DisplayManager.IsVirtualDisplayName(d3d.AdapterName) || DisplayManager.IsVirtualDisplayName(MonitorName);
         Target = new DisplayTarget(
             new RectD(bounds.Left, bounds.Top, _desktopWidth, _desktopHeight),
             new RectD(_content.X, _content.Y, _content.Width, _content.Height));
@@ -80,7 +88,14 @@ internal sealed class DesktopDuplicationSource : IFrameSource
 
     public string MonitorName { get; }
 
-    public string Description => $"Desktop Duplication {MonitorName} {_desktopWidth}x{_desktopHeight} ({_d3d.AdapterName})";
+    public string Description
+    {
+        get
+        {
+            var mode = _isVirtual ? "virtual extended" : _isPrimary ? "primary/mirror" : "extended";
+            return $"Desktop Duplication {MonitorName} {_desktopWidth}x{_desktopHeight} ({mode}, {_d3d.AdapterName})";
+        }
+    }
 
     public DisplayTarget? Target { get; }
 
@@ -212,8 +227,8 @@ internal sealed class DesktopDuplicationSource : IFrameSource
     {
         if (_d3d.IsLost) return (false, "GPU direset atau dilepas");
         AttachToInputDesktop();
-        _output ??= D3DContext.FindPrimaryOutput(_d3d.Adapter);
-        if (_output is null) return (false, "monitor utama pindah ke GPU lain");
+        _output ??= D3DContext.FindOutput(_d3d.Adapter, _targetDeviceName);
+        if (_output is null) return (false, "monitor yang dipilih pindah ke GPU lain atau dilepas");
         var bounds = _output.Description.DesktopCoordinates;
         if (bounds.Right - bounds.Left != _desktopWidth || bounds.Bottom - bounds.Top != _desktopHeight)
         {

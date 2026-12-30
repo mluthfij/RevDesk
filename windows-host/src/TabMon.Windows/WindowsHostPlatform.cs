@@ -3,14 +3,15 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using SharpGen.Runtime;
+using TabMon.Core;
 using TabMon.Host;
 
 namespace TabMon.Windows;
 
 /// <summary>
-/// The host on Windows 10 21H2 or later: Desktop Duplication of the primary monitor, Media Foundation
-/// H.264 (the GPU's encoder where there is one), DNS-SD, power requests and qWAVE. Touch input comes
-/// with SendInput in the next step; until then touches are only described in the log.
+/// The host on Windows 10 21H2 or later: Desktop Duplication (primary or extended monitor), Media
+/// Foundation H.264, Win32 SendInput (touch, trackpad, mouse, Windows gestures, keyboard), WASAPI
+/// loopback system audio, virtual-cable tablet mic output, DNS-SD, power requests, and qWAVE.
 /// </summary>
 public sealed class WindowsHostPlatform : IHostPlatform, IDisposable
 {
@@ -20,6 +21,8 @@ public sealed class WindowsHostPlatform : IHostPlatform, IDisposable
     private readonly QosFlows _qos = new();
     private readonly bool _timerRaised;
     private D3DContext? _d3d;
+    private string? _selectedDisplay = DisplayInfo.PrimarySelection;
+    private string? _resolvedDisplayName;
     private string? _captureProblem;
     private bool _disposed;
 
@@ -34,7 +37,7 @@ public sealed class WindowsHostPlatform : IHostPlatform, IDisposable
 
     public string Name => $"{RuntimeInformation.OSDescription} {RuntimeInformation.OSArchitecture}";
 
-    public bool InputPermitted => false;
+    public bool InputPermitted => true;
 
     public bool CanCaptureScreen
     {
@@ -44,9 +47,41 @@ public sealed class WindowsHostPlatform : IHostPlatform, IDisposable
         }
     }
 
-    public bool SupportsSystemAudio => false;
+    public bool SupportsSystemAudio => true;
 
-    /// <summary>Why the screen cannot be captured (no GPU on the primary monitor, Remote Desktop…), or null.</summary>
+    public bool SupportsMicOutput => true;
+
+    public HostInputFeatures ExtraInputFeatures => HostInputFeatures.WindowsHost;
+
+    public string? SelectedDisplay
+    {
+        get
+        {
+            lock (_gate) return _selectedDisplay;
+        }
+    }
+
+    public void SelectDisplay(string? deviceName)
+    {
+        lock (_gate)
+        {
+            var next = string.IsNullOrWhiteSpace(deviceName) ? DisplayInfo.PrimarySelection : deviceName.Trim();
+            if (string.Equals(_selectedDisplay, next, StringComparison.OrdinalIgnoreCase)) return;
+            _selectedDisplay = next;
+            _resolvedDisplayName = null;
+            if (_d3d is not null)
+            {
+                _retired.Add(_d3d);
+                _d3d = null;
+            }
+        }
+    }
+
+    public IReadOnlyList<DisplayInfo> ListDisplays() => D3DContext.ListDisplays();
+
+    public IReadOnlyList<AudioDeviceInfo> ListAudioOutputs() => WindowsAudioDevices.ListOutputs();
+
+    /// <summary>Why the screen cannot be captured (no GPU on the selected monitor, Remote Desktop…), or null.</summary>
     public string? CaptureProblem
     {
         get
@@ -71,10 +106,15 @@ public sealed class WindowsHostPlatform : IHostPlatform, IDisposable
     public IFrameSource? CreateScreenCapture(int width, int height, int fps)
     {
         D3DContext d3d;
-        lock (_gate) d3d = Device() ?? throw new InvalidOperationException(_captureProblem ?? "tidak ada GPU untuk merekam layar");
+        string? targetName;
+        lock (_gate)
+        {
+            d3d = Device() ?? throw new InvalidOperationException(_captureProblem ?? "tidak ada GPU untuk merekam layar");
+            targetName = _resolvedDisplayName;
+        }
         try
         {
-            return new DesktopDuplicationSource(d3d, width, height, fps);
+            return new DesktopDuplicationSource(d3d, width, height, fps, targetName);
         }
         catch (SharpGenException e)
         {
@@ -82,7 +122,11 @@ public sealed class WindowsHostPlatform : IHostPlatform, IDisposable
         }
     }
 
-    public IInputInjector CreateInputInjector(int videoWidth, int videoHeight) => new DryRunInputInjector(videoWidth, videoHeight);
+    public IAudioCapture? CreateAudioCapture() => new WasapiAudioCapture();
+
+    public IMicOutput? CreateMicOutput(string? deviceId = null) => WasapiMicOutput.TryCreate(deviceId);
+
+    public IInputInjector CreateInputInjector(int videoWidth, int videoHeight) => new WindowsInputInjector(videoWidth, videoHeight);
 
     public IServiceAdvertiser? CreateAdvertiser() =>
         DnsServiceAdvertiser.IsAvailable ? new DnsServiceAdvertiser()
@@ -115,23 +159,30 @@ public sealed class WindowsHostPlatform : IHostPlatform, IDisposable
         lock (_gate) return Device();
     }
 
-    /// <summary>The device on the GPU that drives the primary monitor, made again after a GPU reset or a monitor change. Under _gate.</summary>
+    /// <summary>The device on the GPU that drives the selected monitor, made again after a GPU reset or a monitor change. Under _gate.</summary>
     private D3DContext? Device()
     {
         if (_disposed) return null;
-        if (_d3d is { } current && !current.IsLost && current.DrivesPrimaryMonitor()) return current;
+        var resolved = D3DContext.ResolveDisplay(_selectedDisplay);
+        var wantedName = resolved?.DeviceName;
+        if (_d3d is { } current && !current.IsLost && current.DrivesDisplay(wantedName))
+        {
+            _resolvedDisplayName = wantedName;
+            return current;
+        }
         if (_d3d is not null)
         {
             // Frames and encoders may still use it: retire it instead of pulling it from under them.
             _retired.Add(_d3d);
             _d3d = null;
-            Log.Info("GPU berubah (reset, atau monitor utama pindah): perangkat Direct3D dibuat ulang.");
+            Log.Info("GPU berubah (reset, atau monitor berpindah): perangkat Direct3D dibuat ulang.");
         }
         try
         {
-            _d3d = D3DContext.CreateForPrimaryMonitor();
+            _d3d = D3DContext.CreateForDisplay(_selectedDisplay, out var chosen);
+            _resolvedDisplayName = chosen?.DeviceName;
             _captureProblem = null;
-            Log.Info($"GPU monitor utama: {_d3d.AdapterName}{(_d3d.IsSoftware ? " (software)" : "")}");
+            Log.Info($"GPU monitor ({chosen?.DeviceName ?? "primary"}): {_d3d.AdapterName}{(_d3d.IsSoftware ? " (software)" : "")}");
         }
         catch (Exception e) when (e is InvalidOperationException or SharpGenException or DllNotFoundException)
         {
