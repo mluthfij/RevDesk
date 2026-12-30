@@ -112,7 +112,7 @@ internal sealed class MainForm : Form
         var uri = QrPayload.FromRoutes(routes, secret)?.EncodeUri();
         if (uri is null) { showQr.Enabled = false; qrHint.Text = "No LAN address is available for a QR code."; return; }
         using var generator = new QRCodeGenerator(); using var data = generator.CreateQrCode(uri, QRCodeGenerator.ECCLevel.M); using var code = new PngByteQRCode(data); using var stream = new MemoryStream(code.GetGraphic(6));
-        var previous = qr.Image; qr.Image = new Bitmap(stream); previous?.Dispose(); showQr.Enabled = true; qrHint.Text = "This QR code contains the active pairing PIN. Keep it private.";
+        using var image = Image.FromStream(stream); var previous = qr.Image; qr.Image = new Bitmap(image); previous?.Dispose(); showQr.Enabled = true; qrHint.Text = "This QR code contains the active pairing PIN. Keep it private.";
     }
     private sealed record DeviceItem(string Id, string Name);
     private void RefreshDevices()
