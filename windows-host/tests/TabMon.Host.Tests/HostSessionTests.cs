@@ -12,6 +12,34 @@ public sealed class HostSessionTests
         new(port, 1280, 800, 30, 1500, TransportMode.Udp, caps);
 
     [Fact]
+    public async Task ClipboardFollowsHostSwitchAndReceivesUtf8Text()
+    {
+        var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var host = new TestHost(pairing: true, writeClipboard: (_, text) => received.Enqueue(text));
+        await using var tablet = await FakeTablet.ConnectAsync(host.Port);
+        var hello = TcpHello(ClientCapabilities.Pairing, ClientCapabilitiesExt.Clipboard);
+        var identity = new HelloIdentity(new byte[HelloIdentity.IdSize], "Test tablet");
+        var reply = await tablet.HandshakeAsync(host.Pin, hello, identity);
+        Assert.Equal(ControlMessageType.AuthOk, reply.Type);
+        Assert.Equal(new byte[] { 1 }, (await tablet.ExpectAsync(ControlMessageType.ClipboardStatus)).Payload);
+
+        host.Session.SetClipboardFromTabletEnabled(false);
+        Assert.Equal(new byte[] { 0 }, (await tablet.ExpectAsync(ControlMessageType.ClipboardStatus)).Payload);
+        await tablet.SendAsync(ControlMessageType.ClipboardData, [1, .. "Ignore me"u8]);
+        await tablet.SendAsync(ControlMessageType.Ping, new PingPayload(1).Encode());
+        await tablet.ExpectAsync(ControlMessageType.Pong);
+        _ = host.Session.Status;
+        Assert.Empty(received);
+
+        host.Session.SetClipboardFromTabletEnabled(true);
+        Assert.Equal(new byte[] { 1 }, (await tablet.ExpectAsync(ControlMessageType.ClipboardStatus)).Payload);
+        await tablet.SendAsync(ControlMessageType.ClipboardData, [1, 0xff]);
+        await tablet.SendAsync(ControlMessageType.ClipboardData, [1, .. "Salin ✓"u8]);
+        await TestHost.EventuallyAsync(() => received.Count, count => count > 0, "clipboard text");
+        Assert.Equal("Salin ✓", Assert.Single(received));
+    }
+
+    [Fact]
     public async Task TcpStreamStartsWithASelfContainedKeyframe()
     {
         using var host = new TestHost();

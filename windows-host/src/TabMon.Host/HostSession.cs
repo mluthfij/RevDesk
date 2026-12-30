@@ -40,6 +40,10 @@ public sealed record HostConfiguration
 
     /// <summary>Announce the host over Bonjour so tablets find it without typing an address.</summary>
     public bool Advertise { get; init; } = true;
+
+    /// <summary>Optional platform callback for text copied on the tablet.</summary>
+    public Action<ulong, string>? WriteClipboard { get; init; }
+    public bool ClipboardFromTabletEnabled { get; init; } = true;
 }
 
 /// <summary>Snapshot pushed to the UI (on the session queue) whenever state or stream metrics change.</summary>
@@ -147,6 +151,8 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
     private readonly Lock _targetLock = new();
     private StreamTarget? _target;
     private bool _systemAudioAllowed;
+    private bool _clipboardFromTabletEnabled;
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
     private uint _nextFrameSeq;
     /// <summary>
     /// After a frame is lost the tablet cannot decode anything until the next IDR, so P-frames are
@@ -160,6 +166,7 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         _config = config;
         _platform = platform;
         _systemAudioAllowed = config.SystemAudioEnabled;
+        _clipboardFromTabletEnabled = config.ClipboardFromTabletEnabled;
         _status = _status with { TargetFps = config.DefaultFps, BitrateKbps = config.DefaultBitrateKbps };
         _udpSender = new UdpVideoSender(platform.ConfigureVideoSocket);
         var tunnelOn = !config.TunnelMode.IsOff;
@@ -306,6 +313,22 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         lock (_targetLock) _systemAudioAllowed = enabled;
     }
 
+    public void SetClipboardFromTabletEnabled(bool enabled) => _main.Post(() =>
+    {
+        _clipboardFromTabletEnabled = enabled;
+        if (_client is { } client) SendClipboardStatus(client.SessionId);
+    });
+
+    public bool IsClipboardSessionActive(ulong sessionId) =>
+        _main.Send(() => _clipboardFromTabletEnabled && _client?.SessionId == sessionId);
+
+    private void SendClipboardStatus(ulong sessionId)
+    {
+        if (_config.WriteClipboard is null) return;
+        _server.SendClipboard(new ControlFrame(ControlMessageType.ClipboardStatus,
+            [_clipboardFromTabletEnabled ? (byte)1 : (byte)0]), sessionId);
+    }
+
     // MARK: - Sessions (session queue)
 
     private void BeginClientSession(ClientRequest request, ulong sessionId, NegotiatedStream stream)
@@ -339,6 +362,7 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         }
         SetTarget(new StreamTarget(sessionId, stream.Transport, AudioEnabled: false));
         ApplyInputState(stream.InputState, sessionId);
+        SendClipboardStatus(sessionId);
         _videoPaused = false;
         StartStreamingIfReady();
     }
@@ -813,10 +837,23 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         // Files and terminal come with the remote-access service.
     }
 
-    public void DidReceiveClipboard(ulong sessionId, byte[] payload)
+    public void DidReceiveClipboard(ulong sessionId, byte[] payload) => _main.Post(() =>
     {
-        // Tablet → PC clipboard comes with the Windows clipboard layer.
-    }
+        if (_config.WriteClipboard is not { } write || !_clipboardFromTabletEnabled ||
+            _client?.SessionId != sessionId || payload.Length < 2 || payload[0] != 1) return;
+
+        string text;
+        try
+        {
+            text = StrictUtf8.GetString(payload.AsSpan(1));
+        }
+        catch (System.Text.DecoderFallbackException)
+        {
+            Log.Warn("Invalid UTF-8 in tablet clipboard.");
+            return;
+        }
+        write(sessionId, text);
+    });
 
     public void SessionDidEnd(ulong sessionId, string reason) => _main.Post(() => EndClientSession(sessionId));
 }
