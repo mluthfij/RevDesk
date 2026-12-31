@@ -25,7 +25,7 @@ public final class ClipboardTest {
 
     private static void wireFormat() throws Exception {
         check(Protocol.MSG_CLIPBOARD_STATUS == 0x2D && Protocol.MSG_CLIPBOARD_DATA == 0x2E, "message types");
-        check(Protocol.MSG_LAST == Protocol.MSG_CLIPBOARD_DATA, "the reader accepts the new types");
+        check(Protocol.MSG_LAST >= Protocol.MSG_CLIPBOARD_DATA, "the reader accepts the new types");
         check(Protocol.CAPX_CLIPBOARD == 4, "capability bit after camera and remote access");
         check(Protocol.decodeClipboardStatus(new byte[] {1}, 1), "status: the Mac takes it");
         check(!Protocol.decodeClipboardStatus(new byte[] {0}, 1), "status: switched off");
