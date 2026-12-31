@@ -21,8 +21,8 @@ final class UsbCableTests: XCTestCase {
         XCTAssertEqual(remote.staleAfterNs, 12_000_000_000)
 
         let usb = RemotePolicy.forLoopbackTcp()
-        XCTAssertEqual(usb.maxTcpInflightBytes, 256 * 1_024)
-        XCTAssertEqual(usb.maxTcpAudioInflightBytes, 272 * 1_024)
+        XCTAssertEqual(usb.maxTcpInflightBytes, 512 * 1_024)
+        XCTAssertEqual(usb.maxTcpAudioInflightBytes, 528 * 1_024)
         XCTAssertEqual(usb.staleAfterNs, 4_000_000_000)
         XCTAssertEqual(usb.authMaxFailures, 5)
     }

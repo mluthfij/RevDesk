@@ -41,7 +41,7 @@ struct CLIOptions {
           --port N             TCP control port (default \(ProtocolConstants.defaultPort))
           --width N --height N virtual display resolution (default 1280x800, matching the SM-T285)
           --fps 15|30|60       frame rate if the tablet does not request one (default 60; 30 with --remote/--tunnel)
-          --bitrate KBPS       bitrate from 500 to 6000 kbps (default 2500; 1000 with --remote/--tunnel)
+          --bitrate KBPS       bitrate from 500 to 12000 kbps (default 2500; 1000 with --remote/--tunnel)
           --remote-access      allow paired tablets to access Mac Home files and Terminal (File & Terminal page)
           --remote-root DIR    root folder shown in the tablet file manager (default: Home; for testing)
           --no-clipboard       disable copying text from the tablet to the Mac clipboard

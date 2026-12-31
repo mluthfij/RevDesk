@@ -281,7 +281,8 @@ final class PayloadTests: XCTestCase {
         XCTAssertNoThrow(try UpdateParamsPayload.decode(UpdateParamsPayload(fps: 30, bitrateKbps: 1_500).encode()).validated())
         XCTAssertThrowsError(try UpdateParamsPayload(fps: 45, bitrateKbps: 2_500).validated())
         XCTAssertThrowsError(try UpdateParamsPayload(fps: 60, bitrateKbps: 499).validated())
-        XCTAssertThrowsError(try UpdateParamsPayload(fps: 60, bitrateKbps: 6_001).validated())
+        XCTAssertNoThrow(try UpdateParamsPayload(fps: 60, bitrateKbps: 12_000).validated())
+        XCTAssertThrowsError(try UpdateParamsPayload(fps: 60, bitrateKbps: 12_001).validated())
     }
 
     func testTcpVideoFrameHeaderRoundTrip() throws {

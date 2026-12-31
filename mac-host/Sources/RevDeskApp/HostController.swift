@@ -26,6 +26,8 @@ final class HostController {
         var awdlActive: Bool
         var inputEnabled: Bool
         var hiDPI: Bool
+        var resolutionPreset: DisplayPreset
+        var sharpQuality: Bool
         var mirrorByDefault: Bool
         var remoteMode: Bool
         var tunnelEnabled: Bool
@@ -51,6 +53,10 @@ final class HostController {
         static let port = "revdesk.port"
         static let inputEnabled = "revdesk.inputEnabled"
         static let hiDPI = "revdesk.hiDPI"
+        static let resolutionPreset = "revdesk.resolutionPreset"
+        static let lastTabletWidth = "revdesk.lastTabletWidth"
+        static let lastTabletHeight = "revdesk.lastTabletHeight"
+        static let sharpQuality = "revdesk.sharpQuality"
         static let mirrorByDefault = "revdesk.mirrorByDefault"
         static let remoteMode = "revdesk.remoteMode"
         static let tunnelEnabled = "revdesk.tunnelEnabled"
@@ -99,6 +105,22 @@ final class HostController {
         get { defaults.bool(forKey: DefaultsKey.hiDPI) }
         set {
             defaults.set(newValue, forKey: DefaultsKey.hiDPI)
+            emit()
+        }
+    }
+
+    var resolutionPreset: DisplayPreset {
+        get { defaults.string(forKey: DefaultsKey.resolutionPreset).flatMap(DisplayPreset.init(rawValue:)) ?? .auto }
+        set {
+            defaults.set(newValue.rawValue, forKey: DefaultsKey.resolutionPreset)
+            emit()
+        }
+    }
+
+    var sharpQuality: Bool {
+        get { defaults.object(forKey: DefaultsKey.sharpQuality) as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: DefaultsKey.sharpQuality)
             emit()
         }
     }
@@ -319,6 +341,8 @@ final class HostController {
             awdlActive: NetworkInfo.isAwdlActive,
             inputEnabled: inputEnabled,
             hiDPI: hiDPI,
+            resolutionPreset: resolutionPreset,
+            sharpQuality: sharpQuality,
             mirrorByDefault: mirrorByDefault,
             remoteMode: remoteMode,
             tunnelEnabled: tunnelEnabled,
@@ -391,12 +415,23 @@ final class HostController {
             pin = customPin ?? PairingCrypto.generatePin6()
         }
         currentPin = pin
+        let preset = resolutionPreset
+        let savedW = defaults.integer(forKey: DefaultsKey.lastTabletWidth)
+        let savedH = defaults.integer(forKey: DefaultsKey.lastTabletHeight)
+        let initialSize: (width: Int, height: Int)
+        if let fixed = preset.size {
+            initialSize = fixed
+        } else if savedW > 0, savedH > 0 {
+            initialSize = DisplayPreset.resolveClientSize(width: savedW, height: savedH)
+        } else {
+            initialSize = (ProtocolConstants.defaultWidth, ProtocolConstants.defaultHeight)
+        }
         let effectiveRemote = remoteMode || useTunnel
         let serviceName = "RevDesk @ \(Host.current().localizedName ?? "Mac")"
         var config = HostConfiguration(
             port: port,
-            width: ProtocolConstants.defaultWidth,
-            height: ProtocolConstants.defaultHeight,
+            width: initialSize.width,
+            height: initialSize.height,
             defaultFps: effectiveRemote ? 30 : ProtocolConstants.defaultFps,
             defaultBitrateKbps: effectiveRemote ? 1_000 : ProtocolConstants.defaultBitrateKbps,
             graceSeconds: -1,
@@ -411,6 +446,8 @@ final class HostController {
             tunnelToken: useTunnel ? envToken : nil,
             usbEnabled: usbEnabled
         )
+        config.matchClientResolution = preset == .auto
+        config.sharpQuality = sharpQuality
         config.pairedDevices = pairedDevices
         config.mirrorByDefault = mirrorByDefault
         if tunnelMode == .quick { config.tunnelRelay = TunnelRelayConfig.load() }
@@ -430,6 +467,11 @@ final class HostController {
             self.emit()
         }
         newSession.onCameraSample = { [weak self] sample in self?.onCameraSample?(sample) }
+        newSession.onClientResolution = { [weak self] width, height in
+            guard let self else { return }
+            self.defaults.set(width, forKey: DefaultsKey.lastTabletWidth)
+            self.defaults.set(height, forKey: DefaultsKey.lastTabletHeight)
+        }
         cameraInstaller.onChange = { [weak self] in self?.emit() }
         if cameraEnabled { cameraInstaller.activate() }
         newSession.onFatalError = { [weak self, weak newSession] message in
