@@ -388,18 +388,18 @@ struct ConnectView: View {
                     .frame(width: 36, height: 36)
                     .overlay(Image(systemName: "desktopcomputer").foregroundStyle(RevDeskTheme.primaryText))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(model.displayName(of: mac))
-                            .font(.subheadline.bold())
-                            .foregroundStyle(RevDeskTheme.primaryText)
-                            .lineLimit(1)
-                        statusPill(st)
-                    }
-                    Text("Paired \(dateStr)" + (summary.isEmpty ? "" : " · \(summary)"))
-                        .font(.caption)
-                        .foregroundStyle(RevDeskTheme.secondaryText)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.displayName(of: mac))
+                        .font(.subheadline.bold())
+                        .foregroundStyle(RevDeskTheme.primaryText)
                         .lineLimit(1)
+                    HStack(spacing: 6) {
+                        statusPill(st)
+                        Text(verbatim: "Paired \(dateStr)" + (summary.isEmpty ? "" : " · \(summary)"))
+                            .font(.caption)
+                            .foregroundStyle(RevDeskTheme.secondaryText)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
                 Button {
@@ -451,21 +451,19 @@ struct ConnectView: View {
                     .fill(Color(white: 0.14))
                     .frame(width: 36, height: 36)
                     .overlay(Image(systemName: "laptopcomputer").foregroundStyle(RevDeskTheme.primaryText))
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(mac.name)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(RevDeskTheme.primaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                     HStack(spacing: 6) {
-                        Text(mac.name)
-                            .font(.subheadline.bold())
-                            .foregroundStyle(RevDeskTheme.primaryText)
+                        statusPill(.online, textOverride: paired ? "Paired" : nil)
+                        Text(verbatim: mac.host.map { "\($0):\(String(mac.port ?? 0))" } ?? "Resolving address…")
+                            .font(.caption)
+                            .foregroundStyle(RevDeskTheme.secondaryText)
                             .lineLimit(1)
-                        if paired {
-                            statusPill(.online, textOverride: "Paired")
-                        } else {
-                            statusPill(.online)
-                        }
                     }
-                    Text(mac.host.map { "\($0):\(mac.port ?? 0)" } ?? "Resolving address…")
-                        .font(.caption)
-                        .foregroundStyle(RevDeskTheme.secondaryText)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(RevDeskTheme.secondaryText)
@@ -529,8 +527,9 @@ struct ConnectView: View {
             }
 
             HStack(spacing: 8) {
-                TextField(mode == .wss ? "wss://….trycloudflare.com" : "Host IP, e.g. 192.168.1.20", text: $address)
+                TextField(mode == .wss ? "wss://….trycloudflare.com" : "IP, e.g. 192.168.1.20", text: $address)
                     .focused($addressFocused)
+                    .font(.subheadline)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(mode == .wss ? .URL : .numbersAndPunctuation)
