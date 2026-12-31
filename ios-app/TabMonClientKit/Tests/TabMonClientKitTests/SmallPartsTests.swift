@@ -74,3 +74,19 @@ final class AudioPacketQueueTests: XCTestCase {
         XCTAssertLessThanOrEqual(q.queuedPackets, AudioPacketQueue.maxPackets)
     }
 }
+
+final class DisplaySettingsParityTests: XCTestCase {
+    func testAppleAspectPreservationAndPresetCodable() throws {
+        let ipadPro = DisplayPreset.resolveClientSize(width: 2_732, height: 2_048)
+        XCTAssertEqual(ipadPro.width, 2_134)
+        XCTAssertEqual(ipadPro.height, 1_600)
+
+        let iphone = DisplayPreset.resolveClientSize(width: 1_179, height: 2_556)
+        XCTAssertEqual(iphone.width, 2_556)
+        XCTAssertEqual(iphone.height, 1_178)
+
+        let encoded = try JSONEncoder().encode(DisplayPreset.matepad2200x1440)
+        XCTAssertEqual(try JSONDecoder().decode(DisplayPreset.self, from: encoded), .matepad2200x1440)
+        XCTAssertNoThrow(try UpdateParamsPayload(fps: 60, bitrateKbps: 12_000).validated())
+    }
+}

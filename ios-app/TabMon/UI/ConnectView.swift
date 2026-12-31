@@ -649,6 +649,14 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
+                Picker("Resolution", selection: Binding(
+                    get: { model.settings.resolutionPreset },
+                    set: { model.setResolutionPreset($0) }
+                )) {
+                    ForEach(DisplayPreset.allCases, id: \.self) { preset in
+                        Text(preset.label).tag(preset)
+                    }
+                }
                 Picker("Frame rate", selection: Binding(
                     get: { model.settings.fps },
                     set: { model.setFps($0) }
@@ -668,6 +676,8 @@ struct SettingsView: View {
                 Toggle("Always use TCP", isOn: $model.settings.preferTcp)
             } header: {
                 Text("Video")
+            } footer: {
+                Text("Resolution changes apply on the next connection. Auto keeps your iPad/iPhone aspect ratio within 2560×1600.")
             }
 
             Section {
