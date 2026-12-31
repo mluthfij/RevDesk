@@ -77,7 +77,9 @@ final class PopoverViewController: NSViewController {
 
     // Settings
     private let touchSwitch = NSSwitch()
+    private let resolutionPopup = NSPopUpButton()
     private let hidpiSwitch = NSSwitch()
+    private let sharpQualitySwitch = NSSwitch()
     private let mirrorSwitch = NSSwitch()
     private let remoteSwitch = NSSwitch()
     private let tunnelSwitch = NSSwitch()
@@ -340,8 +342,15 @@ final class PopoverViewController: NSViewController {
         touchSwitch.state = snapshot.inputEnabled ? .on : .off
         touchSwitch.isEnabled = !running
         touchSwitch.toolTip = running ? "Stop the host before changing touch control." : nil
+        if let index = DisplayPreset.allCases.firstIndex(of: snapshot.resolutionPreset),
+           resolutionPopup.indexOfSelectedItem != index {
+            resolutionPopup.selectItem(at: index)
+        }
+        resolutionPopup.isEnabled = !running
         hidpiSwitch.state = snapshot.hiDPI ? .on : .off
         hidpiSwitch.isEnabled = !running
+        sharpQualitySwitch.state = snapshot.sharpQuality ? .on : .off
+        sharpQualitySwitch.isEnabled = !running
         mirrorSwitch.state = snapshot.mirrorByDefault ? .on : .off
         remoteSwitch.state = snapshot.remoteMode ? .on : .off
         remoteSwitch.isEnabled = !running
@@ -971,10 +980,23 @@ final class PopoverViewController: NSViewController {
         touchSwitch.action = #selector(onToggleTouch)
         touchSwitch.setAccessibilityLabel("Touch control")
 
+        resolutionPopup.removeAllItems()
+        resolutionPopup.addItems(withTitles: DisplayPreset.allCases.map(\.label))
+        resolutionPopup.controlSize = .small
+        resolutionPopup.font = .systemFont(ofSize: 11.5)
+        resolutionPopup.target = self
+        resolutionPopup.action = #selector(onSelectResolution)
+        resolutionPopup.setAccessibilityLabel("Display resolution")
+
         hidpiSwitch.controlSize = .mini
         hidpiSwitch.target = self
         hidpiSwitch.action = #selector(onToggleHiDPI)
         hidpiSwitch.setAccessibilityLabel("Mode Retina HiDPI")
+
+        sharpQualitySwitch.controlSize = .mini
+        sharpQualitySwitch.target = self
+        sharpQualitySwitch.action = #selector(onToggleSharpQuality)
+        sharpQualitySwitch.setAccessibilityLabel("Sharp text High H.264 profile")
 
         mirrorSwitch.controlSize = .mini
         mirrorSwitch.target = self
@@ -1003,8 +1025,10 @@ final class PopoverViewController: NSViewController {
 
         let stack = NSStackView(views: [
             makeCaption("SETTINGS"),
+            makePopupRow(title: "Resolution", popup: resolutionPopup),
             makeSettingRow(title: "Mirror Mac screen when connected", toggle: mirrorSwitch),
             makeSettingRow(title: "Mode Retina (HiDPI)", toggle: hidpiSwitch),
+            makeSettingRow(title: "Sharp text (High H.264)", toggle: sharpQualitySwitch),
             makeSettingRow(title: "Remote mode (VPN / across networks)", toggle: remoteSwitch),
             makeSettingRow(title: "Cloudflare Tunnel (WSS :443)", toggle: tunnelSwitch),
             makeSettingRow(title: "USB cable (adb reverse)", toggle: usbSwitch),
@@ -1115,6 +1139,18 @@ final class PopoverViewController: NSViewController {
         label.font = .systemFont(ofSize: 12)
         label.textColor = .labelColor
         let row = NSStackView(views: [label, NSView(), toggle])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
+    private func makePopupRow(title: String, popup: NSPopUpButton) -> NSStackView {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .labelColor
+        popup.setContentHuggingPriority(.required, for: .horizontal)
+        let row = NSStackView(views: [label, NSView(), popup])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
@@ -1351,7 +1387,13 @@ final class PopoverViewController: NSViewController {
     @objc private func onInstallMicDriver() { controller.installMicDriver() }
     @objc private func onOpenSoundInput() { controller.openSoundInputSettings() }
     @objc private func onNoop() {}
+    @objc private func onSelectResolution() {
+        let index = resolutionPopup.indexOfSelectedItem
+        guard DisplayPreset.allCases.indices.contains(index) else { return }
+        controller.resolutionPreset = DisplayPreset.allCases[index]
+    }
     @objc private func onToggleHiDPI() { controller.hiDPI = hidpiSwitch.state == .on }
+    @objc private func onToggleSharpQuality() { controller.sharpQuality = sharpQualitySwitch.state == .on }
     @objc private func onToggleMirror() { controller.mirrorByDefault = mirrorSwitch.state == .on }
     @objc private func onToggleRemote() { controller.remoteMode = remoteSwitch.state == .on }
     @objc private func onToggleTunnel() { controller.tunnelEnabled = tunnelSwitch.state == .on }

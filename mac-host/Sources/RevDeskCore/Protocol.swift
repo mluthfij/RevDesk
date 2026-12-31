@@ -31,7 +31,7 @@ public enum ProtocolConstants {
     public static let authMessageSuffix = Data("revdesk-v1".utf8)
 
     public static let validFps: Set<Int> = [15, 30, 60]
-    public static let bitrateRangeKbps = 500...6_000
+    public static let bitrateRangeKbps = 500...12_000
     public static let widthRange = 320...2_560
     public static let heightRange = 240...1_600
     public static let defaultWidth = 1_280
@@ -842,7 +842,7 @@ public struct UpdateParamsPayload: Equatable {
         return UpdateParamsPayload(fps: try r.u8(), bitrateKbps: try r.u16())
     }
 
-    /// Server-side bounds: fps ∈ {30, 60}, bitrate ∈ 1000...6000 kbps.
+    /// Server-side bounds: fps ∈ {15, 30, 60}, bitrate ∈ 500...12000 kbps.
     public func validated() throws -> UpdateParamsPayload {
         guard ProtocolConstants.validFps.contains(Int(fps)) else { throw ProtocolError.invalidValue("fps=\(fps)") }
         guard ProtocolConstants.bitrateRangeKbps.contains(Int(bitrateKbps)) else {

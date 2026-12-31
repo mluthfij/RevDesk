@@ -50,6 +50,10 @@ public struct HostConfiguration {
     public var usbEnabled = false
     /// Optional Android device serial when multiple devices are connected via USB.
     public var usbSerial: String?
+    /// Adapt virtual display resolution to the connecting tablet's advertised dimensions.
+    public var matchClientResolution = false
+    /// Prefer H.264 High Profile and quality-oriented VideoToolbox encoding for sharper text.
+    public var sharpQuality = false
     /// Remembered tablets (pairing without PIN). nil keeps the host PIN-only.
     public var pairedDevices: PairedDeviceStore?
     /// Let the tablet turn on the Mac's sound on its speaker (it still has its own Audio button).
@@ -140,6 +144,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     public var onStatus: ((HostStatus) -> Void)?
     /// When set, fatal errors are reported here instead of calling `exit(1)`.
     public var onFatalError: ((String) -> Void)?
+    /// Called on the main queue whenever a connecting tablet selects a resolution in Auto mode.
+    public var onClientResolution: ((Int, Int) -> Void)?
 
     private struct ActiveClient {
         let sessionId: UInt64
@@ -154,7 +160,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     }
 
     private let config: HostConfiguration
-    private let display: VirtualDisplayManager
+    private var display: VirtualDisplayManager
+    private var activeWidth: Int
+    private var activeHeight: Int
     private let server: ControlServer
     private let tunnel = CloudflareTunnelManager()
     private lazy var remoteAccess = RemoteAccessService(
@@ -275,6 +283,8 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
 
     public init(config: HostConfiguration) {
         self.config = config
+        activeWidth = config.width
+        activeHeight = config.height
         micEnabled = config.micEnabled
         cameraEnabled = config.cameraEnabled
         cameraFacing = config.cameraFacing
@@ -809,6 +819,22 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         startRemoteAccess(request: request, sessionId: sessionId)
         startClipboard(request: request, sessionId: sessionId)
         pushHostRoutes(sessionId: sessionId)
+        if config.matchClientResolution && !config.testPattern {
+            if stream.width != activeWidth || stream.height != activeHeight {
+                Log.info("Switching virtual display resolution from \(activeWidth)x\(activeHeight) to \(stream.width)x\(stream.height) to match tablet.")
+                stopWatchingArrangement()
+                displayOnline = false
+                display.onTerminated = nil
+                display.stop()
+                activeWidth = stream.width
+                activeHeight = stream.height
+                display = VirtualDisplayManager(
+                    name: "RevDesk SM-T285", width: activeWidth, height: activeHeight, refreshRate: 60, hiDPI: config.hiDPI)
+                display.onTerminated = { [weak self] in self?.displayTerminated() }
+                injector.setVideoSize(CGSize(width: activeWidth, height: activeHeight))
+            }
+            onClientResolution?(stream.width, stream.height)
+        }
         ensureDisplay()
         startStreamingIfReady()
     }
@@ -894,7 +920,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             let stream = client.stream
             videoQueue.sync {
                 createEncoder(stream)
-                startPattern(fps: stream.fps)
+                startPattern(fps: stream.fps, width: stream.width, height: stream.height)
             }
             return
         }
@@ -906,7 +932,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         videoQueue.sync { createEncoder(stream) }
         let audioOn = audioRequested && !config.testPattern
         let capture = ScreenCaptureService(
-            displayID: displayID, width: config.width, height: config.height, fps: stream.fps, queue: videoQueue,
+            displayID: displayID, width: stream.width, height: stream.height, fps: stream.fps, queue: videoQueue,
             audioQueue: audioQueue, capturesAudio: audioOn,
             onFrame: { [weak self] pixelBuffer, _ in self?.handleCaptured(pixelBuffer) },
             onAudio: { [weak self] sampleBuffer in self?.handleCapturedAudio(sampleBuffer) }
@@ -1111,7 +1137,13 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     private func createEncoder(_ stream: NegotiatedStream) {
         encoder?.stop()
         streamFps = stream.fps
-        let encoder = VideoEncoder(width: config.width, height: config.height, fps: stream.fps, bitrateKbps: stream.bitrateKbps) {
+        let encoder = VideoEncoder(
+            width: stream.width,
+            height: stream.height,
+            fps: stream.fps,
+            bitrateKbps: stream.bitrateKbps,
+            sharpQuality: config.sharpQuality
+        ) {
             [weak self] frame in self?.handleEncoded(frame)
         }
         encoder.onParameterSets = { [weak self] sps, pps in self?.server.sendVideoConfig(sps: sps, pps: pps) }
@@ -1130,9 +1162,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     }
 
     /// Feeds pre-rendered synthetic frames at the stream's rate, as if they had been captured.
-    private func startPattern(fps: Int) {
+    private func startPattern(fps: Int, width: Int, height: Int) {
         patternTimer?.cancel()
-        if patternPool.isEmpty { patternPool = TestPattern.makePool(width: config.width, height: config.height, count: 120) }
+        if patternPool.isEmpty { patternPool = TestPattern.makePool(width: width, height: height, count: 120) }
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: videoQueue)
         timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / max(fps, 1)), leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in
@@ -1441,8 +1473,15 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         let audioAllowed = systemAudioAllowed
         targetLock.unlock()
         let audioState: AudioState = (!config.testPattern && audioAllowed && hello.capabilities.contains(.audio)) ? .off : .unavailable
+        let targetSize: (width: Int, height: Int)
+        if config.matchClientResolution && !config.testPattern {
+            targetSize = DisplayPreset.resolveClientSize(
+                width: Int(hello.width), height: Int(hello.height), fallback: (config.width, config.height))
+        } else {
+            targetSize = (config.width, config.height)
+        }
         return NegotiatedStream(
-            width: config.width, height: config.height, fps: fps, bitrateKbps: bitrate, transport: transport,
+            width: targetSize.width, height: targetSize.height, fps: fps, bitrateKbps: bitrate, transport: transport,
             inputState: inputState(for: hello), audioState: audioState)
     }
 
@@ -1471,7 +1510,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             self.videoQueue.async {
                 self.encoder?.update(fps: fps, bitrateKbps: bitrateKbps)
                 self.streamFps = fps
-                if fpsChanged, self.patternTimer != nil { self.startPattern(fps: fps) }
+                if fpsChanged, self.patternTimer != nil {
+                    self.startPattern(fps: fps, width: client.stream.width, height: client.stream.height)
+                }
             }
             if fpsChanged, let capture = self.capture {
                 Task { try? await capture.updateFps(fps) }

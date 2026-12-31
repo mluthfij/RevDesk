@@ -30,7 +30,7 @@ public final class InputInjector: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "revdesk.input", qos: .userInteractive)
     private let source: CGEventSource?
-    private let videoSize: CGSize
+    private var videoSize: CGSize
 
     // Queue state.
     private var mode = Mode.off
@@ -66,6 +66,10 @@ public final class InputInjector: @unchecked Sendable {
         // Every event built from this source carries the marker, which is how LocalInputLock tells
         // the tablet's input from the Mac's own keyboard and trackpad.
         source?.userData = LocalInputLock.eventMarker
+    }
+
+    func setVideoSize(_ size: CGSize) {
+        queue.async { self.videoSize = size }
     }
 
     func setMode(_ newMode: Mode) {

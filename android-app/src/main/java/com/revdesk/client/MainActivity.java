@@ -80,7 +80,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         UdpVideoReceiver.FrameCallback, H264DecoderRenderer.Callback, DiscoveryClient.Listener {
 
     private static final String PREFS = "revdesk";
-    private static final int[] BITRATES = {500, 1_000, 1_500, 2_500, 4_000};
+    private static final int[] BITRATES = {500, 1_000, 1_500, 2_500, 4_000, 6_000, 8_000, 12_000};
     private static final int[] FPS_OPTIONS = {15, 30, 60};
     private static final long UDP_SILENCE_FALLBACK_NS = 3_000_000_000L;
     private static final long REMOTE_UDP_SILENCE_FALLBACK_NS = 6_000_000_000L;
@@ -268,6 +268,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private View transportUdp;
     private RadioGroup fpsGroup;
     private RadioGroup bitrateGroup;
+    private Spinner resolutionSpinner;
     private Spinner decoderSpinner;
     private CheckBox touchCheck;
     private CheckBox keyboardCheck;
@@ -484,6 +485,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         transportUdp = findViewById(R.id.transportUdp);
         fpsGroup = (RadioGroup) findViewById(R.id.fpsGroup);
         bitrateGroup = (RadioGroup) findViewById(R.id.bitrateGroup);
+        resolutionSpinner = (Spinner) findViewById(R.id.resolutionSpinner);
         decoderSpinner = (Spinner) findViewById(R.id.decoderSpinner);
         touchCheck = (CheckBox) findViewById(R.id.touchCheck);
         keyboardCheck = (CheckBox) findViewById(R.id.keyboardCheck);
@@ -516,6 +518,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         gestures = new TouchGestures(touchSink, ViewConfiguration.get(this).getScaledTouchSlop(),
                 ViewConfiguration.getLongPressTimeout(), getResources().getDisplayMetrics().density);
 
+        setUpResolutionChoices();
         setUpDecoderChoices();
         restoreSettings();
         hostAliases = HostDirectory.parseAliases(prefs.getString(HostDirectory.PREF_HOST_ALIASES, ""));
@@ -1148,9 +1151,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         gestures.setZoomEnabled(zoom);
         audioEnabled = audio;
 
+        String resolution = DisplayPreset.keyAt(resolutionSpinner.getSelectedItemPosition());
         String savedHost = endpoint.displayHost();
         prefs.edit().putString("host", savedHost).putInt("port", endpoint.port).putBoolean("tcp", tcp).putInt("fps", fps)
-                .putInt("bitrate", bitrate).putString("decoder", decoderName).putBoolean("touch", touch)
+                .putInt("bitrate", bitrate).putString("resolution", resolution).putString("decoder", decoderName).putBoolean("touch", touch)
                 .putBoolean("keyboard_enabled", kbd).putBoolean("zoom_enabled", zoom).putBoolean("audio_enabled", audio)
                 .putBoolean("remote_mode", remote)
                 .apply(); // never the PIN or passphrase
@@ -1169,6 +1173,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (id == R.id.bitrate1000) return 1_000;
         if (id == R.id.bitrate1500) return 1_500;
         if (id == R.id.bitrate4000) return 4_000;
+        if (id == R.id.bitrate6000) return 6_000;
+        if (id == R.id.bitrate8000) return 8_000;
+        if (id == R.id.bitrate12000) return 12_000;
         return 2_500;
     }
 
@@ -1184,7 +1191,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 : bitrate == 1_000 ? R.id.bitrate1000
                 : bitrate == 1_500 ? R.id.bitrate1500
                 : bitrate == 4_000 ? R.id.bitrate4000
+                : bitrate == 6_000 ? R.id.bitrate6000
+                : bitrate == 8_000 ? R.id.bitrate8000
+                : bitrate == 12_000 ? R.id.bitrate12000
                 : R.id.bitrate2500);
+        resolutionSpinner.setSelection(DisplayPreset.indexForKey(prefs.getString("resolution", DisplayPreset.KEY_AUTO)));
         int index = decoderNames.indexOf(prefs.getString("decoder", ""));
         decoderSpinner.setSelection(index < 0 ? 0 : index + 1);
         touchCheck.setChecked(prefs.getBoolean("touch", true));
@@ -2250,6 +2261,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 .show();
     }
 
+    private void setUpResolutionChoices() {
+        String[] labels = {
+                getString(R.string.res_auto),
+                getString(R.string.res_1280x800),
+                getString(R.string.res_1920x1200),
+                getString(R.string.res_2200x1440),
+                getString(R.string.res_2560x1600),
+        };
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        resolutionSpinner.setAdapter(adapter);
+    }
+
     private void setUpDecoderChoices() {
         List<String> labels = new ArrayList<>();
         labels.add(getString(R.string.decoder_auto));
@@ -2487,17 +2511,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         }
         DisplayMetrics metrics = displayMetrics();
+        int[] targetSize = DisplayPreset.resolve(
+                DisplayPreset.keyAt(resolutionSpinner.getSelectedItemPosition()),
+                metrics.widthPixels, metrics.heightPixels);
         if (sessionRoutes != null) {
             List<ControlClient.Route> routes = new ArrayList<>();
             for (ControlClient.Route route : sessionRoutes) {
                 // UDP unavailable (or TCP chosen for the first route): every LAN route uses TCP too.
                 routes.add(tcp && !route.tcp ? new ControlClient.Route(route.endpoint, true, route.remote) : route);
             }
-            control.connect(routes, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
-                    Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, r.touch, true, this);
+            control.connect(routes, sessionPin, udpPort, targetSize[0], targetSize[1], r.fps, r.bitrateKbps, r.touch, true, this);
         } else {
-            control.connect(r.endpoint, sessionPin, udpPort, Math.max(metrics.widthPixels, metrics.heightPixels),
-                    Math.min(metrics.widthPixels, metrics.heightPixels), r.fps, r.bitrateKbps, tcp, r.touch, true, r.remoteMode, this);
+            control.connect(r.endpoint, sessionPin, udpPort, targetSize[0], targetSize[1], r.fps, r.bitrateKbps, tcp, r.touch, true, r.remoteMode, this);
         }
         hudLastNs = System.nanoTime();
         hudLastRendered = 0;

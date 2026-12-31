@@ -802,6 +802,18 @@
 
                         <TextView
                             style="@style/SectionLabel"
+                            android:text="@string/display_resolution" />
+
+                        <Spinner
+                            android:id="@+id/resolutionSpinner"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:background="@drawable/bg_input"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp" />
+
+                        <TextView
+                            style="@style/SectionLabel"
                             android:text="@string/frame_rate" />
 
                         <RadioGroup
@@ -831,38 +843,59 @@
                             style="@style/SectionLabel"
                             android:text="@string/bitrate" />
 
-                        <RadioGroup
-                            android:id="@+id/bitrateGroup"
-                            android:layout_width="wrap_content"
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:orientation="horizontal">
+                            android:scrollbars="none">
 
-                            <RadioButton
-                                android:id="@+id/bitrate500"
-                                style="@style/Choice"
-                                android:text="@string/mbps05" />
+                            <RadioGroup
+                                android:id="@+id/bitrateGroup"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal">
 
-                            <RadioButton
-                                android:id="@+id/bitrate1000"
-                                style="@style/Choice"
-                                android:text="@string/mbps10" />
+                                <RadioButton
+                                    android:id="@+id/bitrate500"
+                                    style="@style/Choice"
+                                    android:text="@string/mbps05" />
 
-                            <RadioButton
-                                android:id="@+id/bitrate1500"
-                                style="@style/Choice"
-                                android:text="@string/mbps15" />
+                                <RadioButton
+                                    android:id="@+id/bitrate1000"
+                                    style="@style/Choice"
+                                    android:text="@string/mbps10" />
 
-                            <RadioButton
-                                android:id="@+id/bitrate2500"
-                                style="@style/Choice"
-                                android:checked="true"
-                                android:text="@string/mbps25" />
+                                <RadioButton
+                                    android:id="@+id/bitrate1500"
+                                    style="@style/Choice"
+                                    android:text="@string/mbps15" />
 
-                            <RadioButton
-                                android:id="@+id/bitrate4000"
-                                style="@style/Choice"
-                                android:text="@string/mbps40" />
-                        </RadioGroup>
+                                <RadioButton
+                                    android:id="@+id/bitrate2500"
+                                    style="@style/Choice"
+                                    android:checked="true"
+                                    android:text="@string/mbps25" />
+
+                                <RadioButton
+                                    android:id="@+id/bitrate4000"
+                                    style="@style/Choice"
+                                    android:text="@string/mbps40" />
+
+                                <RadioButton
+                                    android:id="@+id/bitrate6000"
+                                    style="@style/Choice"
+                                    android:text="@string/mbps60" />
+
+                                <RadioButton
+                                    android:id="@+id/bitrate8000"
+                                    style="@style/Choice"
+                                    android:text="@string/mbps80" />
+
+                                <RadioButton
+                                    android:id="@+id/bitrate12000"
+                                    style="@style/Choice"
+                                    android:text="@string/mbps120" />
+                            </RadioGroup>
+                        </HorizontalScrollView>
 
                         <TextView
                             style="@style/SectionLabel"

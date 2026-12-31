@@ -38,6 +38,7 @@ final class VideoEncoder {
 
     let width: Int
     let height: Int
+    let sharpQuality: Bool
     private(set) var fps: Int
     private(set) var bitrateKbps: Int
     private(set) var usesLowLatencyRateControl = false
@@ -53,11 +54,19 @@ final class VideoEncoder {
     /// Called (on VideoToolbox's output thread) whenever SPS/PPS change; SPS is already rewritten.
     var onParameterSets: ((Data, Data) -> Void)?
 
-    init(width: Int, height: Int, fps: Int, bitrateKbps: Int, onFrame: @escaping (EncodedFrame) -> Void) {
+    init(
+        width: Int,
+        height: Int,
+        fps: Int,
+        bitrateKbps: Int,
+        sharpQuality: Bool = false,
+        onFrame: @escaping (EncodedFrame) -> Void
+    ) {
         self.width = width
         self.height = height
         self.fps = fps
         self.bitrateKbps = bitrateKbps
+        self.sharpQuality = sharpQuality
         self.onFrame = onFrame
     }
 
@@ -95,15 +104,34 @@ final class VideoEncoder {
         session = created
 
         set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
-        if !set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel) {
-            set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel)
+        let profileCandidates: [(name: String, value: CFString)] = sharpQuality
+            ? [
+                ("High", kVTProfileLevel_H264_High_AutoLevel),
+                ("Main", kVTProfileLevel_H264_Main_AutoLevel),
+                ("ConstrainedBaseline", kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel),
+                ("Baseline", kVTProfileLevel_H264_Baseline_AutoLevel),
+            ]
+            : [
+                ("ConstrainedBaseline", kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel),
+                ("Baseline", kVTProfileLevel_H264_Baseline_AutoLevel),
+            ]
+        var chosenProfile = "default"
+        for candidate in profileCandidates where set(kVTCompressionPropertyKey_ProfileLevel, candidate.value) {
+            chosenProfile = candidate.name
+            break
         }
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         set(kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0), optional: true)
         // One reference frame => SPS max_num_ref_frames = 1 => the smallest DPB a decoder may use.
         // (Low-latency mode otherwise picks 8, and some Android decoders buffer up to the DPB size.)
         set(kVTCompressionPropertyKey_ReferenceBufferCount, NSNumber(value: 1), optional: true)
-        set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue, optional: true)
+        set(
+            kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
+            sharpQuality ? kCFBooleanFalse : kCFBooleanTrue,
+            optional: true)
+        if sharpQuality {
+            set(kVTCompressionPropertyKey_Quality, NSNumber(value: 0.85), optional: true)
+        }
         // Periodic IDRs would be bitrate spikes on 2.4 GHz; recovery uses REQUEST_IDR instead, so the
         // periodic keyframe is only a slow safety net.
         set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: 10), optional: true)
@@ -113,7 +141,7 @@ final class VideoEncoder {
         set(kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4, optional: true)
         applyRate()
         VTCompressionSessionPrepareToEncodeFrames(created)
-        Log.info("Encoder H.264 ready: \(width)x\(height) @ \(fps) fps, \(bitrateKbps) kbps, low-latency RC=\(usesLowLatencyRateControl)")
+        Log.info("Encoder H.264 ready: \(width)x\(height) @ \(fps) fps, \(bitrateKbps) kbps, profile=\(chosenProfile), sharp=\(sharpQuality), low-latency RC=\(usesLowLatencyRateControl)")
     }
 
     func stop() {
@@ -176,8 +204,9 @@ final class VideoEncoder {
         let bitsPerSecond = bitrateKbps * 1_000
         let bytesPerSecond = Double(bitsPerSecond) / 8
         set(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: bitsPerSecond))
-        // Cap bursts at 125 % of the average over any 1 s window (bounded queueing on the AP).
-        set(kVTCompressionPropertyKey_DataRateLimits, [NSNumber(value: bytesPerSecond * 1.25), NSNumber(value: 1.0)] as CFArray, optional: true)
+        let burstMultiplier = sharpQuality ? 1.8 : 1.25
+        // Cap bursts over any 1 s window (tighter on default mode against Wi-Fi bufferbloat).
+        set(kVTCompressionPropertyKey_DataRateLimits, [NSNumber(value: bytesPerSecond * burstMultiplier), NSNumber(value: 1.0)] as CFArray, optional: true)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps), optional: true)
     }
 
