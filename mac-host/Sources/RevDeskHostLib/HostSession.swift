@@ -338,7 +338,9 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                 if case .failed(let message) = state { Log.error(message) }
                 self.emitStatus()
             }
-            tunnel.start(mode: config.tunnelMode, localPort: wsPort, token: config.tunnelToken)
+            // Only auto-replace a dropped Quick Tunnel when a fixed relay keeps the tablet's URL stable.
+            tunnel.start(mode: config.tunnelMode, localPort: wsPort, token: config.tunnelToken,
+                         recoverQuickTunnel: config.tunnelRelay != nil)
         }
         if config.usbEnabled {
             startUsbBridge()
@@ -606,6 +608,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         inputLock.release(.inputUnavailable, note: "host disabled")
         status.inputLock = .unavailable
         emitStatus()
+        relayGeneration += 1
         usbBridge.stop()
         tunnel.stop()
         remoteAccess.stop()
@@ -1342,9 +1345,10 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
     }
 
     /// Tells the relay Worker about the new Quick Tunnel; the tablet is shown the relay's fixed
-    /// address once it answers. Retries a few times, then falls back to the raw trycloudflare URL.
+    /// address once it answers. Falls back to the raw URL during a long outage and keeps retrying.
     private func registerWithRelay(_ relay: TunnelRelayConfig, quickTunnelUrl: String, attempt: Int, generation: Int) {
-        guard let request = relay.registerRequest(quickTunnelUrl: quickTunnelUrl) else { return }
+        guard relayGeneration == generation, status.running,
+              let request = relay.registerRequest(quickTunnelUrl: quickTunnelUrl) else { return }
         URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             DispatchQueue.main.async {
@@ -1355,17 +1359,25 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                     self.emitStatus()
                     return
                 }
-                let reason = error?.localizedDescription ?? "HTTP \(status) \(status == 401 ? " (invalid relay token, rerun cloudflare-relay/deploy.sh)" : "")"
-                if attempt < 4 && status != 401 && status != 400 {
-                    Log.warn("Relay is unreachable (\(reason)), try again…")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(attempt * 2)) {
-                        self.registerWithRelay(relay, quickTunnelUrl: quickTunnelUrl, attempt: attempt + 1, generation: generation)
+                let reason = error?.localizedDescription ?? "HTTP \(status)\(status == 401 ? " (invalid relay token, rerun cloudflare-relay/deploy.sh)" : "")"
+                let retry = status == 0 || status == 408 || status == 429 || (500...599).contains(status)
+                if attempt < 4 && retry {
+                    Log.warn("Relay is unreachable (\(reason)), retrying…")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(attempt * 2)) { [weak self] in
+                        self?.registerWithRelay(relay, quickTunnelUrl: quickTunnelUrl, attempt: attempt + 1, generation: generation)
                     }
                     return
                 }
-                Log.error("Relay failed (\(reason)). Use this Quick Tunnel URL on the tablet: \(quickTunnelUrl)")
-                self.status.tunnelState = .ready(url: quickTunnelUrl)
-                self.emitStatus()
+                if self.status.tunnelState != .ready(url: quickTunnelUrl) {
+                    Log.error("Relay failed (\(reason)). Use this Quick Tunnel URL temporarily: \(quickTunnelUrl)")
+                    self.status.tunnelState = .ready(url: quickTunnelUrl)
+                    self.emitStatus()
+                }
+                if retry {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                        self?.registerWithRelay(relay, quickTunnelUrl: quickTunnelUrl, attempt: 4, generation: generation)
+                    }
+                }
             }
         }.resume()
     }
