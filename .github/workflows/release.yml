@@ -184,11 +184,12 @@ jobs:
             MARKETING_VERSION="$version" build CODE_SIGNING_ALLOWED=NO
           mkdir -p build/ipa/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/TabMon.app build/ipa/Payload/RevDesk.app
-          (cd build/ipa && zip -qry "../../RevDesk-iOS-${version}-unsigned.ipa" Payload)
+          (cd build/ipa && zip -qry "../../../RevDesk-iOS-${version}-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v4
         with:
           name: ios
           path: RevDesk-iOS-*-unsigned.ipa
+          if-no-files-found: error
 
   publish:
     name: GitHub release
