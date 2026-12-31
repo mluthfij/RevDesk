@@ -41,6 +41,7 @@ mkdir -p "$OUT"
   "$SRC/TerminalLayout.java" \
   "$SRC/ClipboardSync.java" \
   "$SRC/HostDirectory.java" \
+  "$SRC/DisplayPreset.java" \
   src/test/java/com/revdesk/client/ProtocolAndReassemblerTest.java \
   src/test/java/com/revdesk/client/ClientLoopbackTest.java \
   src/test/java/com/revdesk/client/TouchGesturesTest.java \
@@ -57,7 +58,8 @@ mkdir -p "$OUT"
   src/test/java/com/revdesk/client/MacKeyRowTest.java \
   src/test/java/com/revdesk/client/TerminalLayoutTest.java \
   src/test/java/com/revdesk/client/ClipboardTest.java \
-  src/test/java/com/revdesk/client/HostDirectoryTest.java
+  src/test/java/com/revdesk/client/HostDirectoryTest.java \
+  src/test/java/com/revdesk/client/DisplayPresetTest.java
 
 "$JAVA" -cp "$OUT" com.revdesk.client.ProtocolAndReassemblerTest
 "$JAVA" -cp "$OUT" com.revdesk.client.ClientLoopbackTest
@@ -76,3 +78,4 @@ mkdir -p "$OUT"
 "$JAVA" -cp "$OUT" com.revdesk.client.TerminalLayoutTest
 "$JAVA" -cp "$OUT" com.revdesk.client.ClipboardTest
 "$JAVA" -cp "$OUT" com.revdesk.client.HostDirectoryTest
+"$JAVA" -cp "$OUT" com.revdesk.client.DisplayPresetTest

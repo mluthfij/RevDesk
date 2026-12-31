@@ -46,10 +46,14 @@ public final class Protocol {
 
     public static final int DEFAULT_WIDTH = 1_280;
     public static final int DEFAULT_HEIGHT = 800;
+    public static final int MIN_WIDTH = 320;
+    public static final int MAX_WIDTH = 2_560;
+    public static final int MIN_HEIGHT = 240;
+    public static final int MAX_HEIGHT = 1_600;
     public static final int DEFAULT_FPS = 60;
     public static final int DEFAULT_BITRATE_KBPS = 2_500;
     public static final int MIN_BITRATE_KBPS = 500;
-    public static final int MAX_BITRATE_KBPS = 6_000;
+    public static final int MAX_BITRATE_KBPS = 12_000;
 
     public static final int MSG_HELLO = 0x01;
     public static final int MSG_CHALLENGE = 0x02;
