@@ -2,7 +2,7 @@ import Foundation
 
 /// Selectable virtual display resolution presets on the Mac host.
 /// `auto` adapts the virtual display to the connecting tablet's advertised screen size.
-public enum DisplayPreset: String, CaseIterable, Sendable {
+public enum DisplayPreset: String, CaseIterable, Codable, Sendable {
     case auto
     case hd1280x800
     case fhd1920x1200

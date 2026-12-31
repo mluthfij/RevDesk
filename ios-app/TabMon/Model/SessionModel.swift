@@ -394,8 +394,8 @@ final class SessionModel {
             udpPort = 0
         }
         let screen = UIScreen.main.nativeBounds.size
-        let width = UInt16(clamping: Int(max(screen.width, screen.height)))
-        let height = UInt16(clamping: Int(min(screen.width, screen.height)))
+        let targetSize = settings.resolutionPreset.size
+            ?? DisplayPreset.resolveClientSize(width: Int(screen.width), height: Int(screen.height))
         var caps: ClientCapabilities = [.audio]
         if settings.touchControl { caps.formUnion([.touchInput, .inputLock, .swipeTracking, .hardwareKeyboard]) }
         if settings.microphone { caps.insert(.microphone) }
@@ -408,8 +408,8 @@ final class SessionModel {
                 ControlClient.Route(endpoint: $0.endpoint, tcp: $0.tcp || udpPort == 0, remote: $0.remote)
             },
             secret: secret, udpPort: udpPort,
-            width: min(width, UInt16(ProtocolConstants.widthRange.upperBound)),
-            height: min(height, UInt16(ProtocolConstants.heightRange.upperBound)),
+            width: UInt16(targetSize.width),
+            height: UInt16(targetSize.height),
             fps: currentFps, bitrateKbps: currentBitrateKbps,
             capabilities: caps, capabilitiesExt: ext)
         do {
@@ -529,6 +529,10 @@ final class SessionModel {
 
     func resetZoom() {
         onZoomReset?()
+    }
+
+    func setResolutionPreset(_ preset: DisplayPreset) {
+        settings.resolutionPreset = preset
     }
 
     func setFps(_ fps: UInt8) {

@@ -20,7 +20,7 @@ enum ConnectMode: String, Codable, CaseIterable, Identifiable {
 /// Persisted client preferences, kept in UserDefaults (matching Android's preferences).
 struct AppSettings: Codable, Equatable {
     static let fpsOptions: [UInt8] = [15, 30, 60]
-    static let bitrateOptionsKbps: [UInt16] = [500, 1_000, 1_500, 2_500, 4_000, 6_000]
+    static let bitrateOptionsKbps: [UInt16] = [500, 1_000, 1_500, 2_500, 4_000, 6_000, 8_000, 12_000]
 
     var touchControl = true
     var trackpadMode = true
@@ -36,6 +36,7 @@ struct AppSettings: Codable, Equatable {
     var zoom = true
     var fps: UInt8 = 60
     var bitrateKbps: UInt16 = 2_500
+    var resolutionPreset: DisplayPreset = .auto
     var lastHost = ""
     var lastPort: UInt16 = ProtocolConstants.defaultPort
     var lastMode = ConnectMode.lan
@@ -65,6 +66,7 @@ struct AppSettings: Codable, Equatable {
         if !Self.fpsOptions.contains(fps) { fps = d.fps }
         bitrateKbps = try c.decodeIfPresent(UInt16.self, forKey: .bitrateKbps) ?? d.bitrateKbps
         if !Self.bitrateOptionsKbps.contains(bitrateKbps) { bitrateKbps = d.bitrateKbps }
+        resolutionPreset = (try? c.decodeIfPresent(DisplayPreset.self, forKey: .resolutionPreset)) ?? d.resolutionPreset
         lastHost = try c.decodeIfPresent(String.self, forKey: .lastHost) ?? d.lastHost
         lastPort = try c.decodeIfPresent(UInt16.self, forKey: .lastPort) ?? d.lastPort
         lastMode = (try? c.decodeIfPresent(ConnectMode.self, forKey: .lastMode)) ?? d.lastMode
