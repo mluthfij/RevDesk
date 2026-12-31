@@ -32,6 +32,12 @@ public sealed record HostConfiguration
     /// <summary>Loopback WebSocket port (defaults to port + 1 when a tunnel is on).</summary>
     public ushort? TunnelPort { get; init; }
 
+    /// <summary>Named Tunnel token passed only via cloudflared's TUNNEL_TOKEN environment variable.</summary>
+    public string? TunnelToken { get; init; }
+
+    /// <summary>Fixed relay address for a Quick Tunnel so the tablet's saved wss:// URL stays constant.</summary>
+    public TunnelRelayConfig? TunnelRelay { get; init; }
+
     /// <summary>Remembered tablets (pairing without PIN). Null keeps the host PIN-only.</summary>
     public PairedDeviceStore? PairedDevices { get; init; }
 
@@ -82,6 +88,8 @@ public sealed record HostStatus
     public bool SystemAudioActive { get; init; }
 
     public MicState? TabletMic { get; init; }
+
+    public TunnelState TunnelState { get; init; } = new TunnelState.Stopped();
 }
 
 /// <summary>
@@ -118,11 +126,15 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
     private readonly HostConfiguration _config;
     private readonly IHostPlatform _platform;
     private readonly ControlServer _server;
+    private readonly CloudflareTunnelManager _tunnel = new();
+    private readonly HttpClient _relayHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly ushort? _activeTunnelPort;
     private readonly UdpVideoSender _udpSender;
     private readonly IInputInjector _injector;
     private readonly SerialQueue _main = new("tabmon.session");
     private readonly SerialQueue _video = new("tabmon.video", ThreadPriority.Highest);
     private IServiceAdvertiser? _advertiser;
+    private int _relayGeneration;
     private bool _started;
 
     // Session-queue state.
@@ -190,9 +202,11 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         _udpSender = new UdpVideoSender(platform.ConfigureVideoSocket);
         var tunnelOn = !config.TunnelMode.IsOff;
         ushort? tunnelPort = tunnelOn ? config.TunnelPort ?? TunnelConfig.DefaultTunnelPort(config.Port) : null;
+        _activeTunnelPort = tunnelPort;
         _server = new ControlServer(
             config.Port, config.Pin, config.ServiceName, config.RemoteMode || tunnelOn, tunnelPort,
             config.PairedDevices, platform.ExtraInputFeatures);
+        _tunnel.StateChanged += OnTunnelStateChanged;
         _injector = platform.CreateInputInjector(config.Width, config.Height);
         _injector.TextInputFocused += () => _main.Post(() =>
         {
@@ -239,6 +253,11 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         _server.FatalError += message => _main.Post(() => ReportFatalError(message));
         // The control server starts first so the tablet can connect while the rest comes up.
         _server.Start();
+        if (_activeTunnelPort is { } wsPort)
+        {
+            // Only auto-replace a dropped Quick Tunnel when a fixed relay keeps the tablet's URL stable.
+            _tunnel.Start(_config.TunnelMode, wsPort, _config.TunnelToken, recoverQuickTunnel: _config.TunnelRelay is not null);
+        }
         if (_config.Advertise && _platform.CreateAdvertiser() is { } advertiser)
         {
             try
@@ -286,16 +305,19 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
         _started = false;
         _main.Send(() =>
         {
+            _relayGeneration++;
             _status = _status with
             {
                 Running = false, ClientIP = null, ActiveDeviceId = null, ActiveConnection = null, Transport = null,
                 TabletClipboard = null, SystemAudioActive = false, TabletMic = null, DisplayOnline = false,
                 InputState = InputState.Unavailable, InputLock = InputLockState.Unavailable,
+                TunnelState = new TunnelState.Stopped(),
             };
             EmitStatus();
             _advertiser?.Dispose();
             _advertiser = null;
         });
+        _tunnel.Stop();
         _server.Stop();
         _main.Send(() =>
         {
@@ -317,10 +339,83 @@ public sealed class HostSession : IControlServerDelegate, IDisposable
     public void Dispose()
     {
         Shutdown();
+        _tunnel.StateChanged -= OnTunnelStateChanged;
+        _tunnel.Dispose();
+        _relayHttp.Dispose();
         _server.Dispose();
         _udpSender.Dispose();
         _video.Dispose();
         _main.Dispose();
+    }
+
+    private void OnTunnelStateChanged(TunnelState state) => _main.Post(() =>
+    {
+        if (!_started) return;
+        _relayGeneration++;
+        if (state is TunnelState.Ready ready && _config.TunnelRelay is { } relay &&
+            TunnelRelayConfig.QuickTunnelHost(ready.Url) is not null)
+        {
+            _status = _status with { TunnelState = new TunnelState.Starting() };
+            EmitStatus();
+            _ = RegisterWithRelayAsync(relay, ready.Url, attempt: 1, _relayGeneration);
+            return;
+        }
+        if (state is TunnelState.Failed failed) Log.Error(failed.Message);
+        _status = _status with { TunnelState = state };
+        EmitStatus();
+    });
+
+    /// <summary>
+    /// Tells the relay Worker about the new Quick Tunnel so saved tablets keep the relay's fixed
+    /// wss:// address. Falls back to the raw URL during a long outage and keeps retrying.
+    /// </summary>
+    private async Task RegisterWithRelayAsync(TunnelRelayConfig relay, string quickTunnelUrl, int attempt, int generation)
+    {
+        while (true)
+        {
+            using var request = relay.BuildRegisterRequest(quickTunnelUrl);
+            if (request is null) return;
+            var statusCode = 0;
+            string? errorMessage = null;
+            try
+            {
+                using var response = await _relayHttp.SendAsync(request).ConfigureAwait(false);
+                statusCode = (int)response.StatusCode;
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+            {
+                errorMessage = e.Message;
+            }
+
+            var retryDelay = _main.Send(() =>
+            {
+                if (_relayGeneration != generation || !_status.Running) return TimeSpan.Zero;
+                if (statusCode == 200)
+                {
+                    Log.Info($"Relay remains active: {relay.Url} -> New Quick Tunnel registered.");
+                    _status = _status with { TunnelState = new TunnelState.Ready(relay.Url) };
+                    EmitStatus();
+                    return TimeSpan.Zero;
+                }
+                var reason = errorMessage ?? $"HTTP {statusCode}{(statusCode == 401 ? " (invalid relay token)" : "")}";
+                var retry = statusCode is 0 or 408 or 429 or (>= 500 and <= 599);
+                if (attempt < 4 && retry)
+                {
+                    Log.Warn($"Relay is unreachable ({reason}), retrying…");
+                    return TimeSpan.FromSeconds(attempt * 2);
+                }
+                if (_status.TunnelState is not TunnelState.Ready current || current.Url != quickTunnelUrl)
+                {
+                    Log.Error($"Relay failed ({reason}). Use this Quick Tunnel URL temporarily: {quickTunnelUrl}");
+                    _status = _status with { TunnelState = new TunnelState.Ready(quickTunnelUrl) };
+                    EmitStatus();
+                }
+                return retry ? TimeSpan.FromSeconds(30) : TimeSpan.Zero;
+            });
+            if (retryDelay == TimeSpan.Zero) return;
+            if (attempt < 4) attempt++;
+            await Task.Delay(retryDelay).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Forgets a remembered tablet and drops its live session.</summary>

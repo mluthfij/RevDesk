@@ -44,7 +44,7 @@ export default {
     const url = new URL(request.url);
     const route = env.ROUTE.get(env.ROUTE.idFromName("mac"));
 
-    if (url.pathname === "/_revdesk/register") {
+    if (url.pathname === "/_revdesk/register" || url.pathname === "/_tabmon/register") {
       if (request.method !== "POST") return text(405, "POST only");
       const auth = request.headers.get("authorization") || "";
       if (!env.REGISTER_TOKEN || !sameSecret(auth, "Bearer " + env.REGISTER_TOKEN)) return text(401, "bad token");
@@ -59,7 +59,7 @@ export default {
       return text(200, "registered");
     }
 
-    if (url.pathname === "/_revdesk/health") {
+    if (url.pathname === "/_revdesk/health" || url.pathname === "/_tabmon/health") {
       const host = await (await route.fetch("https://route/")).text();
       return text(200, host ? "ok: a tunnel is registered" : "ok: no tunnel registered yet");
     }

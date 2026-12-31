@@ -49,6 +49,9 @@ public sealed class CliOptions
           --pin NNNNNN         PIN tetap 6 digit (default: acak setiap start; dilarang saat tunnel aktif)
           --secret TEKS        kunci pairing >= 12 karakter (atau set env TABMON_SECRET agar tidak tampil di daftar proses)
           --remote             optimasi lintas jaringan/VPN (timeout 12 dtk, rate limit ketat, default 30 fps / 1000 kbps)
+          --tunnel             jalankan Cloudflare Quick Tunnel (wss:// ke 127.0.0.1:<tunnel-port>; tetap jika tunnel-relay.json tersedia)
+          --tunnel-name NAME   jalankan Cloudflare Named Tunnel dari ~/.cloudflared/config.yml
+          --tunnel-token-env   jalankan Cloudflare Named Tunnel memakai env CLOUDFLARED_TUNNEL_TOKEN
           --tunnel-url URL     URL wss:// dari cloudflared yang dijalankan terpisah (diteruskan ke 127.0.0.1:<tunnel-port>)
           --tunnel-port N      port WebSocket loopback untuk cloudflared (default: port + 1)
           --name TEKS          nama Bonjour (default: "TabMon @ <nama PC>")
@@ -129,6 +132,15 @@ public sealed class CliOptions
                     break;
                 case "--remote":
                     options.RemoteMode = true;
+                    break;
+                case "--tunnel":
+                    options.TunnelMode = new TunnelMode.Quick();
+                    break;
+                case "--tunnel-name":
+                    options.TunnelMode = new TunnelMode.NamedConfig(Value(argument));
+                    break;
+                case "--tunnel-token-env":
+                    options.TunnelMode = new TunnelMode.NamedToken();
                     break;
                 case "--tunnel-url":
                     var endpoint = TunnelConfig.ParseTunnelUrl(Value(argument)) ?? throw new CliException("--tunnel-url harus URL wss:// yang valid");
