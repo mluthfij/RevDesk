@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "RevDeskHost",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "RevDeskCore", targets: ["RevDeskCore"]),
         .library(name: "RevDeskHostLib", targets: ["RevDeskHostLib"]),
