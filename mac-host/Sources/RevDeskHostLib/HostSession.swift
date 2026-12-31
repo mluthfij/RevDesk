@@ -337,6 +337,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                 self.status.tunnelState = state
                 if case .failed(let message) = state { Log.error(message) }
                 self.emitStatus()
+                if case .ready = state { self.pushHostRoutes() }
             }
             // Only auto-replace a dropped Quick Tunnel when a fixed relay keeps the tablet's URL stable.
             tunnel.start(mode: config.tunnelMode, localPort: wsPort, token: config.tunnelToken,
@@ -580,6 +581,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
             self.status.usbState = state
             if case .failed(let message) = state { Log.error(message) }
             self.emitStatus()
+            if case .ready = state { self.pushHostRoutes() }
         }
         usbBridge.start(port: config.port, preferredSerial: config.usbSerial)
     }
@@ -806,8 +808,35 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
         videoPaused = false
         startRemoteAccess(request: request, sessionId: sessionId)
         startClipboard(request: request, sessionId: sessionId)
+        pushHostRoutes(sessionId: sessionId)
         ensureDisplay()
         startStreamingIfReady()
+    }
+
+    private func currentHostRoutes() -> [HostRoute] {
+        var routes: [HostRoute] = []
+        if case .ready = status.usbState {
+            routes.append(HostRoute(kind: .usb, host: "127.0.0.1", port: config.port))
+        }
+        for lan in NetworkInfo.lanAddresses().prefix(2) {
+            routes.append(HostRoute(kind: .lan, host: lan.address, port: config.port))
+        }
+        for vpn in NetworkInfo.vpnAddresses().prefix(2) {
+            routes.append(HostRoute(kind: .remote, host: vpn.address, port: config.port))
+        }
+        if case .ready(let wssUrl) = status.tunnelState,
+           wssUrl.hasPrefix("wss://"),
+           let endpoint = TunnelConfig.parseTunnelUrl(wssUrl), endpoint.secure {
+            routes.append(HostRoute(kind: .wss, host: endpoint.urlString, port: endpoint.port))
+        }
+        return routes
+    }
+
+    private func pushHostRoutes(sessionId: UInt64? = nil) {
+        guard let targetSessionId = sessionId ?? client?.sessionId else { return }
+        let routes = currentHostRoutes()
+        guard !routes.isEmpty else { return }
+        server.sendHostRoutes(routes, sessionId: targetSessionId)
     }
 
     private func endClientSession(sessionId: UInt64) {
@@ -1357,6 +1386,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                     Log.info("Relay remains active: \(relay.url) -> New Quick Tunnel registered.")
                     self.status.tunnelState = .ready(url: relay.url)
                     self.emitStatus()
+                    self.pushHostRoutes()
                     return
                 }
                 let reason = error?.localizedDescription ?? "HTTP \(status)\(status == 401 ? " (invalid relay token, rerun cloudflare-relay/deploy.sh)" : "")"
@@ -1372,6 +1402,7 @@ public final class HostSession: ControlServerDelegate, @unchecked Sendable {
                     Log.error("Relay failed (\(reason)). Use this Quick Tunnel URL temporarily: \(quickTunnelUrl)")
                     self.status.tunnelState = .ready(url: quickTunnelUrl)
                     self.emitStatus()
+                    self.pushHostRoutes()
                 }
                 if retry {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in

@@ -137,6 +137,9 @@ public enum ControlMessageType: UInt8, Sendable {
     /// Tablet → host: what the tablet copied, for the Mac's clipboard (ClipboardDataPayload). Only after
     /// `clipboardStatus` said the Mac takes it: older hosts drop the connection on an unknown type.
     case clipboardData = 0x2E
+    /// Host → tablet: the live routes (USB/LAN/VPN/WSS) this host is currently reachable on
+    /// (HostRoutesPayload). Only to tablets that declared `ClientCapabilitiesExt.hostRoutes`.
+    case hostRoutes = 0x2F
 }
 
 /// Optional trailing HELLO byte: what the tablet can do besides showing video. Hosts that predate
@@ -173,6 +176,8 @@ public struct ClientCapabilitiesExt: OptionSet, Equatable, Sendable {
     public static let remoteAccess = ClientCapabilitiesExt(rawValue: 1 << 1)
     /// The tablet can send what it copied to the Mac's clipboard (`clipboardStatus` / `clipboardData`).
     public static let clipboard = ClientCapabilitiesExt(rawValue: 1 << 2)
+    /// The tablet accepts live multi-route updates (`hostRoutes`) so pairing on one route enables all.
+    public static let hostRoutes = ClientCapabilitiesExt(rawValue: 1 << 3)
 }
 
 /// Which of the tablet's cameras to stream.
@@ -1677,6 +1682,103 @@ public enum PairingCrypto {
         var diff: UInt8 = 0
         for i in 0..<expected.count { diff |= expected[i] ^ given[i] }
         return diff == 0
+    }
+}
+
+/// A single reachable endpoint advertised by the host after authentication (`hostRoutes`).
+public struct HostRoute: Equatable, Sendable {
+    public enum Kind: UInt8, Sendable {
+        case lan = 0
+        case remote = 1
+        case wss = 2
+        case usb = 3
+    }
+
+    public let kind: Kind
+    public let host: String
+    public let port: UInt16
+
+    public init(kind: Kind, host: String, port: UInt16) {
+        self.kind = kind
+        self.host = AddressClassifier.normalizeHost(host)
+        self.port = port
+    }
+}
+
+/// `[count:u8]` followed by `count` entries of `[kind:u8][port:u16][hostLen:u16][host UTF-8]`.
+public struct HostRoutesPayload: Equatable, Sendable {
+    public static let maxRoutes = 16
+    public static let maxHostBytes = 512
+
+    public let routes: [HostRoute]
+
+    public init(routes: [HostRoute]) {
+        self.routes = Array(routes.prefix(Self.maxRoutes))
+    }
+
+    public func encode() -> Data {
+        var valid: [(HostRoute, Data)] = []
+        for route in routes {
+            let host = AddressClassifier.normalizeHost(route.host)
+            guard !host.isEmpty, route.port >= 1,
+                  !host.contains("\r"), !host.contains("\n")
+            else { continue }
+            if route.kind == .wss {
+                guard let endpoint = TunnelConfig.parseTunnelUrl(host), endpoint.secure else { continue }
+            } else if route.kind == .usb {
+                guard AddressClassifier.isLoopbackHost(host) else { continue }
+            }
+            let hostData = Data(host.utf8)
+            guard hostData.count <= Self.maxHostBytes else { continue }
+            valid.append((HostRoute(kind: route.kind, host: host, port: route.port), hostData))
+            if valid.count >= Self.maxRoutes { break }
+        }
+        var w = ByteWriter(capacity: valid.count * 16 + 1)
+        w.u8(UInt8(valid.count))
+        for (route, hostData) in valid {
+            w.u8(route.kind.rawValue)
+            w.u16(route.port)
+            w.u16(UInt16(hostData.count))
+            w.bytes(hostData)
+        }
+        return w.data
+    }
+
+    public static func decode(_ data: Data) throws -> HostRoutesPayload {
+        var r = ByteReader(data)
+        let count = Int(try r.u8())
+        guard count <= maxRoutes else { throw ProtocolError.invalidValue("hostRoutes count=\(count)") }
+        var out: [HostRoute] = []
+        for _ in 0..<count {
+            let rawKind = try r.u8()
+            guard let kind = HostRoute.Kind(rawValue: rawKind) else {
+                throw ProtocolError.invalidValue("hostRoutes kind=\(rawKind)")
+            }
+            let port = try r.u16()
+            let hostLen = Int(try r.u16())
+            guard port >= 1, hostLen >= 1, hostLen <= maxHostBytes else {
+                throw ProtocolError.invalidValue("hostRoutes entry")
+            }
+            let hostBytes = try r.bytes(hostLen)
+            guard let rawHost = String(data: hostBytes, encoding: .utf8) else {
+                throw ProtocolError.invalidValue("hostRoutes utf8")
+            }
+            let host = AddressClassifier.normalizeHost(rawHost)
+            guard !host.isEmpty, !host.contains("\r"), !host.contains("\n") else {
+                throw ProtocolError.invalidValue("hostRoutes host")
+            }
+            if kind == .wss {
+                guard let endpoint = TunnelConfig.parseTunnelUrl(host), endpoint.secure else {
+                    throw ProtocolError.invalidValue("hostRoutes wss")
+                }
+            } else if kind == .usb {
+                guard AddressClassifier.isLoopbackHost(host) else {
+                    throw ProtocolError.invalidValue("hostRoutes usb")
+                }
+            }
+            out.append(HostRoute(kind: kind, host: host, port: port))
+        }
+        return HostRoutesPayload(routes: out)
     }
 }
 

@@ -849,7 +849,9 @@ final class PopoverViewController: NSViewController {
         autoApproveSwitch.state = snapshot.autoApproveDevices ? .on : .off
         devicesCount.stringValue = "\(snapshot.pairedDevices.count)/\(PairedDeviceStore.maxDevices)"
         let online = snapshot.host.activeDeviceId
-        let key = snapshot.pairedDevices.map { "\($0.id)|\($0.name)|\($0.lastConnection ?? "")" }.joined(separator: ",")
+        let key = snapshot.pairedDevices.map {
+            "\($0.id)|\($0.name)|\($0.lastConnection ?? "")|\(($0.knownConnections ?? []).joined(separator: "/"))"
+        }.joined(separator: ",")
             + "#\(online ?? "")|\(snapshot.host.activeConnection ?? "")|\(snapshot.host.transport.map { "\($0)" } ?? "")"
         guard key != renderedDevicesKey else { return }
         renderedDevicesKey = key
@@ -899,6 +901,9 @@ final class PopoverViewController: NSViewController {
         var detailText = "Saved \(date)"
         if let connection, !connection.isEmpty {
             detailText += online ? " · via \(connection)" : " · last used \(connection)"
+        }
+        if let known = device.knownConnections, known.count > 1 {
+            detailText += " · routes: \(known.joined(separator: ", "))"
         }
         let detail = NSTextField(labelWithString: detailText)
         detail.font = .systemFont(ofSize: 10.5)

@@ -175,14 +175,18 @@ public struct PairedDevice: Codable, Equatable, Sendable {
     public var lastSeen: Date?
     /// "USB", "LAN", "VPN", "WSS" + transport, e.g. "USB · TCP".
     public var lastConnection: String?
+    /// Distinct route kinds this device has successfully used (e.g. ["USB", "LAN", "WSS"]).
+    public var knownConnections: [String]?
 
-    public init(id: String, name: String, key: String, approvedAt: Date, lastSeen: Date? = nil, lastConnection: String? = nil) {
+    public init(id: String, name: String, key: String, approvedAt: Date, lastSeen: Date? = nil,
+                lastConnection: String? = nil, knownConnections: [String]? = nil) {
         self.id = id
         self.name = name
         self.key = key
         self.approvedAt = approvedAt
         self.lastSeen = lastSeen
         self.lastConnection = lastConnection
+        self.knownConnections = knownConnections
     }
 }
 
@@ -245,8 +249,11 @@ public final class PairedDeviceStore: @unchecked Sendable {
     public func remember(deviceId: Data, name: String, key: Data, now: Date = Date()) {
         let id = DevicePairing.hex(deviceId)
         lock.withLock {
+            let existing = model.devices.first { $0.id == id }
             model.devices.removeAll { $0.id == id }
-            model.devices.append(PairedDevice(id: id, name: name, key: key.base64EncodedString(), approvedAt: now, lastSeen: now))
+            model.devices.append(PairedDevice(
+                id: id, name: name, key: key.base64EncodedString(), approvedAt: now, lastSeen: now,
+                lastConnection: existing?.lastConnection, knownConnections: existing?.knownConnections))
             while model.devices.count > Self.maxDevices {
                 let oldest = model.devices.enumerated().min {
                     ($0.element.lastSeen ?? $0.element.approvedAt) < ($1.element.lastSeen ?? $1.element.approvedAt)
@@ -257,12 +264,22 @@ public final class PairedDeviceStore: @unchecked Sendable {
         save()
     }
 
+    private static let connectionOrder = ["USB", "LAN", "VPN", "WSS", "Internet"]
+
     public func markSeen(deviceId: Data, connection: String, now: Date = Date()) {
         let id = DevicePairing.hex(deviceId)
         lock.withLock {
             guard let i = model.devices.firstIndex(where: { $0.id == id }) else { return }
             model.devices[i].lastSeen = now
             model.devices[i].lastConnection = connection
+            let kind = connection.split(separator: "·", maxSplits: 1).first?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !kind.isEmpty {
+                var known = Set(model.devices[i].knownConnections ?? [])
+                known.insert(kind)
+                model.devices[i].knownConnections = Self.connectionOrder.filter { known.contains($0) }
+                    + known.subtracting(Self.connectionOrder).sorted()
+            }
         }
         save()
     }

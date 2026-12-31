@@ -96,4 +96,37 @@ final class DevicePairingTests: XCTestCase {
         XCTAssertEqual(store.devices.count, PairedDeviceStore.maxDevices)
         XCTAssertNil(store.key(for: Data(repeating: 0, count: 16)))
     }
+
+    func testKnownConnectionsTracksMultipleRoutesAndPreservesOnRekey() {
+        let store = PairedDeviceStore(url: nil)
+        store.remember(deviceId: deviceId, name: "SM-T285", key: Data(repeating: 1, count: 32))
+        store.markSeen(deviceId: deviceId, connection: "WSS · TCP")
+        store.markSeen(deviceId: deviceId, connection: "LAN · UDP")
+        store.markSeen(deviceId: deviceId, connection: "USB · TCP")
+        store.markSeen(deviceId: deviceId, connection: "LAN · TCP")
+        XCTAssertEqual(store.devices[0].knownConnections, ["USB", "LAN", "WSS"])
+        store.remember(deviceId: deviceId, name: "SM-T285", key: Data(repeating: 2, count: 32))
+        XCTAssertEqual(store.devices[0].knownConnections, ["USB", "LAN", "WSS"])
+        XCTAssertEqual(store.devices[0].lastConnection, "LAN · TCP")
+    }
+
+    func testHostRoutesPayloadRoundTripAndValidation() throws {
+        let routes = [
+            HostRoute(kind: .usb, host: "127.0.0.1", port: 47_910),
+            HostRoute(kind: .lan, host: "192.168.1.42", port: 47_910),
+            HostRoute(kind: .remote, host: "100.70.1.2", port: 47_910),
+            HostRoute(kind: .wss, host: "wss://relay.example.workers.dev/", port: 443),
+        ]
+        let encoded = HostRoutesPayload(routes: routes).encode()
+        let decoded = try HostRoutesPayload.decode(encoded)
+        XCTAssertEqual(decoded.routes, routes)
+
+        // Encoder drops insecure ws:// and non-loopback USB entries.
+        let filtered = HostRoutesPayload(routes: [
+            HostRoute(kind: .wss, host: "ws://insecure.example.com/", port: 80),
+            HostRoute(kind: .usb, host: "192.168.1.42", port: 47_910),
+            HostRoute(kind: .lan, host: "192.168.1.42", port: 47_910),
+        ]).encode()
+        XCTAssertEqual(try HostRoutesPayload.decode(filtered).routes.count, 1)
+    }
 }
