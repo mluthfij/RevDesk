@@ -1,4 +1,4 @@
-# Pushing a tag vX.Y.Z builds the Mac, Windows and Android release assets.
+# Pushing a tag vX.Y.Z builds the Mac, Windows, Android and iOS release assets.
 name: Release
 
 on:
@@ -161,9 +161,38 @@ jobs:
             RevDesk-Windows-x64-*.zip
             RevDesk-Windows-x64-Setup-*.exe
 
+  ios:
+    name: iOS / iPadOS (unsigned IPA)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: ClientKit tests
+        working-directory: ios-app/TabMonClientKit
+        run: swift test
+      - name: Build and package unsigned IPA
+        working-directory: ios-app
+        run: |
+          version="${TAG#v}"
+          xcodebuild -project TabMon.xcodeproj -scheme TabMon -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData \
+            MARKETING_VERSION="$version" build CODE_SIGNING_ALLOWED=NO
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/TabMon.app build/ipa/Payload/RevDesk.app
+          (cd build/ipa && zip -qry "../../RevDesk-iOS-${version}-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: RevDesk-iOS-*-unsigned.ipa
+
   publish:
     name: GitHub release
-    needs: [mac, android, windows]
+    needs: [mac, android, windows, ios]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

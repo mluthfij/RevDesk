@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_revdesk._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>RevDesk finds computers running RevDesk on this network and receives their screen.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>The camera is used to scan pairing QR codes from your computer and for RevDesk Camera when requested.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The microphone is sent to your computer as RevDesk Mic when requested.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>UIRequiresFullScreen</key>
+	<false/>
+</dict>
+</plist>

@@ -76,3 +76,31 @@ jobs:
             android-app/build/RevDesk-SM-T285.apk
             android-app/build/inputd/revdesk-inputd
           retention-days: 7
+
+  ios:
+    name: iOS / iPadOS (tests + unsigned build)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: ClientKit tests
+        working-directory: ios-app/TabMonClientKit
+        run: swift test
+      - name: Build iOS device (unsigned)
+        working-directory: ios-app
+        run: |
+          xcodebuild -project TabMon.xcodeproj -scheme TabMon -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData \
+            build CODE_SIGNING_ALLOWED=NO
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/TabMon.app build/ipa/Payload/RevDesk.app
+          (cd build/ipa && zip -qry ../../RevDesk-iOS-unsigned.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RevDesk-iOS
+          path: RevDesk-iOS-unsigned.ipa
+          retention-days: 7
