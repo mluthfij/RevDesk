@@ -83,6 +83,12 @@ public final class ControlClient {
          */
         default void onClipboardStatus(boolean fromTablet) {}
 
+        /**
+         * Live reachable routes (USB/LAN/VPN/WSS) advertised by the host, on the reader thread.
+         * Only with setHostRoutesSupported(true).
+         */
+        default void onHostRoutes(List<Protocol.HostRoute> routes) {}
+
         void onVideoConfig(Protocol.VideoConfig config);
 
         /**
@@ -134,6 +140,7 @@ public final class ControlClient {
     private volatile boolean cameraSupported;
     private volatile boolean remoteAccessSupported;
     private volatile boolean clipboardSupported;
+    private volatile boolean hostRoutesSupported;
     private static final int MAX_QUEUED_CAMERA_FRAMES = 4;
     private static final int MAX_QUEUED_MIC_FRAMES = 10;
 
@@ -345,6 +352,11 @@ public final class ControlClient {
         clipboardSupported = supported;
     }
 
+    /** Declare CAPX_HOST_ROUTES (only together with remembered pairing). Before connect(). */
+    public void setHostRoutesSupported(boolean supported) {
+        hostRoutesSupported = supported;
+    }
+
     /**
      * A Protocol.encodeClipboardText payload for the Mac's clipboard. False when there is no session
      * that declared CAPX_CLIPBOARD; the caller sends only after onClipboardStatus(true).
@@ -432,6 +444,7 @@ public final class ControlClient {
         private final boolean cameraCap = cameraSupported && pairingKeys != null;
         final boolean remoteCap = remoteAccessSupported && pairingKeys != null;
         final boolean clipboardCap = clipboardSupported && pairingKeys != null;
+        final boolean hostRoutesCap = hostRoutesSupported && pairingKeys != null;
         private final Listener listener;
 
         private final Thread reader;
@@ -636,7 +649,8 @@ public final class ControlClient {
             if (keys != null) {
                 hello = DevicePairing.appendIdentity(hello, keys.deviceId(), keys.deviceName());
                 int ext = (cameraCap ? Protocol.CAPX_CAMERA : 0) | (remoteCap ? Protocol.CAPX_REMOTE_ACCESS : 0)
-                        | (clipboardCap ? Protocol.CAPX_CLIPBOARD : 0);
+                        | (clipboardCap ? Protocol.CAPX_CLIPBOARD : 0)
+                        | (hostRoutesCap ? Protocol.CAPX_HOST_ROUTES : 0);
                 if (ext != 0) {
                     hello = java.util.Arrays.copyOf(hello, hello.length + 1);
                     hello[hello.length - 1] = (byte) ext;
@@ -797,6 +811,10 @@ public final class ControlClient {
                 case Protocol.MSG_CLIPBOARD_STATUS:
                     boolean fromTablet = Protocol.decodeClipboardStatus(payload, length);
                     if (!stopped && clipboardCap) listener.onClipboardStatus(fromTablet);
+                    return true;
+                case Protocol.MSG_HOST_ROUTES:
+                    List<Protocol.HostRoute> hostRoutes = Protocol.decodeHostRoutes(payload, length);
+                    if (!stopped && hostRoutesCap) listener.onHostRoutes(hostRoutes);
                     return true;
                 case Protocol.MSG_DISCONNECT:
                     throw new EOFException("host stopped");

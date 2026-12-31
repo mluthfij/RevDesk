@@ -179,6 +179,75 @@ public final class PairedMacsStore {
         return out;
     }
 
+    private static int routeRank(ControlClient.Route r) {
+        if (r.endpoint.useWebSocket) return 3;
+        if (Protocol.isLoopbackHost(r.endpoint.host)) return 0;
+        return r.remote ? 2 : 1;
+    }
+
+    public static String routeKindOf(ControlClient.Route r) {
+        return kindOf(r.endpoint, r.remote);
+    }
+
+    /**
+     * Merges newly learned or working routes into an existing encoded route list, deduped by
+     * normalized endpoint and ordered fastest-first (USB, LAN, VPN, WSS). When
+     * {@code replaceMatchingModes} is true, stale entries for any mode present in {@code incoming}
+     * (e.g. an old DHCP LAN IP) are replaced while untouched modes (e.g. a saved WSS URL) are kept.
+     */
+    public static String mergeRoutes(String existingText, List<ControlClient.Route> incoming,
+            boolean replaceMatchingModes) {
+        List<ControlClient.Route> existing = decodeRoutes(existingText);
+        List<ControlClient.Route> merged = new ArrayList<>();
+        if (replaceMatchingModes && incoming != null && !incoming.isEmpty()) {
+            java.util.Set<Integer> replacedRanks = new java.util.HashSet<>();
+            for (ControlClient.Route r : incoming) replacedRanks.add(routeRank(r));
+            for (ControlClient.Route r : existing) {
+                if (!replacedRanks.contains(routeRank(r))) merged.add(r);
+            }
+        } else {
+            merged.addAll(existing);
+        }
+        if (incoming != null) {
+            for (ControlClient.Route r : incoming) {
+                boolean dup = false;
+                for (int i = 0; i < merged.size(); i++) {
+                    ControlClient.Route m = merged.get(i);
+                    if (m.endpoint.displayHost().equals(r.endpoint.displayHost()) && m.endpoint.port == r.endpoint.port) {
+                        merged.set(i, r);
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) merged.add(r);
+            }
+        }
+        Collections.sort(merged, new Comparator<ControlClient.Route>() {
+            @Override
+            public int compare(ControlClient.Route a, ControlClient.Route b) {
+                return Integer.compare(routeRank(a), routeRank(b));
+            }
+        });
+        return encodeRoutes(merged);
+    }
+
+    /** Distinct route kinds known for this Mac, ordered fastest-first (USB, LAN, VPN, WSS). */
+    public static List<String> routeKinds(Entry entry) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        if (entry != null) {
+            if (!entry.lastKind.isEmpty()) seen.add(entry.lastKind);
+            for (ControlClient.Route r : decodeRoutes(entry.routes)) {
+                String kind = routeKindOf(r);
+                if (!kind.isEmpty()) seen.add(kind);
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (String kind : new String[] {"USB", "LAN", "VPN", "WSS"}) {
+            if (seen.contains(kind)) out.add(kind);
+        }
+        return out;
+    }
+
     /**
      * Routes to try for a saved Mac: {@code first} (e.g. where Bonjour found it, or the last route
      * that worked) and then every other remembered route, without duplicates.

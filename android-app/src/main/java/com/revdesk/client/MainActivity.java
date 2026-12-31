@@ -244,6 +244,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private PairedMacsStore.Entry pairedTarget;
     /** LAN paired Mac this stream belongs to: if the link drops, look for it over Bonjour again. */
     private PairedMacsStore.Entry pairedSession;
+    /** Pairing id of the Mac currently authenticated on this stream (for live hostRoutes updates). */
+    private volatile String activePairedHostId;
     /** How long Connect waits for the Mac to show up over Bonjour before trying its saved address. */
     private static final long PAIRED_DISCOVERY_WAIT_MS = 3_000;
     private final Runnable pairedFallback = new Runnable() {
@@ -495,6 +497,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         control.setCameraSupported(getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY));
         control.setRemoteAccessSupported(true);
         control.setClipboardSupported(true);
+        control.setHostRoutesSupported(true);
         macClipboard = new MacClipboard(this, control);
         receiver = new UdpVideoReceiver(PRIORITIES);
         decoder = new H264DecoderRenderer(this);
@@ -1527,8 +1530,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
             TextView detail = new TextView(this);
             String endpoint = HostDirectory.endpointSummary(entry.lastHost, entry.lastPort, entry.lastKind);
+            List<String> kinds = PairedMacsStore.routeKinds(entry);
+            String routesSuffix = kinds.size() > 1 ? " · " + TextUtils.join(" / ", kinds) : "";
             String meta = "Paired " + date.format(new Date(entry.pairedAtMs))
-                    + (endpoint.isEmpty() ? "" : " · " + endpoint);
+                    + (endpoint.isEmpty() ? "" : " · " + endpoint) + routesSuffix;
             detail.setText(meta);
             detail.setTextSize(11.5f);
             detail.setTextColor(0xFFA3A3A3);
@@ -2044,6 +2049,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 });
             }
             if (status == DevicePairing.STATUS_NOT_SAVED) return;
+            activePairedHostId = idHex;
             ui.post(new Runnable() {
                 @Override
                 public void run() {
@@ -2053,9 +2059,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     ControlClient.Route used = control.currentRoute();
                     Protocol.Endpoint ep = used != null ? used.endpoint : r.endpoint;
                     boolean remote = used != null ? used.remote : r.remoteMode;
+                    boolean tcp = used != null ? used.tcp : r.tcp;
                     PairedMacsStore.Entry updated = e.withLastEndpoint(ep.displayHost(), ep.port,
                             PairedMacsStore.kindOf(ep, remote), remote, System.currentTimeMillis());
-                    if (sessionRoutes != null) updated = updated.withRoutes(PairedMacsStore.encodeRoutes(sessionRoutes));
+                    String mergedRoutes = e.routes;
+                    if (sessionRoutes != null) {
+                        mergedRoutes = PairedMacsStore.mergeRoutes(mergedRoutes, sessionRoutes, false);
+                    }
+                    mergedRoutes = PairedMacsStore.mergeRoutes(mergedRoutes,
+                            java.util.Collections.singletonList(new ControlClient.Route(ep, tcp, remote)), false);
+                    updated = updated.withRoutes(mergedRoutes);
                     if (hostName != null && !hostName.isEmpty()) updated = updated.withName(hostName);
                     pairedMacs = PairedMacsStore.upsert(pairedMacs, updated);
                     savePairedMacs();
@@ -2499,6 +2512,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         remotePanel.onSessionEnded();
         pairedTarget = null;
         pairedSession = null;
+        activePairedHostId = null;
         ui.removeCallbacks(pairedFallback);
         closeKeyboardBar();
         stopTouch(); // releases anything held on the Mac before DISCONNECT goes out
@@ -3530,6 +3544,34 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void run() {
                 macClipboard.onStatus(fromTablet);
+            }
+        });
+    }
+
+    @Override
+    public void onHostRoutes(final List<Protocol.HostRoute> advertised) {
+        final String hostIdHex = activePairedHostId;
+        if (hostIdHex == null || advertised == null || advertised.isEmpty()) return;
+        final List<ControlClient.Route> incoming = new ArrayList<>();
+        for (Protocol.HostRoute hr : advertised) {
+            Protocol.Endpoint ep = Protocol.parseEndpoint(hr.host, hr.port);
+            if (ep == null) continue;
+            boolean usb = hr.kind == Protocol.ROUTE_USB;
+            boolean remote = hr.kind == Protocol.ROUTE_REMOTE || hr.kind == Protocol.ROUTE_WSS;
+            incoming.add(new ControlClient.Route(ep, usb || remote, remote));
+        }
+        if (incoming.isEmpty()) return;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!streaming || !hostIdHex.equals(activePairedHostId)) return;
+                PairedMacsStore.Entry e = PairedMacsStore.find(pairedMacs, hostIdHex);
+                if (e == null) return;
+                String merged = PairedMacsStore.mergeRoutes(e.routes, incoming, true);
+                if (merged.equals(e.routes)) return;
+                pairedMacs = PairedMacsStore.upsert(pairedMacs, e.withRoutes(merged));
+                savePairedMacs();
+                refreshHostViews();
             }
         });
     }

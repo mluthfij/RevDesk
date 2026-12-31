@@ -266,6 +266,14 @@ final class ControlServer {
         }
     }
 
+    /// Advertises all live routes (USB/LAN/VPN/WSS) to a tablet that declared `.hostRoutes`.
+    func sendHostRoutes(_ routes: [HostRoute], sessionId: UInt64) {
+        queue.async { [self] in
+            guard let active, active.sessionId == sessionId, active.capabilitiesExt.contains(.hostRoutes) else { return }
+            send(ControlFrame(type: .hostRoutes, payload: HostRoutesPayload(routes: routes).encode()), to: active)
+        }
+    }
+
     /// Tells the tablet whether the Mac's own keyboard and trackpad are locked (only tablets
     /// declaring CAP_INPUT_LOCK: older ones reject unknown message types).
     func sendInputLockStatus(_ state: InputLockState, reason: InputLockReason, sessionId: UInt64) {
@@ -446,16 +454,24 @@ final class ControlServer {
                 Log.warn("The \(client.ip) tablet is temporarily blocked (too many wrong keys).")
                 return fail(client, .rateLimited)
             }
-            // Another live tablet keeps the slot. The same address reconnecting (Wi-Fi blip, app
-            // restart) may take over at once; it still has to prove the secret.
-            if let active, active !== client, active.ip != client.ip,
+            let identity = (pairing != nil && hello.capabilities.contains(.pairing))
+                ? HelloIdentity.decode(helloPayload: frame.payload) : nil
+            let sameKnownDevice: Bool = {
+                guard let identity, let pairing, let active, let activeId = active.deviceIdHex,
+                      activeId == DevicePairing.hex(identity.deviceId),
+                      pairing.key(for: identity.deviceId) != nil
+                else { return false }
+                return true
+            }()
+            // Another live tablet keeps the slot. The same address or the same known paired device
+            // switching routes (LAN ↔ WSS ↔ USB) may proceed to authentication; the existing session
+            // stays live until the new proof succeeds.
+            if let active, active !== client, active.ip != client.ip, !sameKnownDevice,
                Self.now() &- active.lastInboundNs < activePolicy.staleAfterNs {
                 Log.warn("Rejecting \(client.ip) : active tablet already exists (\(active.ip)).")
                 return fail(client, .busy)
             }
             let nonce = PairingCrypto.generateNonce32()
-            let identity = (pairing != nil && hello.capabilities.contains(.pairing))
-                ? HelloIdentity.decode(helloPayload: frame.payload) : nil
             client.state = .awaitingProof(
                 nonce: nonce,
                 request: ClientRequest(hello: hello, host: client.host, ip: client.ip, viaTunnel: client.isWebSocket,

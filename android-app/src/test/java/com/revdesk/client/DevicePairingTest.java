@@ -17,6 +17,8 @@ public final class DevicePairingTest {
         kindOfEndpoints();
         discoveredMacMatching();
         rememberedRoutes();
+        mergeRoutesAndKinds();
+        hostRoutesDecodeAndValidation();
         System.out.println("OK: " + passed + " device pairing tests passed");
     }
 
@@ -146,6 +148,98 @@ public final class DevicePairingTest {
         old = old.substring(0, old.lastIndexOf('\t')) + "\n";
         check(PairedMacsStore.parse(old).size() == 1 && PairedMacsStore.parse(old).get(0).routes.isEmpty(), "old format");
         ok("remembered routes for saved Macs");
+    }
+
+    private static void mergeRoutesAndKinds() {
+        ControlClient.Route lanOld = new ControlClient.Route(Protocol.parseEndpoint("192.168.1.42", 47910), false, false);
+        ControlClient.Route lanNew = new ControlClient.Route(Protocol.parseEndpoint("192.168.1.99", 47910), false, false);
+        ControlClient.Route usb = new ControlClient.Route(Protocol.parseEndpoint("127.0.0.1", 47910), true, false);
+        ControlClient.Route wss = new ControlClient.Route(Protocol.parseEndpoint("wss://relay.example.workers.dev/", 443), true, true);
+
+        // Pair on LAN, then learn WSS and USB: all three stay known and ordered USB -> LAN -> WSS.
+        String merged = PairedMacsStore.mergeRoutes("", java.util.Collections.singletonList(lanOld), false);
+        merged = PairedMacsStore.mergeRoutes(merged, java.util.Arrays.asList(wss, usb), true);
+        List<ControlClient.Route> decoded = PairedMacsStore.decodeRoutes(merged);
+        check(decoded.size() == 3
+                && "127.0.0.1".equals(decoded.get(0).endpoint.host)
+                && "192.168.1.42".equals(decoded.get(1).endpoint.host)
+                && decoded.get(2).endpoint.useWebSocket, "ordered USB -> LAN -> WSS");
+
+        // Host moves to a new DHCP LAN IP with tunnel temporarily off: LAN updates, WSS & USB survive.
+        merged = PairedMacsStore.mergeRoutes(merged, java.util.Collections.singletonList(lanNew), true);
+        decoded = PairedMacsStore.decodeRoutes(merged);
+        check(decoded.size() == 3
+                && "127.0.0.1".equals(decoded.get(0).endpoint.host)
+                && "192.168.1.99".equals(decoded.get(1).endpoint.host)
+                && decoded.get(2).endpoint.useWebSocket, "DHCP LAN replaced while WSS and USB stay");
+
+        PairedMacsStore.Entry e = new PairedMacsStore.Entry(DevicePairing.hex(seq(3)), "Mac",
+                DevicePairing.hex(new byte[32]), 1, 1, "192.168.1.99", 47910, "LAN", false, merged);
+        check(java.util.Arrays.asList("USB", "LAN", "WSS").equals(PairedMacsStore.routeKinds(e)), "routeKinds summary");
+        ok("mergeRoutes preserves WSS/USB and replaces stale LAN DHCP");
+    }
+
+    private static void hostRoutesDecodeAndValidation() {
+        byte[] usbHost = "127.0.0.1".getBytes(StandardCharsets.UTF_8);
+        byte[] lanHost = "192.168.1.42".getBytes(StandardCharsets.UTF_8);
+        byte[] wssHost = "wss://relay.example.workers.dev/".getBytes(StandardCharsets.UTF_8);
+        byte[] buf = new byte[1 + 5 + usbHost.length + 5 + lanHost.length + 5 + wssHost.length];
+        int pos = 0;
+        buf[pos++] = 3;
+        buf[pos++] = Protocol.ROUTE_USB;
+        Protocol.putU16(buf, pos, 47910); pos += 2;
+        Protocol.putU16(buf, pos, usbHost.length); pos += 2;
+        System.arraycopy(usbHost, 0, buf, pos, usbHost.length); pos += usbHost.length;
+        buf[pos++] = Protocol.ROUTE_LAN;
+        Protocol.putU16(buf, pos, 47910); pos += 2;
+        Protocol.putU16(buf, pos, lanHost.length); pos += 2;
+        System.arraycopy(lanHost, 0, buf, pos, lanHost.length); pos += lanHost.length;
+        buf[pos++] = Protocol.ROUTE_WSS;
+        Protocol.putU16(buf, pos, 443); pos += 2;
+        Protocol.putU16(buf, pos, wssHost.length); pos += 2;
+        System.arraycopy(wssHost, 0, buf, pos, wssHost.length); pos += wssHost.length;
+        try {
+            List<Protocol.HostRoute> routes = Protocol.decodeHostRoutes(buf, pos);
+            check(routes.size() == 3
+                    && routes.get(0).kind == Protocol.ROUTE_USB
+                    && routes.get(1).kind == Protocol.ROUTE_LAN
+                    && routes.get(2).kind == Protocol.ROUTE_WSS, "decoded 3 routes");
+        } catch (Protocol.WireFormatException ex) {
+            throw new AssertionError("unexpected decode error", ex);
+        }
+
+        // Reject insecure ws:// in MSG_HOST_ROUTES.
+        byte[] badWss = "ws://evil.example.com/".getBytes(StandardCharsets.UTF_8);
+        byte[] badBuf = new byte[1 + 5 + badWss.length];
+        badBuf[0] = 1;
+        badBuf[1] = Protocol.ROUTE_WSS;
+        Protocol.putU16(badBuf, 2, 80);
+        Protocol.putU16(badBuf, 4, badWss.length);
+        System.arraycopy(badWss, 0, badBuf, 6, badWss.length);
+        boolean rejected = false;
+        try {
+            Protocol.decodeHostRoutes(badBuf, badBuf.length);
+        } catch (Protocol.WireFormatException ex) {
+            rejected = true;
+        }
+        check(rejected, "ws:// rejected");
+
+        // Reject non-loopback USB in MSG_HOST_ROUTES.
+        byte[] badUsb = "192.168.1.42".getBytes(StandardCharsets.UTF_8);
+        byte[] badUsbBuf = new byte[1 + 5 + badUsb.length];
+        badUsbBuf[0] = 1;
+        badUsbBuf[1] = Protocol.ROUTE_USB;
+        Protocol.putU16(badUsbBuf, 2, 47910);
+        Protocol.putU16(badUsbBuf, 4, badUsb.length);
+        System.arraycopy(badUsb, 0, badUsbBuf, 6, badUsb.length);
+        rejected = false;
+        try {
+            Protocol.decodeHostRoutes(badUsbBuf, badUsbBuf.length);
+        } catch (Protocol.WireFormatException ex) {
+            rejected = true;
+        }
+        check(rejected, "non-loopback usb rejected");
+        ok("MSG_HOST_ROUTES decode and validation");
     }
 
     private static void check(boolean condition, String what) {

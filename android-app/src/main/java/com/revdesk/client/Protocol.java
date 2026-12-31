@@ -123,8 +123,10 @@ public final class Protocol {
     public static final int MSG_CLIPBOARD_STATUS = 0x2D;
     /** Tablet → host: [kind:1][content], what the tablet copied. Only after CLIPBOARD_STATUS said the Mac takes it. */
     public static final int MSG_CLIPBOARD_DATA = 0x2E;
+    /** Host → tablet: live reachable routes (USB/LAN/VPN/WSS). Only with CAPX_HOST_ROUTES. */
+    public static final int MSG_HOST_ROUTES = 0x2F;
     /** The highest message type this build knows; the frame reader rejects anything above it. */
-    public static final int MSG_LAST = MSG_CLIPBOARD_DATA;
+    public static final int MSG_LAST = MSG_HOST_ROUTES;
 
     /** HELLO's optional trailing byte. Older hosts ignore it. */
     public static final int CAP_TOUCH_INPUT = 1;
@@ -142,6 +144,28 @@ public final class Protocol {
     public static final int CAPX_REMOTE_ACCESS = 1 << 1;
     /** The tablet sends what it copies to the Mac's clipboard (MSG_CLIPBOARD_STATUS / MSG_CLIPBOARD_DATA). */
     public static final int CAPX_CLIPBOARD = 1 << 2;
+    /** The tablet accepts live multi-route updates (MSG_HOST_ROUTES). */
+    public static final int CAPX_HOST_ROUTES = 1 << 3;
+
+    public static final int ROUTE_LAN = 0;
+    public static final int ROUTE_REMOTE = 1;
+    public static final int ROUTE_WSS = 2;
+    public static final int ROUTE_USB = 3;
+    public static final int MAX_HOST_ROUTES = 16;
+    public static final int MAX_HOST_ROUTE_BYTES = 512;
+
+    /** One live route advertised by the host in MSG_HOST_ROUTES. */
+    public static final class HostRoute {
+        public final int kind;
+        public final String host;
+        public final int port;
+
+        public HostRoute(int kind, String host, int port) {
+            this.kind = kind;
+            this.host = host;
+            this.port = port;
+        }
+    }
 
     /** MSG_CLIPBOARD_STATUS flag: the Mac puts what the tablet sends on its clipboard. */
     public static final int CLIPBOARD_FROM_TABLET = 1;
@@ -1095,6 +1119,46 @@ public final class Protocol {
             }
             if (val > 255) return null;
             out[i] = val;
+        }
+        return out;
+    }
+
+    /** Decodes MSG_HOST_ROUTES: [count:1] then count × [kind:1][port:u16][hostLen:u16][utf8]. */
+    public static java.util.List<HostRoute> decodeHostRoutes(byte[] payload, int length) throws WireFormatException {
+        if (length < 1) {
+            throw new WireFormatException(WireFormatException.TRUNCATED, "HOST_ROUTES");
+        }
+        int count = payload[0] & 0xFF;
+        if (count > MAX_HOST_ROUTES) {
+            throw new WireFormatException(WireFormatException.INVALID_VALUE, "HOST_ROUTES count=" + count);
+        }
+        java.util.List<HostRoute> out = new java.util.ArrayList<>(count);
+        int pos = 1;
+        for (int i = 0; i < count; i++) {
+            if (pos + 5 > length) {
+                throw new WireFormatException(WireFormatException.TRUNCATED, "HOST_ROUTES entry");
+            }
+            int kind = payload[pos] & 0xFF;
+            int port = u16(payload, pos + 1);
+            int hostLen = u16(payload, pos + 3);
+            pos += 5;
+            if (kind > ROUTE_USB || port < 1 || hostLen < 1 || hostLen > MAX_HOST_ROUTE_BYTES || pos + hostLen > length) {
+                throw new WireFormatException(WireFormatException.INVALID_VALUE, "HOST_ROUTES entry");
+            }
+            String host = normalizeHost(new String(payload, pos, hostLen, StandardCharsets.UTF_8));
+            pos += hostLen;
+            if (host.isEmpty() || host.indexOf('\r') >= 0 || host.indexOf('\n') >= 0) {
+                throw new WireFormatException(WireFormatException.INVALID_VALUE, "HOST_ROUTES host");
+            }
+            if (kind == ROUTE_WSS) {
+                Endpoint ep = parseEndpoint(host, port);
+                if (ep == null || !ep.useWebSocket || !ep.secure) {
+                    throw new WireFormatException(WireFormatException.INVALID_VALUE, "HOST_ROUTES wss");
+                }
+            } else if (kind == ROUTE_USB && !isLoopbackHost(host)) {
+                throw new WireFormatException(WireFormatException.INVALID_VALUE, "HOST_ROUTES usb");
+            }
+            out.add(new HostRoute(kind, host, port));
         }
         return out;
     }
